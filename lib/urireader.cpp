@@ -369,6 +369,15 @@ namespace HTTP{
     dataLen = allData.size();
   }
 
+  void URIReader::readAll(Util::ResizeablePointer & out) {
+    if (getSize() != std::string::npos) { allData.allocate(getSize()); }
+    while (!isEOF()) {
+      if (!readSome(10046, *this)) { Util::sleep(50); }
+      bufPos = allData.size();
+    }
+    out.swap(allData);
+  }
+
   void httpBodyCallback(const char *ptr, size_t size){INFO_MSG("callback");}
 
   size_t URIReader::readSome(size_t (*dataCallback)(const char *data, size_t len), size_t wantedLen){

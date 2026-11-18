@@ -34,6 +34,8 @@ namespace HTTP{
 
     /// Reads all data from start to end, returning it in a single buffer with all data.
     void readAll(char *&dataPtr, size_t &dataLen);
+    /// Reads everything into the given buffer, replacing what it holds.
+    void readAll(Util::ResizeablePointer & out);
     /// Reads all data from start to end, using callbacks
     void readAll(Util::DataCallback &cb);
 
