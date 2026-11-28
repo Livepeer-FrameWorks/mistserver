@@ -59,6 +59,8 @@ int main() {
       if (!readRequest(failedRange, failedRequest) || failedRequest.method != "GET" || failedRequest.GetHeader("Range") != "bytes=0-") {
         return;
       }
+      // Answer slower than a fixed number of reads would wait for.
+      Util::sleep(50);
       failedRange.close();
     }
 
@@ -74,7 +76,8 @@ int main() {
 
   const HTTP::URL url("http://127.0.0.1:" + std::to_string(server.getBoundAddr().port()) + "/asset");
   HTTP::URIReader reader(url);
-  for (size_t i = 0; i < 20 && !reader.isEOF(); ++i) {
+  const uint64_t terminalDeadline = Util::bootMS() + 10000;
+  while (!reader.isEOF() && Util::bootMS() < terminalDeadline) {
     reader.readSome(1, reader);
     Util::sleep(10);
   }
