@@ -198,6 +198,7 @@ namespace Mist{
     std::map<size_t, std::string> writtenSources;
     void rememberRecordedTrack(size_t trackIdx);
     void refreshProcessStreamState();
+    bool failForRefusedFrame();
     bool reachedEnd = false; ///< playback stopped at the end of the stream or at its planned stop point
     bool bufferEndedOutput();
     bool streamInputAlive();

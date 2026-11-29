@@ -46,6 +46,12 @@ required.update({
     'The index only lists live frames that fit on their page',
     'Simulated live playback keeps GOPs larger than a live data page',
     'Simulated live Matroska playback keeps GOPs larger than a live data page',
+    'Simulated live Matroska over HTTP keeps GOPs larger than a live data page',
+    'Simulated live transport streams over HTTP keep GOPs larger than a live data page',
+    'A recording that misses a refused frame fails',
+    'A processing recording fails with a reason for every refused frame',
+    'Reserved live pages fit the 32-bit sizes in the page list',
+    'Live tracks with oversized data pages leave shared memory for other tracks',
     'TS container playback progressive-ac3',
     'TS container playback progressive-eac3',
     'TS container playback mkv-aac',
@@ -90,6 +96,7 @@ if sys.platform.startswith('linux'):
     required.add('Process audit bounds children that ignore stop signals')
     required.add('WebRTC signal handler owns the post-dup2 listener descriptor')
     required.add('A session that boots across a second boundary stays up')
+    required.add('Live writers refuse frames and keep their index when shared memory runs out')
     required.add('A session waiting for a registration lock left taken stops on SIGTERM')
     required.add('WHIP offers get an answer or a logged refusal, and a passive offerer can publish')
 required.update({

@@ -43,8 +43,14 @@ namespace Mist{
     /// Rate-limits the live-packet drop warnings (per track, ~10s) so silent
     /// data loss is visible without flooding the log per packet.
     bool shouldLogPacketDrop(uint32_t packTrack);
+    void markFrameRefused(uint8_t reason);
+    uint8_t backLivePage(uint32_t packTrack, IPC::sharedPage & page, uint64_t pageSize, uint64_t begin, uint64_t end, bool isKeyframe);
     PacketDropLogLimiter packetDropLogLimiter;
     bool standAlone;
+    /// Least size of a new live data page for video. Space on a page only takes memory once written.
+    uint64_t videoPageReserve;
+    /// What to report for a live frame that does not fit its data page.
+    uint8_t pageFullReason;
 
     DTSC::Packet thisPacket; // The current packet that is being parsed
     size_t thisIdx; ///< Track index of current packet
@@ -69,6 +75,14 @@ namespace Mist{
   private:
     std::map<uint32_t, IPC::sharedPage> livePage;
     std::map<uint32_t, size_t> curPageNum;
+    /// For a live track that needed a data page larger than the default size: how far its current
+    /// page has memory, and why it got no more.
+    struct PageBacking {
+        std::string name;
+        uint64_t end = 0;
+        uint8_t refused = FRAME_REFUSED_NONE;
+    };
+    std::map<uint32_t, PageBacking> pageBacking;
     size_t mainSelTrackCache;
 
   };

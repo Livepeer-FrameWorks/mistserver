@@ -1390,6 +1390,14 @@ namespace Mist{
       return keys.getSize(key++);
     };
 
+    // The same file has the same frames in every attempt, unlike what a process or publisher writes.
+    pageFullReason = FRAME_REFUSED_SOURCE_PAGE_FULL;
+    // Without an index the size of a key is unknown, but it cannot outgrow its whole source. Doubling
+    // that size on top of a default page leaves room for what each frame's header adds on a page.
+    // Reserving it needs a 64-bit address space.
+    const uint64_t sourceSize = unindexedSourceSize();
+    if (sourceSize && sizeof(size_t) >= 8) { videoPageReserve = DEFAULT_DATA_PAGE_SIZE + 2 * sourceSize; }
+
     seek(0);/// \TODO Is this actually needed?
     while (config->is_active){
       getNext();

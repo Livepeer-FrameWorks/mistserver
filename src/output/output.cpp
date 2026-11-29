@@ -2361,6 +2361,7 @@ namespace Mist{
             onFail("Stream buffer stopped while this recording waited for its header", true);
             break;
           }
+          if (failForRefusedFrame()) { break; }
           suggestedWait = 100;
           ++prepFalse;
           continue;
@@ -2422,6 +2423,7 @@ namespace Mist{
         suggestedWait = prepareNext();
         if (suggestedWait){
           // No packet prepared
+          if (failForRefusedFrame()) { break; }
           ++prepFalse;
           if (realTime) {
             ++timingBootMs;
@@ -2630,6 +2632,8 @@ namespace Mist{
         // A recording the buffer ended early is a node-side failure that a retry can recover.
         Util::exitReason[0] = 0;
         Util::logExitReason(ER_SHM_LOST, "stream buffer ended the recording before it played out its tracks");
+      } else {
+        failForRefusedFrame();
       }
     }
     if (!Util::Config::is_active) { Util::logExitReason(ER_UNKNOWN, "set inactive"); }
@@ -3944,10 +3948,41 @@ namespace Mist{
       statePage.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET];
   }
 
+  /// Fails a processing recording of a stream that misses a frame, unless it already failed by
+  /// itself. A recording that waits for media does so at once: what it waits for may be the frame
+  /// that was refused.
+  bool Output::failForRefusedFrame() {
+    if (!isRecordingToFile || !processingControlledRealtime()) { return false; }
+    if (Util::exitReason[0] && strncmp(Util::mRExitReason, "CLEAN", 5)) { return false; }
+    refreshProcessStreamState();
+    if (processStreamState.frameRefused == FRAME_REFUSED_NONE) { return false; }
+    Util::exitReason[0] = 0;
+    outputFailed = true;
+    switch (processStreamState.frameRefused) {
+      case FRAME_REFUSED_SOURCE_PAGE_FULL:
+        // The only reason that is the same on every node and in every attempt.
+        Util::logExitReason(ER_UNSUPPORTED, "a frame of the source did not fit its data page");
+        break;
+      case FRAME_REFUSED_SHM_BUSY:
+        Util::logExitReason(ER_MEMORY, "not enough shared memory was available to store every frame");
+        break;
+      case FRAME_REFUSED_SHM_SMALL:
+        Util::logExitReason(ER_MEMORY, "this node has too little shared memory to store every frame");
+        break;
+      case FRAME_REFUSED_NO_PAGE:
+        Util::logExitReason(ER_SHM_LOST, "a data page for the stream could not be created");
+        break;
+      default: Util::logExitReason(ER_INTERNAL_ERROR, "a frame of the stream did not fit its data page");
+    }
+    return true;
+  }
+
   void Output::refreshProcessStreamState() {
     const IPC::sharedPage & statePage = Util::streamStatePage(streamName);
     ProcessStreamState current;
     if (!statePage || !current.read(statePage.mapped, statePage.len)) { return; }
+    // A frame that was refused stays missing, also when a restarted buffer cleared the page.
+    if (current.frameRefused == FRAME_REFUSED_NONE) { current.frameRefused = processStreamState.frameRefused; }
     const bool sourceResumed = processStreamState.sourceEof && !current.sourceEof;
     processStreamState = current;
     if (current.sourceEof) {

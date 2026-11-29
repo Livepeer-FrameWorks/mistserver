@@ -167,6 +167,8 @@ static inline void prime_stackframe() {}
 /// The flip happens whenever either of these is matched.
 #define FLIP_DATA_PAGE_SIZE 8 * 1024 * 1024
 #define FLIP_TARGET_DURATION 60000
+// Live data pages take the memory past their default size in steps of this many bytes.
+#define DATA_PAGE_GROWTH (4 * 1024 * 1024)
 /// The minimum duration for switching to next page. The flip will never happen before this.
 /// Does not affect live streams.
 #define FLIP_MIN_DURATION 20000
@@ -285,8 +287,9 @@ static inline void prime_stackframe() {}
 #define STRMSTAT_INVALID 255
 
 // Extra bytes in SHM_STREAM_STATE for process-controlled realtime streams.
-// byte 0 remains stream status, byte 1 remains startup progress; bytes 2, 4 and 5 are unused.
+// byte 0 remains stream status, byte 1 remains startup progress; bytes 2 and 5 are unused.
 #define STRMSTATE_PROCESS_FEED_PAUSED_OFFSET 3
+#define STRMSTATE_FRAME_REFUSED_OFFSET 4 // u8 why a frame was not stored on a data page (FRAME_REFUSED_*)
 #define STRMSTATE_PROCESS_SOURCE_EOF_OFFSET 6 // u8 producer ended after previously supplying media
 #define STRMSTATE_PROCESS_PRODUCERS_FINISHED_OFFSET 7 // u8 configured processors have exited after source EOF
 #define STRMSTATE_EFFECTIVE_SPEED_OFFSET 8
@@ -311,6 +314,13 @@ static inline void prime_stackframe() {}
 #define STRMSTATE_OUTPUT_SPEED_SUM_OFFSET 88 // u64 sum Q16.16 achieved output speed
 #define STRMSTATE_CAPACITY_SPEED_SUM_OFFSET 96 // u64 sum Q16.16 clean proc capacity
 #define STRMSTATE_PAGE_LEN 112
+
+#define FRAME_REFUSED_NONE 0
+#define FRAME_REFUSED_PAGE_FULL 1 // a frame did not fit its data page, for a reason that can differ per attempt
+#define FRAME_REFUSED_NO_PAGE 2 // the data page could not be created
+#define FRAME_REFUSED_SOURCE_PAGE_FULL 3 // a frame of the source file did not fit its data page
+#define FRAME_REFUSED_SHM_BUSY 4 // not enough shared memory was available to grow the data page
+#define FRAME_REFUSED_SHM_SMALL 5 // the data page needs more shared memory than this node can give one
 
 #define SHM_JWK "/MstJWK"
 #define JWK_PERM_ADMIN 1

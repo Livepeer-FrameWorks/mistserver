@@ -1187,6 +1187,14 @@ iolivepageflip_test = executable('iolivepageflip_test', ['io_live_page_flip_unit
 test('Live page flips read the meta being buffered into', iolivepageflip_test, suite: 'DTSC')
 test('Live subtitles start without producer key flags', iolivepageflip_test, args: ['subtitle'], suite: 'DTSC')
 test('The index only lists live frames that fit on their page', iolivepageflip_test, args: ['full'], suite: 'DTSC')
+test('Reserved live pages fit the 32-bit sizes in the page list', iolivepageflip_test, args: ['reserve'], suite: 'DTSC')
+test('Live tracks with oversized data pages leave shared memory for other tracks', iolivepageflip_test, args: ['growth'], suite: 'DTSC')
+if host_machine.system() == 'linux'
+  iolivepageshm_test = executable('iolivepageshm_test', ['io_live_page_shm_unit.cpp', io_cpp], header_tgts,
+    dependencies: libmist_dep)
+  test('Live writers refuse frames and keep their index when shared memory runs out', find_program('python3'),
+       args: [files('live_page_shm_exhaustion.py'), iolivepageshm_test], suite: 'DTSC', timeout: 120)
+endif
 
 dtsc_reload_window_test = executable('dtsc_reload_window_test', 'dtsc_reload_window_unit.cpp', header_tgts,
   dependencies: libmist_dep)
@@ -1992,6 +2000,18 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('Simulated live Matroska playback keeps GOPs larger than a live data page', find_program('python3'),
        args: [files('realtime_long_gop_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
        env: {'MIST_LONG_GOP_CONTAINER': 'mkv'}, depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+  foreach name, env : {
+    'Simulated live Matroska over HTTP keeps GOPs larger than a live data page': {'MIST_LONG_GOP_CONTAINER': 'mkv', 'MIST_LONG_GOP_HTTP': '1', 'MIST_LONG_GOP_AUDIO': '1'},
+    'Simulated live transport streams over HTTP keep GOPs larger than a live data page': {'MIST_LONG_GOP_CONTAINER': 'ts', 'MIST_LONG_GOP_HTTP': '1', 'MIST_LONG_GOP_AUDIO': '1'},
+    'A recording that misses a refused frame fails': {'MIST_LONG_GOP_CONTAINER': 'mkv', 'MIST_LONG_GOP_PIPE': '1'},
+  }
+    test(name, find_program('python3'),
+         args: [files('realtime_long_gop_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
+         env: env, depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+  endforeach
+  test('A processing recording fails with a reason for every refused frame', find_program('python3'),
+       args: [files('processing_refused_frame_integration.py'), meson.project_build_root(), ffmpeg_program],
+       depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
 endif
 
 if host_machine.system() != 'windows'

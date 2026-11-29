@@ -68,6 +68,8 @@ namespace Mist {
     /// so a track without frames in it has none. Realtime feeders then register only tracks that
     /// will carry data.
     virtual bool headerIndexComplete() { return false; }
+    /// The byte size of a source whose header does not index its keys; zero if it does or the size is unknown.
+    virtual uint64_t unindexedSourceSize() { return 0; }
     virtual bool readExistingHeader();
     virtual bool atKeyFrame();
     virtual void getNext(size_t idx = INVALID_TRACK_ID){}

@@ -282,6 +282,11 @@ namespace Mist{
     return M.inputLocalVars.isMember("complete");
   }
 
+  uint64_t InputEBML::unindexedSourceSize() {
+    const size_t size = inFile.getSize();
+    return headerIndexComplete() || size == std::string::npos ? 0 : size;
+  }
+
   bool InputEBML::readHeader(){
     if (!inFile){
       Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream", config->getString("input").c_str());

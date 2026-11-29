@@ -66,6 +66,7 @@ int main() {
 
   page[STRMSTATE_PROCESS_SOURCE_EOF_OFFSET] = 1;
   page[STRMSTATE_PROCESS_PRODUCERS_FINISHED_OFFSET] = 1;
+  page[STRMSTATE_FRAME_REFUSED_OFFSET] = FRAME_REFUSED_PAGE_FULL;
   if (!written.writeStatistics(page.data(), page.size())) {
     return fail("full stream-state pages must accept processing statistics");
   }
@@ -76,8 +77,13 @@ int main() {
     return fail("statistics publication must not overwrite the processor-completion marker");
   }
 
+  if (page[STRMSTATE_FRAME_REFUSED_OFFSET] != FRAME_REFUSED_PAGE_FULL) {
+    return fail("statistics publication must not overwrite the refused-frame marker");
+  }
+
   Mist::ProcessStreamState read;
   if (!read.read(page.data(), page.size()) || !read.sourceEof || !read.processProducersFinished ||
+      read.frameRefused != FRAME_REFUSED_PAGE_FULL ||
       read.ticks != written.ticks || read.speedMin != written.speedMin || read.speedMax != written.speedMax ||
       read.hardSlowTicks != written.hardSlowTicks || read.regularSlowTicks != written.regularSlowTicks ||
       read.rampUps != written.rampUps || read.lockoutTicks != written.lockoutTicks ||

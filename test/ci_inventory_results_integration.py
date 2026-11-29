@@ -21,7 +21,8 @@ for name in ('Controller capacity lifecycle whep',
              'Process audit bounds children that ignore stop signals',
              'WebRTC signal handler owns the post-dup2 listener descriptor',
              'A session that boots across a second boundary stays up',
-             'A session waiting for a registration lock left taken stops on SIGTERM'):
+             'A session waiting for a registration lock left taken stops on SIGTERM',
+             'Live writers refuse frames and keep their index when shared memory runs out'):
     if not any(row['name'] == name for row in rows):
         rows.append({'name': name})
 # Focused hardware builds can omit the WebRTC connector. The synthetic Linux
@@ -37,6 +38,8 @@ if not any(row['name'] == orientation for row in rows):
 for name in (
     'AAC channel layouts survive Opus processing at full duration',
     'AAC mono stays mono through Opus processing',
+    'A processing recording fails with a reason for every refused frame',
+    'A recording that misses a refused frame fails',
     'AV codec mapping and surround channel layouts',
     'AV rotation scales display geometry and rotates planar and packed formats',
     'Actual ProcAV resampler keeps changing EAC3 block sizes current before EOF',
@@ -50,8 +53,10 @@ for name in (
     'Live zerolatency ignores admitted VOD lookahead',
     'MP4 tx3g cue text and timing survive Matroska recording',
     'Matroska recordings retain subtitle cues while WebM excludes them',
+    'Simulated live Matroska over HTTP keeps GOPs larger than a live data page',
     'Simulated live Matroska playback keeps GOPs larger than a live data page',
     'Simulated live playback keeps GOPs larger than a live data page',
+    'Simulated live transport streams over HTTP keep GOPs larger than a live data page',
     'Sparse subtitles declare recording headers before a three minute first cue',
     'Stored Matroska subtitles serve complete WebVTT over HTTP',
     'Upload containers preserve video codecs, surround audio and subtitle durations',

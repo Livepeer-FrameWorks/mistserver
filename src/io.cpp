@@ -1,5 +1,7 @@
 #include "io.h"
 
+#include "data_page_growth.h"
+
 #include <mist/auth.h>
 #include <mist/bitfields.h>
 #include <mist/config.h>
@@ -11,9 +13,14 @@
 #include <mist/stream.h>
 #include <mist/timing.h>
 
+#include <cerrno>
 #include <cstdlib>
 #include <signal.h>
 #include <sstream>
+#ifdef __linux__
+#include <fcntl.h>
+#include <sys/statvfs.h>
+#endif
 
 namespace Mist{
 
@@ -21,6 +28,8 @@ namespace Mist{
 
   InOutBase::InOutBase() : M(meta){
     mainSelTrackCache = INVALID_TRACK_ID;
+    videoPageReserve = 0;
+    pageFullReason = FRAME_REFUSED_PAGE_FULL;
     thisData = 0;
     thisDataLen = 0;
   }
@@ -304,7 +313,15 @@ namespace Mist{
     if (pageSize - pageOffset < packDataLen){
       FAIL_MSG("Track %" PRIu32 "p%" PRIu32 " : Pack %" PRIu64 "ms of %zub exceeds size %" PRIu64 " @ bpos %" PRIu64,
                packTrack, currPagNum, packTime, packDataLen, pageSize, pageOffset);
+      if (!aMeta.getVod()) { markFrameRefused(pageFullReason); }
       return false;
+    }
+    if (!aMeta.getVod() && (pageOffset + packDataLen > DEFAULT_DATA_PAGE_SIZE || pageBacking.count(packTrack))) {
+      const uint8_t refused = backLivePage(packTrack, page, pageSize, pageOffset, pageOffset + packDataLen, isKeyframe);
+      if (refused != FRAME_REFUSED_NONE) {
+        markFrameRefused(refused);
+        return false;
+      }
     }
 
     // First generate only the payload on the correct destination
@@ -441,13 +458,16 @@ namespace Mist{
       }
     }
     
+    uint64_t keyPage = 0; ///< For a keyframe, the entry in the page list of the page it goes on
     // Determine if we need to open the next page
     if (isKeyframe){
       updateTrackFromKeyframe(packTrack, packData, packDataSize, aMeta);
       // Pages only start at a keyframe and cannot grow while readers have them mapped, so a key of
       // known size is never started on a page it does not fit. A keyframe itself always has a known size.
       keySize = std::max<uint64_t>(keySize, DTSC::Packet::genericSize(packOffset, packBytePos, isKeyframe, packDataSize, duration));
-      const uint64_t newPageSize = std::max<uint64_t>(DEFAULT_DATA_PAGE_SIZE, keySize);
+      uint64_t newPageSize = std::max<uint64_t>(DEFAULT_DATA_PAGE_SIZE, keySize);
+      if (aMeta.getType(packTrack) == "video") { newPageSize = std::max(newPageSize, videoPageReserve); }
+      newPageSize = std::min<uint64_t>(newPageSize, UINT32_MAX); // The track's page list holds 32-bit sizes
       uint64_t endPage = tPages.getEndPos();
       size_t curPage = 0;
       size_t currPagNum = atoi(livePage[packTrack].name.data() + livePage[packTrack].name.rfind('_') + 1);
@@ -472,25 +492,33 @@ namespace Mist{
           aMeta.resizeTrack(packTrack, aMeta.fragments(packTrack).getRCount(), aMeta.keys(packTrack).getRCount(), aMeta.parts(packTrack).getRCount(), tPages.getRCount() * 2, "not enough pages");
         }
 
+        // A page that could not be created is still the last one in the list: try that one again.
+        const bool retry = endPage > tPages.getDeleted() && tPages.getInt("firstkey", endPage - 1) == curPageNum[packTrack] &&
+          !tPages.getInt("keycount", endPage - 1) && !tPages.getInt("avail", endPage - 1);
+        if (retry) { --endPage; }
         curPage = endPage;
         tPages.setInt("firstkey", curPageNum[packTrack], endPage);
         tPages.setInt("firsttime", packTime, endPage);
         tPages.setInt("size", newPageSize, endPage);
         tPages.setInt("keycount", 0, endPage);
         tPages.setInt("avail", 0, endPage);
-        tPages.addRecords(1);
+        if (!retry) { tPages.addRecords(1); }
         DONTEVEN_MSG("Opening new page #%zu to track %" PRIu32, curPageNum[packTrack], packTrack);
         if (!bufferStart(packTrack, curPageNum[packTrack], livePage[packTrack], aMeta)){
           // if this fails, return instantly without actually buffering the packet
           WARN_MSG("Dropping packet %s:%" PRIu32 "@%" PRIu64, streamName.c_str(), packTrack, packTime);
+          markFrameRefused(FRAME_REFUSED_NO_PAGE);
           return;
         }
       }else{
         uint64_t prevPageTime = tPages.getInt("firsttime", curPage);
         const uint64_t pageUsed = tPages.getInt("avail", curPage);
-        // Compare on 8 mb boundary, target duration and whether a key of known size still fits
-        if (pageUsed > FLIP_DATA_PAGE_SIZE || packTime - prevPageTime > FLIP_TARGET_DURATION ||
-            pageUsed + keySize > tPages.getInt("size", curPage)) {
+        // Compare on 8 mb boundary, target duration and whether a key of known size still fits. Pages
+        // are named after their first key, so one without a key cannot be followed by another.
+        const bool hasKey = tPages.getInt("keycount", curPage);
+        if (hasKey &&
+            (pageUsed > FLIP_DATA_PAGE_SIZE || packTime - prevPageTime > FLIP_TARGET_DURATION ||
+             pageUsed + keySize > tPages.getInt("size", curPage))) {
           // Create the book keeping data for the new page
           curPageNum[packTrack] = tPages.getInt("firstkey", curPage) + tPages.getInt("keycount", curPage);
           DONTEVEN_MSG("Live page transition from %" PRIu32 ":%" PRIu64 " to %" PRIu32 ":%zu", packTrack,
@@ -523,13 +551,12 @@ namespace Mist{
           if (!bufferStart(packTrack, curPageNum[packTrack], livePage[packTrack], aMeta)){
             // if this fails, return instantly without actually buffering the packet
             WARN_MSG("Dropping packet %s:%" PRIu32 "@%" PRIu64, streamName.c_str(), packTrack, packTime);
+            markFrameRefused(FRAME_REFUSED_NO_PAGE);
             return;
           }
         }
       }
-      DONTEVEN_MSG("Setting page %" PRIu64 " lastkeyTime to %" PRIu64 " and keycount to %" PRIu64, tPages.getInt("firstkey", curPage), packTime, tPages.getInt("keycount", curPage) + 1);
-      tPages.setInt("lastkeytime", packTime, curPage);
-      tPages.setInt("keycount", tPages.getInt("keycount", curPage) + 1, curPage);
+      keyPage = curPage;
     }
     if (!livePage[packTrack]) {
       if (shouldLogPacketDrop(packTrack)) {
@@ -555,8 +582,89 @@ namespace Mist{
                     livePage[packTrack], aMeta, duration)) {
       return;
     }
+    if (isKeyframe) {
+      DONTEVEN_MSG("Setting page %" PRIu64 " lastkeyTime to %" PRIu64 " and keycount to %" PRIu64,
+                   tPages.getInt("firstkey", keyPage), packTime, tPages.getInt("keycount", keyPage) + 1);
+      tPages.setInt("lastkeytime", packTime, keyPage);
+      tPages.setInt("keycount", tPages.getInt("keycount", keyPage) + 1, keyPage);
+    }
     aMeta.update(packTime, packOffset, packTrack, packDataSize, packBytePos, isKeyframe,
                  DTSC::Packet::genericSize(packOffset, packBytePos, isKeyframe, packDataSize, duration));
+  }
+
+  /// Gives a live data page memory up to end before a frame is written there. The page itself is
+  /// sparse: writing to it once shared memory ran out kills the writer, and leaves nothing for the
+  /// writers of any other stream either. This is done for a track from the first frame that needs a
+  /// page larger than the default size, on that page and all its later ones (see
+  /// dataPageGrowthLimit). The memory is taken before its total use is checked, so writers that do
+  /// this at the same time all see each other's.
+  /// \return FRAME_REFUSED_NONE if the page has the memory, otherwise why it does not.
+  uint8_t InOutBase::backLivePage(uint32_t packTrack, IPC::sharedPage & page, uint64_t pageSize, uint64_t begin,
+                                  uint64_t end, bool isKeyframe) {
+#ifdef __linux__
+    PageBacking & backing = pageBacking[packTrack];
+    if (backing.name != page.name) {
+      backing = PageBacking();
+      backing.name = page.name;
+      backing.end = begin;
+    }
+    // The frames after a refused one depend on it, up to the next key.
+    if (backing.refused != FRAME_REFUSED_NONE && !isKeyframe) { return backing.refused; }
+    backing.refused = FRAME_REFUSED_NONE;
+    // Readers check the four bytes after the last frame for another one, and reading space that has
+    // no memory takes memory as well.
+    const uint64_t wanted = std::min<uint64_t>(pageSize, end + 4);
+    if (wanted <= backing.end) { return FRAME_REFUSED_NONE; }
+
+    const uint64_t steps = (wanted - backing.end + DATA_PAGE_GROWTH - 1) / DATA_PAGE_GROWTH;
+    const uint64_t grown = std::min<uint64_t>(pageSize, backing.end + steps * DATA_PAGE_GROWTH);
+    uint64_t total = 0, used = 0;
+    const auto shmUsage = [&]() {
+      struct statvfs shm;
+      if (fstatvfs(page.handle, &shm)) { return false; }
+      total = (uint64_t)shm.f_blocks * shm.f_frsize;
+      used = (uint64_t)(shm.f_blocks - shm.f_bfree) * shm.f_frsize;
+      return true;
+    };
+    // Without a reservation a page larger than the default has exactly the size its key needs.
+    const uint64_t needed = (videoPageReserve || end <= DEFAULT_DATA_PAGE_SIZE) ? end : pageSize;
+    if (!shmUsage()) {
+      backing.refused = FRAME_REFUSED_SHM_BUSY;
+    } else if (dataPageGrowthRefusal(total, used, needed) == FRAME_REFUSED_SHM_SMALL) {
+      backing.refused = FRAME_REFUSED_SHM_SMALL;
+    } else {
+      int result;
+      do { result = fallocate(page.handle, 0, backing.end, grown - backing.end); } while (result && errno == EINTR);
+      if (result || !shmUsage()) {
+        backing.refused = FRAME_REFUSED_SHM_BUSY;
+      } else {
+        backing.refused = dataPageGrowthRefusal(total, used, end);
+      }
+      if (!result && backing.refused != FRAME_REFUSED_NONE) {
+        fallocate(page.handle, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, backing.end, grown - backing.end);
+      }
+    }
+    if (backing.refused != FRAME_REFUSED_NONE) {
+      FAIL_MSG("Track %" PRIu32 ": page %s cannot get memory up to %" PRIu64 " bytes: %" PRIu64 " of %" PRIu64
+               " bytes of shared memory are in use and the limit is %" PRIu64,
+               packTrack, page.name.c_str(), end, used, total, dataPageGrowthLimit(total, needed));
+      return backing.refused;
+    }
+    backing.end = grown;
+#endif
+    return FRAME_REFUSED_NONE;
+  }
+
+  /// Records on the stream state page that a frame is missing from the stream, so that a
+  /// processing recording of it cannot end as complete. The first reason is kept.
+  void InOutBase::markFrameRefused(uint8_t reason) {
+    char pageName[NAME_BUFFER_SIZE];
+    snprintf(pageName, NAME_BUFFER_SIZE, SHM_STREAM_STATE, streamName.c_str());
+    IPC::sharedPage state(pageName, STRMSTATE_PAGE_LEN, false, false);
+    if (!state || state.len <= STRMSTATE_FRAME_REFUSED_OFFSET) { return; }
+    if (state.mapped[STRMSTATE_FRAME_REFUSED_OFFSET] == FRAME_REFUSED_NONE) {
+      state.mapped[STRMSTATE_FRAME_REFUSED_OFFSET] = reason;
+    }
   }
 
   ///Handles updating track metadata from a new keyframe, if applicable

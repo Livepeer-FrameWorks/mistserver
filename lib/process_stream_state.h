@@ -28,6 +28,7 @@ namespace Mist {
   struct ProcessStreamState {
       bool sourceEof = false;
       bool processProducersFinished = false;
+      uint8_t frameRefused = FRAME_REFUSED_NONE; ///< why a frame is missing from the stream
       uint32_t ticks = 0;
       uint32_t speedMin = 0;
       uint32_t speedMax = 0;
@@ -72,6 +73,7 @@ namespace Mist {
         if (!page || length < STRMSTATE_PAGE_LEN) { return false; }
         sourceEof = page[STRMSTATE_PROCESS_SOURCE_EOF_OFFSET];
         processProducersFinished = page[STRMSTATE_PROCESS_PRODUCERS_FINISHED_OFFSET];
+        frameRefused = page[STRMSTATE_FRAME_REFUSED_OFFSET];
         copyFrom(page, STRMSTATE_SPEED_TICKS_OFFSET, ticks);
         copyFrom(page, STRMSTATE_SPEED_MIN_OFFSET, speedMin);
         copyFrom(page, STRMSTATE_SPEED_MAX_OFFSET, speedMax);

@@ -44,6 +44,7 @@ namespace Mist{
     bool readExistingHeader();
     bool indexesWholeFile();
     bool headerIndexComplete();
+    uint64_t unindexedSourceSize();
     void applyLiveOffset();
     void parseStreamHeader(){readHeader();}
     bool openStreamSource(){return true;}
