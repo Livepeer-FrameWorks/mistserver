@@ -252,14 +252,14 @@ namespace Mist{
 
   /// Buffers the next packet on the currently opened page
   ///\param pack The packet to buffer
-  void InOutBase::bufferNext(uint64_t packTime, int64_t packOffset, uint32_t packTrack, const char *packData, size_t packDataSize,
+  bool InOutBase::bufferNext(uint64_t packTime, int64_t packOffset, uint32_t packTrack, const char *packData, size_t packDataSize,
                              uint64_t packBytePos, bool isKeyframe, IPC::sharedPage & page, uint64_t duration) {
-    bufferNext(packTime, packOffset, packTrack, packData, packDataSize, packBytePos, isKeyframe, page, meta, duration);
+    return bufferNext(packTime, packOffset, packTrack, packData, packDataSize, packBytePos, isKeyframe, page, meta, duration);
   }
 
   /// Buffers the next packet on the currently opened page
   ///\param pack The packet to buffer
-  void InOutBase::bufferNext(uint64_t packTime, int64_t packOffset, uint32_t packTrack, const char *packData,
+  bool InOutBase::bufferNext(uint64_t packTime, int64_t packOffset, uint32_t packTrack, const char *packData,
                              size_t packDataSize, uint64_t packBytePos, bool isKeyframe, IPC::sharedPage & page,
                              DTSC::Meta & aMeta, uint64_t duration) {
     size_t packDataLen = DTSC::Packet::genericSize(packOffset, packBytePos, isKeyframe, packDataSize, duration);
@@ -268,7 +268,7 @@ namespace Mist{
     // Save the trackid of the track for easier access
     if (packTrack == INVALID_TRACK_ID){
       WARN_MSG("Packet with id %" PRIu32 " has an invalid track", packTrack);
-      return;
+      return false;
     }
 
     // these checks were already done in bufferSinglePacket, but we check again just to be sure
@@ -277,12 +277,12 @@ namespace Mist{
                 "Wrong order on track %" PRIu32 " ignored: %" PRIu64 " < %" PRIu64, packTrack,
                 packTime, aMeta.getLastms(packTrack));
       multiWrong = true;
-      return;
+      return false;
     }
     // Do nothing if no page is opened for this track
     if (!page){
       INFO_MSG("Trying to buffer a packet on track %" PRIu32 ", but no page is initialized", packTrack);
-      return;
+      return false;
     }
     multiWrong = false;
 
@@ -304,7 +304,7 @@ namespace Mist{
     if (pageSize - pageOffset < packDataLen){
       FAIL_MSG("Track %" PRIu32 "p%" PRIu32 " : Pack %" PRIu64 "ms of %zub exceeds size %" PRIu64 " @ bpos %" PRIu64,
                packTrack, currPagNum, packTime, packDataLen, pageSize, pageOffset);
-      return;
+      return false;
     }
 
     // First generate only the payload on the correct destination
@@ -351,6 +351,7 @@ namespace Mist{
 
     DONTEVEN_MSG("Setting page %" PRIu32 " available to %" PRIu64, pageIdx, pageOffset + packDataLen);
     tPages.setInt("avail", pageOffset + packDataLen, pageIdx);
+    return true;
   }
 
   /// Wraps up the buffering of a shared memory data page
@@ -385,8 +386,10 @@ namespace Mist{
   ///Buffers the given packet data into the given metadata structure.
   ///Uses class member variables livePage and curPageNum internally for bookkeeping.
   ///These member variables are not (and should not, in the future) be accessed anywhere else.
+  ///\param keySize For a keyframe: the bytes its whole key takes on a data page, or zero if unknown.
   void InOutBase::bufferLivePacket(uint64_t packTime, int64_t packOffset, uint32_t packTrack, const char *packData, size_t packDataSize,
-                                   uint64_t packBytePos, bool isKeyframe, DTSC::Meta & aMeta, uint64_t duration) {
+                                   uint64_t packBytePos, bool isKeyframe, DTSC::Meta & aMeta,
+                                   uint64_t duration, uint64_t keySize) {
     aMeta.reloadReplacedPagesIfNeeded();
     if (!aMeta) {
       if (shouldLogPacketDrop(packTrack)) {
@@ -441,6 +444,10 @@ namespace Mist{
     // Determine if we need to open the next page
     if (isKeyframe){
       updateTrackFromKeyframe(packTrack, packData, packDataSize, aMeta);
+      // Pages only start at a keyframe and cannot grow while readers have them mapped, so a key of
+      // known size is never started on a page it does not fit. A keyframe itself always has a known size.
+      keySize = std::max<uint64_t>(keySize, DTSC::Packet::genericSize(packOffset, packBytePos, isKeyframe, packDataSize, duration));
+      const uint64_t newPageSize = std::max<uint64_t>(DEFAULT_DATA_PAGE_SIZE, keySize);
       uint64_t endPage = tPages.getEndPos();
       size_t curPage = 0;
       size_t currPagNum = atoi(livePage[packTrack].name.data() + livePage[packTrack].name.rfind('_') + 1);
@@ -468,7 +475,7 @@ namespace Mist{
         curPage = endPage;
         tPages.setInt("firstkey", curPageNum[packTrack], endPage);
         tPages.setInt("firsttime", packTime, endPage);
-        tPages.setInt("size", DEFAULT_DATA_PAGE_SIZE, endPage);
+        tPages.setInt("size", newPageSize, endPage);
         tPages.setInt("keycount", 0, endPage);
         tPages.setInt("avail", 0, endPage);
         tPages.addRecords(1);
@@ -480,8 +487,10 @@ namespace Mist{
         }
       }else{
         uint64_t prevPageTime = tPages.getInt("firsttime", curPage);
-        // Compare on 8 mb boundary and target duration
-        if (tPages.getInt("avail", curPage) > FLIP_DATA_PAGE_SIZE || packTime - prevPageTime > FLIP_TARGET_DURATION){
+        const uint64_t pageUsed = tPages.getInt("avail", curPage);
+        // Compare on 8 mb boundary, target duration and whether a key of known size still fits
+        if (pageUsed > FLIP_DATA_PAGE_SIZE || packTime - prevPageTime > FLIP_TARGET_DURATION ||
+            pageUsed + keySize > tPages.getInt("size", curPage)) {
           // Create the book keeping data for the new page
           curPageNum[packTrack] = tPages.getInt("firstkey", curPage) + tPages.getInt("keycount", curPage);
           DONTEVEN_MSG("Live page transition from %" PRIu32 ":%" PRIu64 " to %" PRIu32 ":%zu", packTrack,
@@ -503,7 +512,7 @@ namespace Mist{
           curPage = endPage;
           tPages.setInt("firstkey", curPageNum[packTrack], endPage);
           tPages.setInt("firsttime", packTime, endPage);
-          tPages.setInt("size", DEFAULT_DATA_PAGE_SIZE, endPage);
+          tPages.setInt("size", newPageSize, endPage);
           tPages.setInt("keycount", 0, endPage);
           tPages.setInt("avail", 0, endPage);
           tPages.setInt("parts", 0, endPage);
@@ -541,7 +550,11 @@ namespace Mist{
 
     // Buffer the packet
     DONTEVEN_MSG("Buffering live packet (%zuB) @%" PRIu64 " ms on track %" PRIu32 " with offset %" PRIu64, packDataSize, packTime, packTrack, packOffset);
-    bufferNext(packTime, packOffset, packTrack, packData, packDataSize, packBytePos, isKeyframe, livePage[packTrack], aMeta, duration);
+    // Readers find packets through the index, so it only lists packets that are on a page.
+    if (!bufferNext(packTime, packOffset, packTrack, packData, packDataSize, packBytePos, isKeyframe,
+                    livePage[packTrack], aMeta, duration)) {
+      return;
+    }
     aMeta.update(packTime, packOffset, packTrack, packDataSize, packBytePos, isKeyframe,
                  DTSC::Packet::genericSize(packOffset, packBytePos, isKeyframe, packDataSize, duration));
   }

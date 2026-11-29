@@ -1377,6 +1377,19 @@ namespace Mist{
     };
     if (processControlledRealtime && !reportInputStats()) { return; }
 
+    // The source index holds the size of every key, so the live buffer can give each one a page it
+    // fits. Packets arrive in order: each track's position in its key list only moves forward.
+    std::map<size_t, size_t> nextKey;
+    const auto indexedKeySize = [&]() -> uint64_t {
+      if (!thisPacket.getFlag("keyframe") || M.getType(thisIdx) != "video") { return 0; }
+      DTSC::Keys keys(M.getKeys(thisIdx));
+      size_t & key = nextKey[thisIdx];
+      key = std::max(key, keys.getFirstValid());
+      while (key < keys.getEndValid() && keys.getTime(key) < thisTime) { ++key; }
+      if (key >= keys.getEndValid() || keys.getTime(key) != thisTime) { return 0; }
+      return keys.getSize(key++);
+    };
+
     seek(0);/// \TODO Is this actually needed?
     while (config->is_active){
       getNext();
@@ -1458,7 +1471,7 @@ namespace Mist{
         size_t dataLen;
         thisPacket.getString("data", data, dataLen);
         bufferLivePacket(thisTime + timeOffset, thisPacket.getInt("offset"), idx, data, dataLen, 0,
-                         thisPacket.getFlag("keyframe"), liveMeta, thisPacket.getInt("duration"));
+                         thisPacket.getFlag("keyframe"), liveMeta, thisPacket.getInt("duration"), indexedKeySize());
       }
       // Feeding the buffer is this input's activity: its own stream has no
       // viewers, and a paced or paused feed can easily outlast the inactivity

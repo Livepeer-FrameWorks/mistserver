@@ -47,6 +47,24 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
+  if (argc > 1 && std::string(argv[1]) == "full") {
+    // The size of a true live key is unknown, so it can outgrow its page. Readers find frames
+    // through the index: it may only list frames that are on a page.
+    const std::string frame(1024 * 1024, 'x');
+    const size_t frames = DEFAULT_DATA_PAGE_SIZE / frame.size() + 10;
+    for (size_t i = 0; i < frames; ++i) {
+      h.bufferLivePacket(i * 40, 0, 0, frame.data(), frame.size(), 0, !i, h.liveMeta);
+    }
+    const Util::RelAccX & tPages = h.liveMeta.pages(0);
+    const size_t stored = tPages.getInt("avail", tPages.getEndPos() - 1) / frame.size();
+    const size_t listed = DTSC::Parts(h.liveMeta.parts(0)).getValidCount();
+    if (!stored || stored >= frames || listed != stored || h.liveMeta.getLastms(0) != (stored - 1) * 40) {
+      fprintf(stderr, "FAIL: sent %zu frames, the page holds %zu, the index lists %zu up to %" PRIu64 "ms\n", frames,
+              stored, listed, h.liveMeta.getLastms(0));
+      return 1;
+    }
+    return 0;
+  }
   const char payload[16] = {0};
   const uint32_t track = 2; // exists only in the live meta
   try {
