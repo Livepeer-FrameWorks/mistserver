@@ -20,7 +20,8 @@ for name in ('Controller capacity lifecycle whep',
              'Process audit reaps adopted zombies while the test runs',
              'Process audit bounds children that ignore stop signals',
              'WebRTC signal handler owns the post-dup2 listener descriptor',
-             'A session that boots across a second boundary stays up'):
+             'A session that boots across a second boundary stays up',
+             'A session waiting for a registration lock left taken stops on SIGTERM'):
     if not any(row['name'] == name for row in rows):
         rows.append({'name': name})
 # Focused hardware builds can omit the WebRTC connector. The synthetic Linux
@@ -49,6 +50,8 @@ for name in (
     'Live zerolatency ignores admitted VOD lookahead',
     'MP4 tx3g cue text and timing survive Matroska recording',
     'Matroska recordings retain subtitle cues while WebM excludes them',
+    'Simulated live Matroska playback keeps GOPs larger than a live data page',
+    'Simulated live playback keeps GOPs larger than a live data page',
     'Sparse subtitles declare recording headers before a three minute first cue',
     'Stored Matroska subtitles serve complete WebVTT over HTTP',
     'Upload containers preserve video codecs, surround audio and subtitle durations',
