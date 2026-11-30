@@ -287,7 +287,8 @@ static inline void prime_stackframe() {}
 #define STRMSTAT_INVALID 255
 
 // Extra bytes in SHM_STREAM_STATE for process-controlled realtime streams.
-// byte 0 remains stream status, byte 1 remains startup progress; bytes 2 and 5 are unused.
+// byte 0 remains stream status, byte 1 remains startup progress; byte 5 is unused.
+#define STRMSTATE_BOOT_ACTIVITY_OFFSET 2 // u8 wrapping counter, changes whenever a booting input reads source data
 #define STRMSTATE_PROCESS_FEED_PAUSED_OFFSET 3
 #define STRMSTATE_FRAME_REFUSED_OFFSET 4 // u8 why a frame was not stored on a data page (FRAME_REFUSED_*)
 #define STRMSTATE_PROCESS_SOURCE_EOF_OFFSET 6 // u8 producer ended after previously supplying media

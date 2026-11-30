@@ -44,6 +44,7 @@ namespace Util{
   const IPC::sharedPage & streamStatePage(const std::string & streamname);
   uint8_t getStreamStatus(const std::string &streamname);
   uint8_t getStreamStatusPercentage(const std::string &streamname);
+  uint16_t getStreamBootProgress(const std::string & streamname);
   void setStreamOffline(const std::string & streamname);
   void clearStreamOffline(const std::string & streamname);
   void reportAttemptOffline();

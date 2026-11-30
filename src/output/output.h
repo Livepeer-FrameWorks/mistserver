@@ -114,6 +114,9 @@ namespace Mist{
   private: // these *should* not be messed with in child classes.
     std::unique_ptr<Comms::Users> vodInputLease;
     bool retryingIdleInput = false;
+    bool inputBootStalled = false; ///< The input was still starting when this output gave up on it.
+    bool inputBootWaitFailed = false; ///< The viewer left, or the wait was given up: never start the input again.
+    bool waitForInputBoot();
     std::map<size_t, uint32_t> currentPage;
     void loadPageForKey(size_t trackId, size_t keyNum);
     bool waitForTrackLoaded(size_t trackId);
@@ -160,6 +163,8 @@ namespace Mist{
     virtual bool recordingHeaderContainsTrack(size_t) const { return false; }
     PlayRewriteOutcome applyPlayRewrite(const char *requestType);
     bool playRewriteUnavailable() const { return playRewriteGate.unavailable(); }
+    /// True if a failed request may succeed when it is retried.
+    bool failureIsRetryable() const { return playRewriteUnavailable() || inputBootStalled; }
     std::string currentTarget;
     virtual bool inlineRestartCapable() const{
       return false;
@@ -224,6 +229,9 @@ namespace Mist{
     virtual bool trackReadyForOutput(size_t track) const { return true; }
 
     inline virtual bool keepGoing() { return Util::Config::is_active && myConn; }
+    /// For waits that do not read the connection: true if the remote end closed it and this output
+    /// ends with it. Outputs that outlive it, such as WHEP after its answer, decide in keepGoing().
+    bool viewerLeft() { return myConn.peerClosed() && !keepGoing(); }
 
     Comms::Connections statComm;
     bool isBlocking; ///< If true, indicates that myConn is blocking.

@@ -165,6 +165,9 @@ void parseThread(Mist::InputTS *input){
 
 namespace Mist{
 
+  /// Version of the index this input writes; a stored index of another version is regenerated.
+  static const int64_t TS_INDEX_VERSION = 2;
+
   /// Constructor of TS Input
   /// \arg cfg Util::Config that contains all current configurations.
   InputTS::InputTS(Util::Config *cfg) : Input(cfg){
@@ -175,6 +178,8 @@ namespace Mist{
     readPos = 0;
     unitStartSeen = false;
     capa["name"] = "TS";
+    capa["index"]["field"] = "ts_input_version";
+    capa["index"]["version"] = TS_INDEX_VERSION;
     capa["desc"] =
         "This input allows you to stream MPEG2-TS data from static files (/*.ts), streamed files "
         "or named pipes (stream://*.ts), streamed over HTTP (http(s)://*.ts, http(s)-ts://*), "
@@ -426,6 +431,7 @@ namespace Mist{
   }
 
   void InputTS::dataCallback(const char *ptr, size_t size){
+    noteBootActivity();
     if (standAlone){
       unitStartSeen |= assembler.assemble(tsStream, ptr, size, true, readPos);
     }else{
@@ -439,7 +445,7 @@ namespace Mist{
 
   bool InputTS::needHeader(){
     if (!standAlone){return false;}
-    return Input::needHeader() || M.inputLocalVars["ts_input_version"].asInt() != 2;
+    return Input::needHeader() || M.inputLocalVars["ts_input_version"].asInt() != TS_INDEX_VERSION;
   }
 
   /// Reads headers from a TS stream, and saves them into metadata
@@ -499,7 +505,7 @@ namespace Mist{
       meta.update(headerPack.getTime(), headerPack.getInt("offset"), idx, dataLen,
                   headerPack.getInt("bpos"), headerPack.getFlag("keyframe"), headerPack.getDataLen());
     }
-    meta.inputLocalVars["ts_input_version"] = 2;
+    meta.inputLocalVars["ts_input_version"] = TS_INDEX_VERSION;
     return true;
   }
 

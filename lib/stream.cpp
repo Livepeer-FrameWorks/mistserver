@@ -1186,6 +1186,14 @@ uint8_t Util::getStreamStatusPercentage(const std::string &streamname){
   return streamStatus.mapped[1];
 }
 
+/// Returns a value that changes whenever a booting input makes progress: its startup percentage
+/// and its source-read counter. A large file can take minutes to move one percentage step.
+uint16_t Util::getStreamBootProgress(const std::string & streamname) {
+  const IPC::sharedPage & streamStatus = streamStatePage(streamname);
+  if (!streamStatus || streamStatus.len <= STRMSTATE_BOOT_ACTIVITY_OFFSET) { return 0; }
+  return ((uint16_t)(uint8_t)streamStatus.mapped[1] << 8) | (uint8_t)streamStatus.mapped[STRMSTATE_BOOT_ACTIVITY_OFFSET];
+}
+
 /// Writes the status byte and clears the progress-percentage byte. Creates
 /// the page if missing.
 static void writeStreamState(const std::string & streamname, uint8_t status) {

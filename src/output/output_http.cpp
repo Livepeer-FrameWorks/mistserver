@@ -111,7 +111,7 @@ namespace Mist{
       H.Clean(); // make sure no parts of old requests are left in any buffers
       H.SetHeader("Server", APPIDENT);
       H.setCORSHeaders();
-      const bool unavailable = playRewriteUnavailable();
+      const bool unavailable = failureIsRetryable();
       if (unavailable) {
         H.SetHeader("Retry-After", "1");
         H.SetHeader("Connection", "close");

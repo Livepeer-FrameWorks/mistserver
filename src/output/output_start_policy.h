@@ -58,6 +58,18 @@ namespace Mist {
     return streamAlive || streamStatus == STRMSTAT_INIT || streamStatus == STRMSTAT_BOOT || streamStatus == STRMSTAT_WAIT;
   }
 
+  /// How long a booting input may make no progress before its viewers stop waiting for it.
+  static const uint64_t OUTPUT_INPUT_BOOT_STALL_MS = 60000;
+
+  /// startInput returns once the input holds its lock, which it takes before it reads its source.
+  /// Until the input is ready its metadata holds only part of the file and it accepts no readers,
+  /// so a viewer waits for as long as the input keeps making progress. An input that has its lock
+  /// but has not published a status yet (OFF) is starting too.
+  inline bool outputWaitsForInputBoot(bool streamAlive, uint8_t streamStatus, uint64_t sinceProgressMs) {
+    if (!streamAlive || sinceProgressMs >= OUTPUT_INPUT_BOOT_STALL_MS) { return false; }
+    return streamStatus == STRMSTAT_OFF || streamStatus == STRMSTAT_INIT || streamStatus == STRMSTAT_BOOT;
+  }
+
   /// A buffer that is still booting can expose its meta page before any track
   /// is valid or the meta is marked live; an output attached in that window
   /// would select nothing and end at once, so it waits for the buffer as well.

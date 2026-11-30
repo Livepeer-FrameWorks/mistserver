@@ -128,6 +128,7 @@ namespace Mist {
 #endif
 
     IPC::sharedPage streamStatus;
+    void noteBootActivity();
 
     std::map<size_t, std::map<uint32_t, uint64_t> > pageCounter;
 

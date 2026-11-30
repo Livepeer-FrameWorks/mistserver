@@ -540,6 +540,9 @@ namespace Mist{
   }
 
   /// Constructor of HLS Input
+  /// Version of the index this input writes; an older stored index is regenerated.
+  static const int64_t HLS_INDEX_VERSION = 4;
+
   InputHLS::InputHLS(Util::Config *cfg) : Input(cfg){
     zUTC = 0;
     self = this;
@@ -557,6 +560,8 @@ namespace Mist{
     currentIndex = 0;
 
     capa["name"] = "HLS";
+    capa["index"]["field"] = "version";
+    capa["index"]["version"] = HLS_INDEX_VERSION;
     capa["desc"] = "This input allows you to both play Video on Demand and live HLS streams stored "
                    "on the filesystem, as well as pull live HLS streams over HTTP and HTTPS.";
     capa["source_match"].append("/*.m3u8");
@@ -654,7 +659,7 @@ namespace Mist{
       INFO_MSG("Could not read existing header, regenerating");
       return false;
     }
-    if (!M.inputLocalVars.isMember("version") || M.inputLocalVars["version"].asInt() < 4){
+    if (!M.inputLocalVars.isMember("version") || M.inputLocalVars["version"].asInt() < HLS_INDEX_VERSION) {
       INFO_MSG("Header needs update, regenerating");
       return false;
     }
@@ -850,7 +855,7 @@ namespace Mist{
   /// Sets inputLocalVars based on data ingested
   void InputHLS::injectLocalVars(){
     meta.inputLocalVars.null();
-    meta.inputLocalVars["version"] = 4;
+    meta.inputLocalVars["version"] = HLS_INDEX_VERSION;
 
     // Write playlist entry info
     JSON::Value allEntries;

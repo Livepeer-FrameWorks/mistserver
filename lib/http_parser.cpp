@@ -596,7 +596,7 @@ bool HTTP::Parser::Read(Socket::Connection & conn, std::function<void(const char
       conn.close();
       return false;
     }
-    return complete && (!possiblyComplete || !conn || !JSON::Value(url).asInt());
+    return complete && (headerOnly || !possiblyComplete || !conn || !JSON::Value(url).asInt());
   }
   while (conn.Received().size()){
     // Make sure the received data ends in a newline (\n).
@@ -615,13 +615,13 @@ bool HTTP::Parser::Read(Socket::Connection & conn, std::function<void(const char
       }
     }
 
-    // return true if a parse succeeds, and is not a request
+    // A reply whose body length is unknown ends with its connection, unless only its headers are read.
     const bool complete = parse(conn.Received().get(), onData);
     if (parseFailed) {
       conn.close();
       return false;
     }
-    if (complete && (!possiblyComplete || !conn || !JSON::Value(url).asInt())) { return true; }
+    if (complete && (headerOnly || !possiblyComplete || !conn || !JSON::Value(url).asInt())) { return true; }
   }
   return false;
 } // HTTPReader::Read

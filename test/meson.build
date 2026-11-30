@@ -37,6 +37,14 @@ socketblockedsendtest = executable('socketblockedsendtest', 'socket_blocked_send
 test('A blocking send keeps calling back while its destination reads nothing', socketblockedsendtest,
      suite: 'Sockets')
 
+httpheadresponsetest = executable('httpheadresponsetest', 'http_head_response_unit.cpp', header_tgts,
+                                  dependencies: libmist_dep)
+test('Header-only replies are complete after their headers', httpheadresponsetest, suite: 'HTTP')
+
+socketpeerclosedtest = executable('socketpeerclosedtest', 'socket_peer_closed_unit.cpp', header_tgts,
+                                  dependencies: libmist_dep)
+test('A closed connection is noticed without reading from it', socketpeerclosedtest, suite: 'Sockets')
+
 udpsendsockettest = executable('udpsendsockettest', 'udp_send_socket_unit.cpp', header_tgts,
                                dependencies: libmist_dep)
 test('UDP API and push send sockets are connected to their destination instead of sitting on the wildcard address',
@@ -1827,6 +1835,16 @@ if ffmpeg_program.found()
   test('HLS defaults to AAC over EAC-3', find_program('python3'),
        args: [files('hls_audio_preference_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: false)
+  test('Inputs advertise the index version they write and rebuild an outdated index', find_program('python3'),
+       args: [files('input_index_version_integration.py'), meson.project_build_root(), ffmpeg_program],
+       depends: media_test_deps + [exec_tgts['MistInTS'], exec_tgts['MistInMP4'], exec_tgts['MistInEBML']],
+       suite: 'Processing', timeout: 120, is_parallel: false)
+  test('Cancelling a seek to media that is not loaded stops its output', find_program('python3'),
+       args: [files('index_boot_wait_integration.py'), meson.project_build_root(), ffmpeg_program, 'seek'],
+       depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 180, is_parallel: false)
+  test('The first viewer waits for a slow index and leaving stops the wait', find_program('python3'),
+       args: [files('index_boot_wait_integration.py'), meson.project_build_root(), ffmpeg_program],
+       depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 420, is_parallel: false)
   test('The first HLS viewer of a cold pulled replica gets a playlist', find_program('python3'),
        args: [files('hls_cold_replica_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutHLS'], exec_tgts['MistInDTSC'], exec_tgts['MistOutDTSC']],

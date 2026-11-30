@@ -21,8 +21,13 @@ namespace Mist{
     return none;
   }
 
+  /// Version of the index this input writes; a stored index of another version is regenerated.
+  static const int64_t MP4_INDEX_VERSION = 5;
+
   InputMP4::InputMP4(Util::Config *cfg) : Input(cfg){
     capa["name"] = "MP4";
+    capa["index"]["field"] = "mp4_input_version";
+    capa["index"]["version"] = MP4_INDEX_VERSION;
     capa["desc"] = "This input allows streaming of MP4 or MOV files as Video on Demand.";
     capa["source_match"].append("/*.mp4");
     capa["source_match"].append("http://*.mp4");
@@ -103,13 +108,16 @@ namespace Mist{
     return true;
   }
 
-  void InputMP4::dataCallback(const char *ptr, size_t size){readBuffer.append(ptr, size);}
+  void InputMP4::dataCallback(const char *ptr, size_t size) {
+    readBuffer.append(ptr, size);
+    noteBootActivity();
+  }
   size_t InputMP4::getDataCallbackPos() const{return readPos + readBuffer.size();}
 
   bool InputMP4::needHeader(){
     //Attempt to read cache, but force calling of the readHeader function anyway
     bool r = Input::needHeader();
-    if (!r && M.inputLocalVars["mp4_input_version"].asInt() != 5) {
+    if (!r && M.inputLocalVars["mp4_input_version"].asInt() != MP4_INDEX_VERSION) {
       meta.clear();
       return true;
     }
@@ -369,7 +377,7 @@ namespace Mist{
       }
     }
 
-    meta.inputLocalVars["mp4_input_version"] = 5;
+    meta.inputLocalVars["mp4_input_version"] = MP4_INDEX_VERSION;
     return true;
   }
 

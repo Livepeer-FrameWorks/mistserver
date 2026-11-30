@@ -586,7 +586,7 @@ namespace Mist{
     }
     // Trigger refusals use an HTTP status instead of an error playlist: a
     // handler outage remains retryable while an authoritative denial stays final.
-    if (HTTP::URL(reqUrl).getExt().substr(0, 3) != "m3u" || !strncmp(Util::mRExitReason, ER_TRIGGER, 7)) {
+    if (failureIsRetryable() || HTTP::URL(reqUrl).getExt().substr(0, 3) != "m3u" || !strncmp(Util::mRExitReason, ER_TRIGGER, 7)) {
       HTTPOutput::onFail(msg, critical);
       return;
     }

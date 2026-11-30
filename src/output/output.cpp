@@ -306,7 +306,7 @@ namespace Mist{
 
   void Output::initialize(){
     MEDIUM_MSG("initialize");
-    if (isInitialized){return;}
+    if (isInitialized || inputBootWaitFailed) { return; }
     if (!isPushing() && DTSC::trackValidMask == TRACK_VALID_EXT_HUMAN) {
       const PlayRewriteOutcome outcome = applyPlayRewrite("playback");
       if (outcome == PLAY_REWRITE_DENIED || outcome == PLAY_REWRITE_UNAVAILABLE) {
@@ -455,6 +455,38 @@ namespace Mist{
     meta.clear();
   }
 
+  /// Waits until the input this output starts or joins is ready. Returns false, with the output
+  /// failed or closed, if the viewer left, this process must stop, or the input stopped making progress.
+  bool Output::waitForInputBoot() {
+    inputBootStalled = false;
+    uint16_t progress = Util::getStreamBootProgress(streamName);
+    uint64_t progressAt = Util::bootMS();
+    while (true) {
+      const bool alive = Util::streamAlive(streamName);
+      const uint8_t status = Util::getStreamStatus(streamName);
+      const uint16_t current = Util::getStreamBootProgress(streamName);
+      const uint64_t now = Util::bootMS();
+      if (current != progress) {
+        progress = current;
+        progressAt = now;
+      }
+      if (!outputWaitsForInputBoot(alive, status, now - progressAt)) {
+        if (outputWaitsForInputBoot(alive, status, 0)) {
+          inputBootStalled = true;
+          onFail("Input made no progress while starting", true);
+          return false;
+        }
+        return true;
+      }
+      if (!keepGoing()) { return false; }
+      if (viewerLeft()) {
+        INFO_MSG("Viewer left while the input was starting");
+        return false;
+      }
+      Util::wait(100);
+    }
+  }
+
   /// Connects or reconnects to the stream.
   /// Assumes streamName class member has been set already.
   /// Will start input if not currently active, calls onFail() if this does not succeed.
@@ -483,6 +515,13 @@ namespace Mist{
     const bool attachProcessingBuffer = processingReaderAttachesBuffer(
       processingControlledRealtime(), Util::getStreamStatus(streamName), Util::streamAlive(streamName));
     const bool processReader = DTSC::trackValidMask == TRACK_VALID_INT_PROCESS;
+    // startInput waits blindly for an input that is already starting, so wait for it here first.
+    const bool waitsForInput = !isPushing() && !attachProcessingBuffer && !processReader;
+    if (waitsForInput && !waitForInputBoot()) {
+      inputBootWaitFailed = true;
+      meta.clear();
+      return;
+    }
     if (attachProcessingBuffer || targetParams.count("noinput") || (config->hasOption("noinput") && config->getBool("noinput"))) {
       if (!Util::streamAlive(streamName)){
         onFail("Stream not active already, aborting");
@@ -544,6 +583,12 @@ namespace Mist{
           return;
         }
       }
+    }
+
+    if (waitsForInput && !waitForInputBoot()) {
+      inputBootWaitFailed = true;
+      meta.clear();
+      return;
     }
 
     //Wipe currently selected tracks; metadata unload coming up
@@ -1043,6 +1088,11 @@ namespace Mist{
       }
 
       stats(true);
+      // Nothing reads the connection while waiting, so a viewer who left is only seen by asking.
+      if (!isRecording() && viewerLeft()) {
+        INFO_MSG("Viewer left while waiting for key %zu of track %zu", keyNum, trackId);
+        return;
+      }
       playbackSleep(50);
       meta.reloadReplacedPagesIfNeeded();
       pageNum = pageNumForKey(trackId, keyNum);

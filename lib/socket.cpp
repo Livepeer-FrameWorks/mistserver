@@ -1636,6 +1636,31 @@ bool Socket::Connection::spool(bool strictMode){
   }
 }
 
+/// Returns true if the connection is closed, or if the remote end has closed it: then it is closed
+/// here as well. Reads nothing, so received data and unread requests stay available. Always false
+/// for an open connection that is not a network socket. Use this where a wait does not read the
+/// connection; a read notices a closed connection by itself.
+bool Socket::Connection::peerClosed() {
+  if (!connected()) { return true; }
+  const int fd = getPureSocket();
+  if (fd < 0) { return false; }
+  // Unread data goes first, for example another request. A hang-up or reset ends the connection
+  // even then, and so does the end of a TLS stream: its last record stays unread before the close.
+  struct pollfd state = {fd, 0, 0};
+#if defined(POLLRDHUP) && defined(SSL)
+  if (sslConnected) { state.events = POLLRDHUP; }
+#endif
+  if (poll(&state, 1, 0) > 0 && state.revents) {
+    close();
+    return true;
+  }
+  char probe;
+  const ssize_t r = recv(fd, &probe, 1, MSG_PEEK | MSG_DONTWAIT);
+  if (r > 0 || (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))) { return false; }
+  close();
+  return true;
+}
+
 bool Socket::Connection::peek(){
   /// clear buffer
   downbuffer.clear();

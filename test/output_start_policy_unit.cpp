@@ -72,6 +72,25 @@ int main() {
     if (Mist::outputWaitsForBootingBuffer(state, 0, false)) { return fail("only booting states make an output wait"); }
   }
 
+  // A viewer waits for a starting input for as long as it makes progress, however long it takes.
+  const uint8_t startingStates[] = {STRMSTAT_OFF, STRMSTAT_INIT, STRMSTAT_BOOT};
+  for (uint8_t state : startingStates) {
+    if (!Mist::outputWaitsForInputBoot(true, state, 0) ||
+        !Mist::outputWaitsForInputBoot(true, state, Mist::OUTPUT_INPUT_BOOT_STALL_MS - 1)) {
+      return fail("a viewer must wait for an input that is starting");
+    }
+    if (Mist::outputWaitsForInputBoot(true, state, Mist::OUTPUT_INPUT_BOOT_STALL_MS)) {
+      return fail("a viewer must not wait for an input that makes no progress");
+    }
+    if (Mist::outputWaitsForInputBoot(false, state, 0)) {
+      return fail("a viewer must not wait for an input that ended");
+    }
+  }
+  const uint8_t startedStates[] = {STRMSTAT_WAIT, STRMSTAT_READY, STRMSTAT_SHUTDOWN, STRMSTAT_OFFLINE, STRMSTAT_INVALID};
+  for (uint8_t state : startedStates) {
+    if (Mist::outputWaitsForInputBoot(true, state, 0)) { return fail("only a starting input makes a viewer wait"); }
+  }
+
   // An output that reaches a starting stream before the buffer has created its
   // meta page keeps polling for it, instead of giving up within milliseconds
   // and never reaching the booting-buffer wait above.

@@ -9,9 +9,14 @@
 
 namespace Mist{
 
+  /// Version of the index this input writes; an older stored index is regenerated.
+  static const int64_t EBML_INDEX_VERSION = 9;
+
   InputEBML::InputEBML(Util::Config *cfg) : Input(cfg) {
     liveOffsetSet = false;
     capa["name"] = "EBML";
+    capa["index"]["field"] = "version";
+    capa["index"]["version"] = EBML_INDEX_VERSION;
     capa["desc"] = "Allows loading MKV, MKA, MK3D, MKS and WebM files for Video on Demand, or "
                    "accepts live streams in those formats over standard input.";
     capa["source_match"].append("/*.mkv");
@@ -159,6 +164,7 @@ namespace Mist{
   void InputEBML::dataCallback(const char *ptr, size_t size){
     readBuffer.append(ptr, size);
     totalBytes += size;
+    noteBootActivity();
   }
   size_t InputEBML::getDataCallbackPos() const{return readPos + readBuffer.size();}
 
@@ -239,7 +245,7 @@ namespace Mist{
 
   bool InputEBML::readExistingHeader(){
     if (!Input::readExistingHeader()) { return false; }
-    if (!M.inputLocalVars.isMember("version") || M.inputLocalVars["version"].asInt() < 9) {
+    if (!M.inputLocalVars.isMember("version") || M.inputLocalVars["version"].asInt() < EBML_INDEX_VERSION) {
       INFO_MSG("Header needs update, regenerating");
       return false;
     }
@@ -337,7 +343,7 @@ namespace Mist{
     for (const auto & delay : parser.codecDelays) {
       meta.inputLocalVars["codec_delays"][std::to_string(delay.first)] = delay.second;
     }
-    meta.inputLocalVars["version"] = 9;
+    meta.inputLocalVars["version"] = EBML_INDEX_VERSION;
     if (wholeFile) { meta.inputLocalVars["complete"] = 1; }
     return true;
   }

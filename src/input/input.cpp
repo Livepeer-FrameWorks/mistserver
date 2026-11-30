@@ -750,6 +750,12 @@ namespace Mist{
     return 0;
   }
 
+  /// Tells viewers waiting for this input to boot that it is still reading its source.
+  void Input::noteBootActivity() {
+    if (!streamStatus || streamStatus.len <= STRMSTATE_BOOT_ACTIVITY_OFFSET) { return; }
+    if (streamStatus.mapped[0] == STRMSTAT_BOOT) { ++streamStatus.mapped[STRMSTATE_BOOT_ACTIVITY_OFFSET]; }
+  }
+
   int Input::run(){
     Comms::sessionConfigCache();
     if (streamStatus){streamStatus.mapped[0] = STRMSTAT_BOOT;}

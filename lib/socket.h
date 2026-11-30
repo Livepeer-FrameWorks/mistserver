@@ -241,6 +241,7 @@ namespace Socket{
     bool isLocal(); ///< Returns true if remote address is a local address.
     // buffered i/o methods
     bool spool(bool strictMode = false);                   ///< Updates the downbufferinternal variables.
+    bool peerClosed(); ///< Closes the connection and returns true if the remote end is gone. Consumes no data.
     bool peek();                    ///< Clears the downbuffer and fills it with peek
     Buffer &Received();             ///< Returns a reference to the download buffer.
     const Buffer &Received() const; ///< Returns a reference to the download buffer.
