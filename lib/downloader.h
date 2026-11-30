@@ -7,6 +7,17 @@
 #include <functional>
 
 namespace HTTP{
+  /// Restricts every fetch of this process to what may follow from its source: the source's own
+  /// host and port, and anything public. Set by inputs, whose sources may be given by customers.
+  /// A source with another protocol than HTTP, RTSP or DTSC lifts the restriction.
+  /// With publicNames, the source's host name may not resolve to a non-public address either.
+  void restrictToSource(const std::string & source, bool publicNames);
+  /// Whether an input may open the URI: a network source may not lead to local files, the
+  /// controlling terminal's input or this server's own storage credentials.
+  bool sourceMayOpen(const HTTP::URL & uri);
+  /// Whether an input may connect to the address for the URL.
+  bool sourceMayConnect(const HTTP::URL & link, const sockaddr *addr);
+
   class Downloader{
   public:
     Downloader();
@@ -68,6 +79,9 @@ namespace HTTP{
     /// True while the requested resource may legitimately not exist (an optional sidecar such as a
     /// .dtsh header): failing to retrieve it is then logged as a detail, not as a failure.
     bool optionalResource;
+    /// Whether requests follow the rules set by restrictToSource. Only a destination that is
+    /// configured for the server itself, such as a trigger handler, turns this off.
+    bool followSourceRules;
     bool isProxied() const;
     const HTTP::URL &lastURL();
 

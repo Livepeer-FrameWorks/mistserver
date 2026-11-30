@@ -329,6 +329,65 @@ std::string Socket::sockaddrToString(const sockaddr* A){
   }
 }
 
+/// Gets the IPv4 address (host byte order) that an address is or stands for: IPv4-mapped,
+/// IPv4-compatible, NAT64 and 6to4 addresses reach one.
+static bool embeddedIPv4(const sockaddr *addr, uint32_t & ip) {
+  if (addr->sa_family == AF_INET) {
+    ip = ntohl(((const sockaddr_in *)addr)->sin_addr.s_addr);
+    return true;
+  }
+  if (addr->sa_family != AF_INET6) { return false; }
+  const uint8_t *b = ((const sockaddr_in6 *)addr)->sin6_addr.s6_addr;
+  static const uint8_t zero[12] = {0};
+  static const uint8_t nat64[12] = {0x00, 0x64, 0xff, 0x9b};
+  const bool mapped = !memcmp(b, zero, 10) && b[10] == 0xff && b[11] == 0xff;
+  const bool compatible = !memcmp(b, zero, 12) && (b[12] || b[13] || b[14]);
+  if (mapped || compatible || !memcmp(b, nat64, 12)) {
+    ip = (uint32_t)b[12] << 24 | b[13] << 16 | b[14] << 8 | b[15];
+    return true;
+  }
+  if (b[0] == 0x20 && b[1] == 0x02) {
+    ip = (uint32_t)b[2] << 24 | b[3] << 16 | b[4] << 8 | b[5];
+    return true;
+  }
+  return false;
+}
+
+bool Socket::isHostOrLinkAddress(const sockaddr *addr) {
+  uint32_t ip = 0;
+  if (embeddedIPv4(addr, ip)) {
+    return (ip >> 24) == 0 || (ip >> 24) == 127 || (ip >> 16) == 0xA9FE; // 0/8, 127/8, 169.254/16
+  }
+  if (addr->sa_family != AF_INET6) { return true; }
+  const struct in6_addr & a = ((const sockaddr_in6 *)addr)->sin6_addr;
+  return IN6_IS_ADDR_UNSPECIFIED(&a) || IN6_IS_ADDR_LOOPBACK(&a) || IN6_IS_ADDR_LINKLOCAL(&a);
+}
+
+bool Socket::isPublicAddress(const sockaddr *addr) {
+  if (isHostOrLinkAddress(addr)) { return false; }
+  uint32_t ip = 0;
+  if (embeddedIPv4(addr, ip)) {
+    struct Range {
+        uint32_t net;
+        uint8_t bits;
+    };
+    static const Range ranges[] = {
+      {0x0A000000, 8},  {0x64400000, 10}, {0xAC100000, 12}, // 10/8, 100.64/10, 172.16/12
+      {0xC0000000, 24}, {0xC0000200, 24}, {0xC0A80000, 16}, // 192.0.0/24, 192.0.2/24, 192.168/16
+      {0xC6120000, 15}, {0xC6336400, 24}, {0xCB007100, 24}, // 198.18/15, 198.51.100/24, 203.0.113/24
+      {0xE0000000, 4},  {0xF0000000, 4}, // multicast, reserved and broadcast
+    };
+    for (const Range & r : ranges) {
+      if ((ip >> (32 - r.bits)) == (r.net >> (32 - r.bits))) { return false; }
+    }
+    return true;
+  }
+  // Only 2000::/3 is public unicast; Teredo (2001::/32) and documentation (2001:db8::/32) are not.
+  const uint8_t *b = ((const sockaddr_in6 *)addr)->sin6_addr.s6_addr;
+  if ((b[0] & 0xE0) != 0x20) { return false; }
+  return !(b[0] == 0x20 && b[1] == 0x01 && ((!b[2] && !b[3]) || (b[2] == 0x0d && b[3] == 0xb8)));
+}
+
 bool Socket::isLocalhost(const std::string &remotehost){
   std::string tmpInput = remotehost;
   std::string bf = Socket::getBinForms(tmpInput);
@@ -1395,7 +1454,8 @@ Socket::Connection::Connection(std::string host, int port, bool nonblock, bool w
 /// Open TCP connection.
 /// Closes any existing connections and resets all internal values beforehand.
 void Socket::Connection::open(std::string host, int port, bool nonblock, bool with_ssl, const std::string & hostname,
-                              bool verifyPeer, const std::string &caFile) {
+                              bool verifyPeer,
+                              const std::string & caFile, const std::function<bool(const sockaddr *)> & mayConnect) {
   drop();
   clear();
   if (with_ssl){
@@ -1441,6 +1501,11 @@ void Socket::Connection::open(std::string host, int port, bool nonblock, bool wi
 
   lastErr = "";
   for (rp = result; rp; rp = rp->ai_next){
+    // Checked on the address that is connected to, so a name cannot resolve differently afterwards.
+    if (mayConnect && !mayConnect(rp->ai_addr)) {
+      lastErr = "address not allowed for this source";
+      continue;
+    }
     sSend = socket(rp->ai_family, SOCK_STREAM, rp->ai_protocol);
     if (sSend < 0){continue;}
     setFDBlocking(sSend, false);

@@ -130,6 +130,11 @@ namespace HTTP{
 
   bool URIReader::open(const HTTP::URL &uri){
     close();
+    if (!sourceMayOpen(uri)) {
+      FAIL_MSG("Not opening %s: a network source may only lead to other network resources", logTarget(uri.getUrl()).c_str());
+      stateType = HTTP::Closed;
+      return false;
+    }
     myURI = uri;
     originalUrl = myURI;
 

@@ -37,6 +37,9 @@ socketblockedsendtest = executable('socketblockedsendtest', 'socket_blocked_send
 test('A blocking send keeps calling back while its destination reads nothing', socketblockedsendtest,
      suite: 'Sockets')
 
+sourceaddresstest = executable('sourceaddresstest', 'source_address_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('Sources reach public hosts and their own host only', sourceaddresstest, suite: 'HTTP')
+
 logtargettest = executable('logtargettest', 'log_target_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Push targets are logged without keys', logtargettest, suite: 'HTTP')
 
@@ -1872,6 +1875,9 @@ if ffmpeg_program.found()
   test('HLS defaults to AAC over EAC-3', find_program('python3'),
        args: [files('hls_audio_preference_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: false)
+  test('A source cannot lead its input to local services or files', find_program('python3'),
+       args: [files('input_source_address_integration.py'), meson.project_build_root(), ffmpeg_program],
+       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: false)
   test('A live HLS pull survives a stream that gets no track', find_program('python3'),
        args: [files('hls_input_missing_track_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: false)

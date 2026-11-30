@@ -1,5 +1,6 @@
 #include "input_dtsc.h"
 
+#include <mist/downloader.h>
 #include <mist/bitfields.h>
 #include <mist/defines.h>
 #include <mist/http_parser.h>
@@ -144,7 +145,8 @@ namespace Mist{
     Util::sanitizeName(streamName);
     if (!streamName.size()) { streamName = config->getString("streamname"); }
 
-    srcConn.open(host, port, true, url.protocol == "dtscs");
+    srcConn.open(host, port, true, url.protocol == "dtscs", "", false, "",
+                 [url](const sockaddr *addr) { return HTTP::sourceMayConnect(url, addr); });
     srcConn.Received().splitter.clear();
     if (!srcConn) { return false; }
     JSON::Value prep;

@@ -1,0 +1,164 @@
+#include <mist/downloader.h>
+#include <mist/socket.h>
+
+#include <arpa/inet.h>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <unistd.h>
+
+static int failed = 0;
+
+static void check(bool ok, const std::string & what) {
+  if (!ok) {
+    std::cerr << "FAIL: " << what << std::endl;
+    ++failed;
+  }
+}
+
+static sockaddr_storage parse(const std::string & ip) {
+  sockaddr_storage out;
+  memset(&out, 0, sizeof(out));
+  if (ip.find(':') == std::string::npos) {
+    out.ss_family = AF_INET;
+    if (inet_pton(AF_INET, ip.c_str(), &((sockaddr_in *)&out)->sin_addr) != 1) { abort(); }
+  } else {
+    out.ss_family = AF_INET6;
+    if (inet_pton(AF_INET6, ip.c_str(), &((sockaddr_in6 *)&out)->sin6_addr) != 1) { abort(); }
+  }
+  return out;
+}
+
+static bool mayConnect(const std::string & url, const std::string & ip) {
+  const sockaddr_storage addr = parse(ip);
+  return HTTP::sourceMayConnect(HTTP::URL(url), (const sockaddr *)&addr);
+}
+
+/// A name whose DNS points at this host, as a source's owner can make it do at any moment.
+static int resolveToLoopback(const char *, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
+  return ::getaddrinfo("127.0.0.1", service, hints, res);
+}
+
+int main() {
+  const char *publicAddresses[] = {"1.1.1.1",    "8.8.8.8",         "100.63.255.255", "100.128.0.1",
+                                   "172.15.0.1", "172.32.0.1",      "192.167.1.1",    "198.17.1.1",
+                                   "223.1.1.1",  "2606:4700::1111", "::ffff:1.1.1.1", "64:ff9b::101:101"};
+  for (const char *ip : publicAddresses) {
+    const sockaddr_storage a = parse(ip);
+    check(Socket::isPublicAddress((const sockaddr *)&a), std::string(ip) + " is public");
+  }
+  const char *internal[] = {"0.0.0.0",
+                            "0.1.2.3",
+                            "10.0.0.1",
+                            "100.64.0.1",
+                            "100.127.255.255",
+                            "127.0.0.1",
+                            "127.8.9.1",
+                            "169.254.169.254",
+                            "172.16.0.1",
+                            "172.31.255.1",
+                            "192.0.0.1",
+                            "192.168.1.1",
+                            "198.18.0.1",
+                            "198.19.255.1",
+                            "224.0.0.1",
+                            "255.255.255.255",
+                            "::",
+                            "::1",
+                            "::127.0.0.1",
+                            "::ffff:127.0.0.1",
+                            "::ffff:10.0.0.1",
+                            "64:ff9b::7f00:1",
+                            "64:ff9b::a9fe:a9fe",
+                            "2002:7f00:1::",
+                            "2002:a00:1::1",
+                            "2001::1",
+                            "2001:db8::1",
+                            "fc00::1",
+                            "fd12::1",
+                            "fe80::1",
+                            "fec0::1",
+                            "ff02::1",
+                            "100::1"};
+  for (const char *ip : internal) {
+    const sockaddr_storage a = parse(ip);
+    check(!Socket::isPublicAddress((const sockaddr *)&a), std::string(ip) + " is not public");
+  }
+
+  // A public source may spread over other public hosts (CDNs, redirects, keys) and nothing else.
+  HTTP::restrictToSource("https://origin.example.com/live/index.m3u8", false);
+  check(mayConnect("https://origin.example.com/seg.ts", "1.1.1.1"), "a source reaches its own public host");
+  check(mayConnect("https://cdn.example.net:8443/seg.ts", "8.8.8.8"), "a source reaches a public CDN on another host and port");
+  check(mayConnect("http://keys.example.org/key", "2606:4700::1111"), "a source reaches a public key server");
+  check(!mayConnect("http://127.0.0.1:4242/", "127.0.0.1"), "a source does not reach another service on this host");
+  check(!mayConnect("http://cdn.example.net/", "10.0.0.1"), "another host does not lead to a private address");
+  check(!mayConnect("https://origin.example.com/seg.ts", "127.0.0.1"), "the source's own name does not lead to this host");
+  check(!mayConnect("https://origin.example.com/seg.ts", "::ffff:127.0.0.1"), "nor as an IPv4-mapped address");
+  check(!mayConnect("https://origin.example.com/seg.ts", "169.254.169.254"), "nor to a metadata service");
+  check(mayConnect("https://origin.example.com/seg.ts", "10.0.0.1"), "a source's own name may be a private host by default");
+  check(!mayConnect("https://origin.example.com:8443/seg.ts", "10.0.0.1"), "but not on another port");
+  HTTP::restrictToSource("https://origin.example.com/live/index.m3u8", true);
+  check(!mayConnect("https://origin.example.com/seg.ts", "10.0.0.1"), "a source that must have a public name may not");
+  check(mayConnect("https://cdn.example.net/seg.ts", "8.8.8.8"), "and still reaches a public CDN");
+  check(!HTTP::sourceMayOpen(HTTP::URL("file:///etc/hostname")), "a network source does not open a local file");
+  check(!HTTP::sourceMayOpen(HTTP::URL("s3+https://bucket.example.com/x")), "nor uses this server's storage credentials");
+  check(HTTP::sourceMayOpen(HTTP::URL("https://cdn.example.net/seg.ts")), "a network source opens other network resources");
+
+  // Literal sources are chosen as they are: the artifact relay on this host, or an approved private host.
+  HTTP::restrictToSource("http://127.0.0.1:18007/internal/artifact/vod/a.mkv", true);
+  check(mayConnect("http://127.0.0.1:18007/internal/artifact/vod/a.mkv.dtsh", "127.0.0.1"), "a local relay source keeps working");
+  check(!mayConnect("http://127.0.0.1:4242/api2", "127.0.0.1"), "a local relay source reaches no other local port");
+  HTTP::restrictToSource("http://[::1]:18007/a.mkv", true);
+  check(mayConnect("http://[::1]:18007/a.mkv", "::1"), "a local IPv6 relay source keeps working");
+  HTTP::restrictToSource("http://localhost:18007/a.mkv", true);
+  check(mayConnect("http://localhost:18007/a.mkv", "127.0.0.1"), "a relay source on localhost keeps working");
+  HTTP::restrictToSource("rtsp://192.168.1.20:554/stream", true);
+  check(mayConnect("rtsp://192.168.1.20:554/stream", "192.168.1.20"), "an approved private camera keeps working");
+  // A forced container is still the same HTTP source.
+  HTTP::restrictToSource("https-hls://origin.example.com/live", true);
+  check(!mayConnect("http://127.0.0.1:4242/", "127.0.0.1"), "a source with a forced container is restricted too");
+  check(mayConnect("https://cdn.example.net/seg.ts", "8.8.8.8"), "and still reaches a public CDN");
+  // Numeric names that some resolvers read as addresses are names.
+  for (const char *host : {"2130706433", "0x7f000001", "127.1", "0177.0.0.1"}) {
+    HTTP::restrictToSource(std::string("http://") + host + ":4242/a.m3u8", false);
+    check(!mayConnect(std::string("http://") + host + ":4242/a.m3u8", "127.0.0.1"), std::string(host) + " does not reach this host");
+  }
+  HTTP::restrictToSource("/media/local.m3u8", false);
+  check(HTTP::sourceMayOpen(HTTP::URL("file:///media/seg.ts")), "a local source opens local files");
+
+  // The check is on the connected address: a name that resolves elsewhere when connecting is refused.
+  Socket::Server server(0, "127.0.0.1", true);
+  std::string host;
+  uint32_t port = 0;
+  Socket::getSocketName(server.getSocket(), host, port);
+  Socket::setAddrInfoResolver(resolveToLoopback);
+  const std::string rebound = "http://origin.example.com:" + std::to_string(port) + "/index.m3u8";
+  HTTP::restrictToSource(rebound, false);
+  HTTP::Downloader restricted;
+  restricted.retryCount = 1;
+  restricted.dataTimeout = 1;
+  restricted.get(rebound);
+  check(!server.accept(true), "a name that now resolves to this host is not connected to");
+  // Without the rule the same request does arrive, so the refusal above is the rule's.
+  HTTP::Downloader trusted;
+  trusted.followSourceRules = false;
+  trusted.retryCount = 1;
+  trusted.dataTimeout = 1;
+  std::thread request([&]() { trusted.get(rebound); });
+  bool arrived = false;
+  for (int i = 0; i < 100 && !arrived; ++i) {
+    Socket::Connection c = server.accept(true);
+    arrived = c;
+    c.close();
+    usleep(20000);
+  }
+  server.close();
+  request.join();
+  check(arrived, "a destination configured for the server itself is not restricted");
+  Socket::setAddrInfoResolver(nullptr);
+
+  if (!failed) { std::cout << "sources reach public hosts and their own host only" << std::endl; }
+  return failed ? 1 : 0;
+}

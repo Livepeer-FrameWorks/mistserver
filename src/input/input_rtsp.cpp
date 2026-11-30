@@ -1,5 +1,7 @@
 #include "input_rtsp.h"
 
+#include <mist/downloader.h>
+
 Mist::InputRTSP *classPointer = 0;
 Socket::Connection *mainConn = 0;
 
@@ -150,7 +152,9 @@ namespace Mist{
   }
 
   bool InputRTSP::openStreamSource(){
-    tcpCon.open(url.host, url.getPort(), false);
+    const HTTP::URL target = url;
+    tcpCon.open(url.host, url.getPort(), false, false, "", false, "",
+                [target](const sockaddr *addr) { return HTTP::sourceMayConnect(target, addr); });
     mainConn = &tcpCon;
     if (!tcpCon){
       Util::logExitReason(ER_READ_START_FAILURE, "Opening TCP socket %s:%" PRIu16 " failed", url.host.c_str(), url.getPort());

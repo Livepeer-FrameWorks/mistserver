@@ -119,6 +119,13 @@ namespace Socket{
   void getLocal(std::deque<std::string> & addrs);
   /// Returns true if given human-readable address (address, not hostname) is a local address.
   bool isLocal(const std::string &host);
+  /// Returns true for an address on the public internet. Loopback, private, shared (CGNAT),
+  /// link-local, multicast and reserved addresses are not, nor is an IPv6 address that stands for
+  /// such an IPv4 address.
+  bool isPublicAddress(const sockaddr *addr);
+  /// Returns true for an address of this host itself or its link: loopback, unspecified or link-local
+  /// (which holds cloud metadata services), also when written as an IPv6 address.
+  bool isHostOrLinkAddress(const sockaddr *addr);
   /// Returns true if given human-readable hostname is a local address.
   bool isLocalhost(const std::string &host);
   bool checkTrueSocket(int sock);
@@ -214,7 +221,9 @@ namespace Socket{
     // generic methods
     void open(int sockNo); // Open from existing socket connection.
     void open(std::string host, int port, bool nonblock, bool with_ssl = false, const std::string & hostname = "",
-              bool verifyPeer = false, const std::string &caFile = ""); // Open TCP connection.
+              bool verifyPeer = false, const std::string & caFile = "",
+              const std::function<bool(const sockaddr *)> & mayConnect = nullptr); ///< Open TCP connection, only to
+                                                                                   ///< addresses mayConnect accepts.
     void open(std::string adres, bool nonblock = false); // Open Unix connection.
     void open(int write, int read);                      // Open from two existing file descriptors.
 #ifdef SSL

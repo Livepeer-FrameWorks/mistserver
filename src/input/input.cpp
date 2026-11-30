@@ -487,6 +487,10 @@ namespace Mist{
       }
     }
 
+    // What the source leads to (redirects, playlists, segments, keys) may come from whoever runs it.
+    HTTP::restrictToSource(config->getString("input"),
+                           Util::getStreamConfig(config->getString("streamname"))["public_source_names"].asBool());
+
     char *isChild = getenv("HOLY_CHILD");
     if (isChild) { unsetenv("HOLY_CHILD"); }
     if (!checkArguments()) {

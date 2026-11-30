@@ -22,6 +22,55 @@ static const std::string emptyString;
 
 namespace HTTP{
 
+  /// The source every fetch of this process has to follow from, see restrictToSource.
+  static bool sourceRestricted = false;
+  static bool sourcePublicNames = false;
+  static HTTP::URL restrictedSource;
+
+  void restrictToSource(const std::string & source, bool publicNames) {
+    HTTP::URL url(source);
+    // "http-hls", "https-ts", "s3+https-hls" and such are HTTP sources with a forced container.
+    const size_t dash = url.protocol.find('-');
+    const std::string container = dash == std::string::npos ? "" : url.protocol.substr(dash + 1);
+    const bool forced = container == "hls" || container == "ts";
+    if (forced) { url = HTTP::URL(url.protocol.substr(0, dash) + source.substr(source.find("://"))); }
+    const std::string & p = url.protocol;
+    sourceRestricted = source.find("://") != std::string::npos && (dash == std::string::npos || forced) &&
+      (p == "http" || p == "https" || p == "s3+http" || p == "s3+https" || p == "rtsp" || p == "rtsps" || p == "dtsc" || p == "dtscs");
+    sourcePublicNames = publicNames;
+    restrictedSource = url;
+  }
+
+  bool sourceMayOpen(const HTTP::URL & uri) {
+    if (!sourceRestricted || uri.protocol == "http" || uri.protocol == "https") { return true; }
+    return restrictedSource.protocol.compare(0, 3, "s3+") == 0 && uri.protocol.compare(0, 3, "s3+") == 0 &&
+      uri.host == restrictedSource.host;
+  }
+
+  /// Whether the host is the literal form of exactly this address. Comparing with the address that
+  /// is connected to keeps spellings that parsers read differently (such as octal) from counting.
+  static bool isLiteralFor(const std::string & host, const sockaddr *addr) {
+    struct in_addr v4;
+    struct in6_addr v6;
+    if (inet_pton(AF_INET, host.c_str(), &v4) == 1) {
+      if (addr->sa_family == AF_INET) { return ((const sockaddr_in *)addr)->sin_addr.s_addr == v4.s_addr; }
+      if (addr->sa_family != AF_INET6) { return false; }
+      const struct in6_addr & a = ((const sockaddr_in6 *)addr)->sin6_addr;
+      return IN6_IS_ADDR_V4MAPPED(&a) && !memcmp(a.s6_addr + 12, &v4, 4);
+    }
+    return inet_pton(AF_INET6, host.c_str(), &v6) == 1 && addr->sa_family == AF_INET6 &&
+      !memcmp(&((const sockaddr_in6 *)addr)->sin6_addr, &v6, sizeof(v6));
+  }
+
+  bool sourceMayConnect(const HTTP::URL & link, const sockaddr *addr) {
+    if (!sourceRestricted || Socket::isPublicAddress(addr)) { return true; }
+    if (link.host != restrictedSource.host || link.getPort() != restrictedSource.getPort()) { return false; }
+    // A literal address or localhost was chosen as the source itself. A name was too, but where it
+    // points is decided by whoever runs its DNS, so it never reaches this host.
+    if (link.host == "localhost" || isLiteralFor(link.host, addr)) { return true; }
+    return !sourcePublicNames && !Socket::isHostOrLinkAddress(addr);
+  }
+
   Downloader::Downloader(){
     evLoop = 0;
     nbBlocking = false;
@@ -30,6 +79,7 @@ namespace HTTP{
     dataTimeout = 5;
     retryCount = 5;
     optionalResource = false;
+    followSourceRules = true;
     reqSent = false;
     ssl = false;
     proxied = false;
@@ -126,6 +176,10 @@ namespace HTTP{
       char probe;
       if (recv(conn.getSocket(), &probe, 1, MSG_PEEK | MSG_DONTWAIT) == 0) { conn.close(); }
     }
+    std::function<bool(const sockaddr *)> mayConnect;
+    if (followSourceRules && sourceRestricted) {
+      mayConnect = [link](const sockaddr *addr) { return sourceMayConnect(link, addr); };
+    }
     // Reconnect if needed
     if (!proxied || needSSL){
       if (!conn || link.host != connectedHost || link.getPort() != connectedPort || needSSL != ssl) {
@@ -134,12 +188,23 @@ namespace HTTP{
         connectedHost = link.host;
         connectedPort = link.getPort();
 #ifdef SSL
-        conn.open(connectedHost, connectedPort, !nbBlocking, needSSL);
+        conn.open(connectedHost, connectedPort, !nbBlocking, needSSL, "", false, "", mayConnect);
 #else
-        conn.open(connectedHost, connectedPort, !nbBlocking);
+        conn.open(connectedHost, connectedPort, !nbBlocking, false, "", false, "", mayConnect);
 #endif
       }
     }else{
+      // The proxy connects on our behalf, so every address the host has must be allowed.
+      if (mayConnect) {
+        const std::deque<Socket::Address> addrs = Socket::getAddrs(link.host, link.getPort());
+        bool allowed = addrs.size();
+        for (const Socket::Address & addr : addrs) { allowed = allowed && mayConnect(addr); }
+        if (!allowed) {
+          FAIL_MSG("Not fetching from %s: address not allowed for this source", link.host.c_str());
+          conn.close();
+          return;
+        }
+      }
       if (!conn || proxyUrl.host != connectedHost || proxyUrl.getPort() != connectedPort || needSSL != ssl) {
         conn.close();
         conn.Received().clear();

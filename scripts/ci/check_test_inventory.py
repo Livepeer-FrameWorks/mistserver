@@ -52,6 +52,8 @@ required.update({
     'A processing recording fails with a reason for every refused frame',
     'Reserved live pages fit the 32-bit sizes in the page list',
     'Live tracks with oversized data pages leave shared memory for other tracks',
+    'Sources reach public hosts and their own host only',
+    'A source cannot lead its input to local services or files',
     'Push targets are logged without keys',
     'A live HLS pull survives a stream that gets no track',
     'Header-only replies are complete after their headers',

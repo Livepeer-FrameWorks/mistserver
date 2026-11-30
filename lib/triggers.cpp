@@ -149,6 +149,7 @@ namespace Triggers{
     INFO_MSG("Executing %s trigger: %s (%s)", trigger.c_str(), value.c_str(), sync ? "blocking" : "asynchronous");
     if (value.substr(0, 7) == "http://" || value.substr(0, 8) == "https://"){// interpret as url
       HTTP::Downloader DL;
+      DL.followSourceRules = false; // A handler is configured for this server, usually on this host.
       DL.setHeader("X-Trigger", trigger);
       std::string iid = Util::getGlobalConfig("iid", false).asString();
       if (iid.size()){
