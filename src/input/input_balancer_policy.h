@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdlib>
 #include <string>
 
 namespace Mist {
@@ -25,20 +24,8 @@ namespace Mist {
   /// a private address. It is not part of the source, so whoever chose the source cannot add it.
   static const char *const PRIVATE_NAMES_HEADER = "X-Private-Source-Names";
 
-  /// Passes the load balancer's approval on to the input that is started for this stream, or
-  /// clears an earlier one. A fallback source did not come from the load balancer.
-  inline void passPrivateNamesApproval(const std::string & stream, BalancerResponseKind kind, const std::string & header) {
-    // Child processes inherit the variable, so it names the stream that it is for.
-    if (stream.size() && kind == BALANCER_USE_RESPONSE && header == "1") {
-      setenv("MIST_PRIVATE_SOURCE_NAMES", stream.c_str(), 1);
-    } else {
-      unsetenv("MIST_PRIVATE_SOURCE_NAMES");
-    }
-  }
-
-  /// Whether the load balancer approved private names for this stream's source.
-  inline bool privateNamesApproved(const std::string & stream) {
-    const char *approved = getenv("MIST_PRIVATE_SOURCE_NAMES");
-    return approved && stream.size() && stream == approved;
+  /// Whether a load balancer response approves that. A fallback source is not from the response.
+  inline bool approvesPrivateNames(BalancerResponseKind kind, const std::string & header) {
+    return kind == BALANCER_USE_RESPONSE && header == "1";
   }
 } // namespace Mist

@@ -30,6 +30,11 @@ namespace Util{
   pid_t streamInputPid(const std::string & streamname);
   std::set<std::string> streamTags(const std::string &streamname);
   bool checkStreamKey(std::string & streamName);
+  /// startInput override that lets the name of the started source resolve to a private address,
+  /// where the stream's configuration otherwise refuses that (public_source_names).
+  static const char *const PRIVATE_NAMES_OVERRIDE = "privateSourceNames";
+  /// Whether this process was started with that override, for this stream.
+  bool privateNamesApproved(const std::string & streamname);
   bool startInput(std::string streamname, std::string filename = "", bool forkFirst = true, bool isProvider = false,
                   const std::map<std::string, std::string> & overrides = std::map<std::string, std::string>(),
                   pid_t *spawn_pid = NULL, bool *outOffline = NULL);

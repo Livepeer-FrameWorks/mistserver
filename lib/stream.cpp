@@ -641,6 +641,14 @@ bool Util::checkStreamKey(std::string & streamName) {
   return false;
 }
 
+/// Names the stream whose source was approved. Processes inherit it from whoever started them.
+static const char *const PRIVATE_NAMES_ENV = "MIST_PRIVATE_SOURCE_NAMES";
+
+bool Util::privateNamesApproved(const std::string & streamname) {
+  const char *approved = getenv(PRIVATE_NAMES_ENV);
+  return approved && streamname.size() && streamname == approved;
+}
+
 /// Assures the input for the given stream name is active.
 /// Does stream name sanitation first, followed by a stream name length check (<= 100 chars).
 /// Then, checks if an input is already active by running streamAlive(). If yes, return true.
@@ -648,6 +656,8 @@ bool Util::checkStreamKey(std::string & streamName) {
 /// current configuration. At this point, fails and aborts if MistController isn't running.
 bool Util::startInput(std::string streamname, std::string filename, bool forkFirst, bool isProvider,
                       const std::map<std::string, std::string> & overrides, pid_t *spawn_pid, bool *outOffline) {
+  // An approval that this process was started with is not for the source it starts now.
+  if (getenv(PRIVATE_NAMES_ENV)) { unsetenv(PRIVATE_NAMES_ENV); }
   sanitizeName(streamname);
   if (streamname.size() > 100){
     FAIL_MSG("Stream opening denied: %s is longer than 100 characters (%zu).", streamname.c_str(),
@@ -783,6 +793,9 @@ bool Util::startInput(std::string streamname, std::string filename, bool forkFir
 
   Util::Procs::setHandler();
 
+  const bool privateNames = overrides.count(PRIVATE_NAMES_OVERRIDE);
+  if (privateNames) { setenv(PRIVATE_NAMES_ENV, streamname.c_str(), 1); }
+
   if (!forkFirst) {
     DONTEVEN_MSG("Not forking");
     for (auto sock : Util::Procs::socketList) { close(sock); }
@@ -802,6 +815,7 @@ bool Util::startInput(std::string streamname, std::string filename, bool forkFir
 
   int fdErr = STDERR_FILENO;
   pid_t pid = attempt.runWithAdvertisement([&]() { return Util::Procs::StartPiped(args, 0, 0, &fdErr); });
+  if (privateNames) { unsetenv(PRIVATE_NAMES_ENV); }
   if (!hadOriginal){unsetenv("MIST_ORIGINAL_SOURCE");}
   if (!pid) {
     FAIL_MSG("Starting process for stream %s failed: %s", streamname.c_str(), strerror(errno));

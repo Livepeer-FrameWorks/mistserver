@@ -176,8 +176,11 @@ namespace Mist{
     }
 
     // Attempt to boot the source we got
-    passPrivateNamesApproval(streamName, responseKind, dl.getHeader(PRIVATE_NAMES_HEADER));
-    Util::startInput(streamName, source, false, isProv);
+    std::map<std::string, std::string> overrides;
+    if (approvesPrivateNames(responseKind, dl.getHeader(PRIVATE_NAMES_HEADER))) {
+      overrides[Util::PRIVATE_NAMES_OVERRIDE] = "1";
+    }
+    Util::startInput(streamName, source, false, isProv, overrides);
     return 1;
   }
 
