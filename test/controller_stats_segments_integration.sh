@@ -15,6 +15,8 @@ fixture=$2
 work=$(mktemp -d "${TMPDIR:-/tmp}/mist-controller-stats-segments.XXXXXX")
 ipc_root="$work/ipc"
 mkdir -p "$ipc_root"
+# Every fixture call runs with the controller's TMP: without POSIX shared memory (macOS) the pages
+# are files in that directory.
 angel_pid=
 legacy_pid=
 fresh_pid=
@@ -39,7 +41,7 @@ cleanup() {
     kill -KILL "$angel_pid" 2>/dev/null || true
     wait "$angel_pid" 2>/dev/null || true
   fi
-  "$fixture" clean >/dev/null 2>&1 || true
+  TMP="$ipc_root" "$fixture" clean >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT INT TERM
@@ -66,11 +68,11 @@ wait_for() {
 
 started_count() { grep -c "Controller started" "$work/controller.log" 2>/dev/null || true; }
 
-"$fixture" clean
-"$fixture" seed-previous-release || fail "could not create the previous release's pages"
+TMP="$ipc_root" "$fixture" clean
+TMP="$ipc_root" "$fixture" seed-previous-release || fail "could not create the previous release's pages"
 
 # A session of the previous release, registered before the new controller starts.
-"$fixture" hold Ilegacysession "" >"$work/legacy.out" 2>"$work/legacy.err" &
+TMP="$ipc_root" "$fixture" hold Ilegacysession "" >"$work/legacy.out" 2>"$work/legacy.err" &
 legacy_pid=$!
 wait_for "cat '$work/legacy.out'" 50 "/" || fail "the previous release's session did not register"
 [ "$(head -n 1 "$work/legacy.out")" = "/MstStat" ] || fail "the previous release's session registered on $(cat "$work/legacy.out")"
@@ -83,14 +85,14 @@ TMP="$ipc_root" MIST_CONTROL=1 "$controller_binary" -c "$work/config.json" -C r 
 angel_pid=$!
 wait_for "grep -c 'Controller started' '$work/controller.log'" 200 "1" || fail "the controller did not start"
 
-"$fixture" check-started >"$work/started.out" || { cat "$work/started.out"; fail "the controller start left the previous release's layout in place"; }
+TMP="$ipc_root" "$fixture" check-started >"$work/started.out" || { cat "$work/started.out"; fail "the controller start left the previous release's layout in place"; }
 current=$(sed -n 's/^current //p' "$work/started.out")
 
-"$fixture" hold Vfreshsession alias-stream >"$work/fresh.out" 2>"$work/fresh.err" &
+TMP="$ipc_root" "$fixture" hold Vfreshsession alias-stream >"$work/fresh.out" 2>"$work/fresh.err" &
 fresh_pid=$!
 wait_for "cat '$work/fresh.out'" 50 "/" || fail "a new session did not register"
 [ "$(head -n 1 "$work/fresh.out")" = "$current" ] || fail "a new session registered on $(cat "$work/fresh.out") instead of $current"
-"$fixture" check-session "$current" Vfreshsession alias-stream || fail "the new session's requested stream was not stored"
+TMP="$ipc_root" "$fixture" check-session "$current" Vfreshsession alias-stream || fail "the new session's requested stream was not stored"
 
 metrics="curl -s http://127.0.0.1:$port/metrics"
 wait_for "$metrics" 50 'mist_sessions_total{sessType="incoming"}1' || fail "the controller does not count the previous release's session"
@@ -99,7 +101,7 @@ wait_for "$metrics" 50 'mist_sessions_total{sessType="viewers"}1' || fail "the c
 # A rolling restart: the next controller finds both segments through the index.
 kill -USR1 "$angel_pid"
 wait_for "grep -c 'Controller started' '$work/controller.log'" 300 "2" || fail "the controller did not restart"
-"$fixture" check-started >"$work/restarted.out" || { cat "$work/restarted.out"; fail "the restarted controller lost a statistics page"; }
+TMP="$ipc_root" "$fixture" check-started >"$work/restarted.out" || { cat "$work/restarted.out"; fail "the restarted controller lost a statistics page"; }
 [ "$(sed -n 's/^current //p' "$work/restarted.out")" = "$current" ] || fail "the restarted controller replaced the current segment"
 wait_for "$metrics" 50 'mist_sessions_total{sessType="incoming"}1' || fail "the restarted controller lost the previous release's session"
 wait_for "$metrics" 50 'mist_sessions_total{sessType="viewers"}1' || fail "the restarted controller lost the new session"
@@ -107,7 +109,7 @@ wait_for "$metrics" 50 'mist_sessions_total{sessType="viewers"}1' || fail "the r
 # Once its last session ends the legacy page closes registration.
 stop_pid "$legacy_pid"
 legacy_pid=
-wait_for "'$fixture' check-legacy-closed" 100 "ok" || fail "the drained legacy page kept registration open"
+wait_for "TMP='$ipc_root' '$fixture' check-legacy-closed" 100 "ok" || fail "the drained legacy page kept registration open"
 
 stop_pid "$fresh_pid"
 fresh_pid=
@@ -120,5 +122,5 @@ done
 kill -0 "$angel_pid" 2>/dev/null && fail "the controller did not stop"
 wait "$angel_pid" 2>/dev/null || true
 angel_pid=
-"$fixture" check-shutdown "$current" || fail "a full shutdown left statistics pages behind"
+TMP="$ipc_root" "$fixture" check-shutdown "$current" || fail "a full shutdown left statistics pages behind"
 echo "a controller beside the previous release's pages publishes, keeps and unlinks its statistics segments"
