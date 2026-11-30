@@ -6,6 +6,11 @@ timeout, as a host that stalls does. The recording must hold every frame of the 
 
 "idle" stops the source for good, and lets the buffer run only briefly between stops. No data
 arrives any more, so the buffer must still end, within a bounded time.
+
+"frozen" stops only the recording, until its session ends because it got no updates. The session
+also ends the recording, which is then incomplete: it must fail and leave no file.
+
+"signal" and "stop-sessions" end the recording on purpose. It must end cleanly and keep its file.
 """
 import json
 import os
@@ -20,10 +25,11 @@ TIMEOUT = 30  # INPUT_TIMEOUT
 PAUSE = TIMEOUT + 10
 STALL, RUN = 6, 1  # How long the buffer stops and runs in each cycle of "idle".
 IDLE_LIMIT = 2 * TIMEOUT + 2 * STALL + 10
+FREEZE_LIMIT = 45  # A session ends 15 seconds after the last update, and then stops its connections.
 RATE = 24
-SECONDS = 20
 
 mode = sys.argv[1]
+SECONDS = 20 if mode == 'active' else 90  # Only "active" plays its source to the end.
 build, ffmpeg, ffprobe = Path(sys.argv[2]).resolve(), sys.argv[3], sys.argv[4]
 f = Fixture(build / 'MistController', ffmpeg)
 f.env['UDP_API'] = 'udp://127.0.0.1:0'
@@ -102,6 +108,28 @@ try:
         wanted, got = ([p['data_hash'] for p in packets(path)] for path in (source, recording))
         assert got == wanted, ('frames differ', len(wanted), len(got))
         print('PASS the recording kept all %d frames across a stop of %ds' % (len(got), PAUSE), flush=True)
+    elif mode == 'frozen':
+        sessions = until(lambda: media('MistSession'), 5, 'the recording has no session')
+        send({output.pid}, signal.SIGSTOP)
+        # The source keeps updating its own session.
+        until(lambda: sessions - media('MistSession'), FREEZE_LIMIT, 'the session of the frozen recording did not end')
+        assert 'Input closing' not in input_log(), 'the source or its buffer ended while the recording was frozen'
+        send({output.pid}, signal.SIGCONT)
+        status = output.wait(timeout=30)
+        reason = (f.root / 'output.log').read_text(errors='replace')
+        assert status and 'Logging unclean exit reason: the session of this recording ended' in reason, (
+            'a recording that its session gave up on ended as complete', status)
+        assert not recording.exists(), 'the incomplete recording was kept'
+        print('PASS a frozen recording that lost its session failed', flush=True)
+    elif mode in ('signal', 'stop-sessions'):
+        if mode == 'signal':
+            output.send_signal(signal.SIGTERM)
+        else:
+            f.request({'stop_sessions': f.stream})
+        status = output.wait(timeout=30)
+        assert not status, ('a recording that was stopped on purpose failed', status)
+        assert 0 < len(packets(recording)) < SECONDS * RATE, 'the stopped recording was not kept'
+        print('PASS a recording stopped on purpose by %s ended cleanly' % mode, flush=True)
     else:
         send(media('MistInMP4'), signal.SIGSTOP)
         started = time.monotonic()

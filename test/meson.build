@@ -2039,6 +2039,9 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   foreach name, mode : {
     'A processing recording survives a stop longer than the inactivity timeout': 'active',
     'An idle buffer that keeps being stopped still ends': 'idle',
+    'A frozen processing recording that loses its session fails': 'frozen',
+    'A processing recording that is told to stop ends cleanly': 'signal',
+    'A processing recording whose session is told to stop ends cleanly': 'stop-sessions',
   }
     test(name, find_program('python3'),
          args: [files('buffer_pause_integration.py'), mode, meson.project_build_root(), ffmpeg_program, ffprobe_program],

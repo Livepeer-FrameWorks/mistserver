@@ -206,6 +206,8 @@ namespace Mist{
     bool failForRefusedFrame();
     bool reachedEnd = false; ///< playback stopped at the end of the stream or at its planned stop point
     bool bufferEndedOutput();
+    bool sessionGaveUp = false; ///< the session ended without being told to stop, and ended this output
+    bool sessionEndedOutput();
     bool streamInputAlive();
     pid_t streamInputPid = 0; ///< the stream's input process, from its input PID page
     uint64_t streamInputPidReadMs = 0; ///< when the input PID page was last looked for

@@ -2679,10 +2679,14 @@ namespace Mist{
     determineExitReason(); // Allow an output to override the below two checks.
     if (isRecordingToFile) {
       const bool cleanReason = !Util::exitReason[0] || !strncmp(Util::mRExitReason, "CLEAN", 5);
-      if (processingRecordingLostBuffer(processingControlledRealtime(), reachedEnd, bufferEndedOutput(), cleanReason)) {
-        // A recording the buffer ended early is a node-side failure that a retry can recover.
+      const bool processing = processingControlledRealtime();
+      const bool bufferEnded = processing && bufferEndedOutput();
+      if (processingRecordingCutShort(processing, reachedEnd, bufferEnded || sessionEndedOutput(), cleanReason)) {
+        // A recording the node ended early is a failure that a retry can recover.
         Util::exitReason[0] = 0;
-        Util::logExitReason(ER_SHM_LOST, "stream buffer ended the recording before it played out its tracks");
+        outputFailed = true;
+        Util::logExitReason(ER_SHM_LOST, "%s ended %s before it played out its tracks",
+                            bufferEnded ? "stream buffer" : "the session of this recording", bufferEnded ? "the recording" : "it");
       } else {
         failForRefusedFrame();
       }
@@ -3522,6 +3526,7 @@ namespace Mist{
       // buffer does not answer with a restart. A session that ended because this process stalled
       // and stopped updating it is no such request.
       const bool controllerStop = Util::Config::binaryType == Util::PROCESS && (statComm.getStatus() & COMM_STATUS_SESSSTOP);
+      sessionGaveUp = sessionEndedOutput();
       Util::logExitReason(controllerStop ? ER_CLEAN_CONTROLLER_REQ : ER_CLEAN_INTENDED_STOP, "shutdown due to session end");
       onFail("Shutting down due to session end");
       statComm.unload();
@@ -3964,6 +3969,15 @@ namespace Mist{
       if (it->second && (it->second.getStatus() & COMM_STATUS_REQDISCONNECT)) { return true; }
     }
     return processingBufferState(true, true, Util::getStreamStatus(streamName), streamInputAlive()) != PROCESSING_BUFFER_ALIVE;
+  }
+
+  /// Whether the session of this output ended without being told to stop, which also ends this
+  /// output. A session does so when its connections stopped updating it: this process stalled.
+  bool Output::sessionEndedOutput() {
+    if (sessionGaveUp) { return true; }
+    if (!statComm) { return false; }
+    return (statComm.getExit() || (statComm.getStatus() & COMM_STATUS_REQDISCONNECT)) &&
+      !(statComm.getStatus() & COMM_STATUS_SESSSTOP);
   }
 
   /// The buffer of the process-controlled live stream this output reads (see

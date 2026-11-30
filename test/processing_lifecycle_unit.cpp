@@ -234,19 +234,19 @@ int main() {
     return fail("only a progressing recorder of a waiting processing buffer counts as activity");
   }
 
-  if (!processingRecordingLostBuffer(true, false, true, true)) {
+  if (!processingRecordingCutShort(true, false, true, true)) {
     return fail("a processing recording the buffer ended before it played out must report the buffer as lost");
   }
-  if (processingRecordingLostBuffer(true, true, true, true)) {
+  if (processingRecordingCutShort(true, true, true, true)) {
     return fail("a processing recording that reached its end keeps its clean reason");
   }
-  if (processingRecordingLostBuffer(true, false, false, true)) {
+  if (processingRecordingCutShort(true, false, false, true)) {
     return fail("a recording stopped while its buffer stays up (an operator stop) keeps its clean reason");
   }
-  if (processingRecordingLostBuffer(true, false, true, false)) {
+  if (processingRecordingCutShort(true, false, true, false)) {
     return fail("a recording that failed by itself keeps its own failure reason");
   }
-  if (processingRecordingLostBuffer(false, false, true, true)) {
+  if (processingRecordingCutShort(false, false, true, true)) {
     return fail("recordings of ordinary streams keep their reason");
   }
 

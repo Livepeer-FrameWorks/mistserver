@@ -203,13 +203,14 @@ namespace Mist {
     return processControlledRealtime && eofAction == PROCESSING_EOF_WAIT && progressingReader;
   }
 
-  /// Whether a processing recording that stops reports the buffer as lost (ER_SHM_LOST, which
-  /// is retried) instead of the reason it recorded itself. That is the case when the buffer
-  /// ended it (asked it to disconnect, signalled it, or went away) before it played out its
-  /// selected tracks and its own reason is a clean one. A recording that reached its end keeps
-  /// its reason, and so does one that already failed by itself.
-  inline bool processingRecordingLostBuffer(bool processingRecording, bool reachedEnd, bool bufferEndedIt, bool cleanReason) {
-    return processingRecording && !reachedEnd && bufferEndedIt && cleanReason;
+  /// Whether a processing recording that stops fails with ER_SHM_LOST, which is retried, instead
+  /// of the reason it recorded itself. That is the case when the node ended it before it played
+  /// out its selected tracks and its own reason is a clean one. The buffer does so when it asks
+  /// it to disconnect, signals it or goes away, and its session when it ends without being told
+  /// to stop. A recording that reached its end keeps its reason, and so do one that already
+  /// failed by itself and one that was stopped on purpose.
+  inline bool processingRecordingCutShort(bool processingRecording, bool reachedEnd, bool nodeEndedIt, bool cleanReason) {
+    return processingRecording && !reachedEnd && nodeEndedIt && cleanReason;
   }
 
   /// Whether a live read waits for a track to reach the seek position: while it has a producer,
