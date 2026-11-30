@@ -119,6 +119,8 @@ controller_port=$(python3 "$(dirname "$0")/test_ports.py" 1 $$)
 broadcaster_port=$(python3 "$(dirname "$0")/test_ports.py" 4 $$)
 broadcasters="\"http://127.0.0.1:$broadcaster_port\""
 stub_logs="$work/broadcaster.log"
+LIVEPEER_STUB_UPLOAD_FILE="$work/upload.ts"
+export LIVEPEER_STUB_UPLOAD_FILE
 if [ "${LIVEPEER_TEST_FAILING_GATEWAY:-}" = "1" ]; then
   # Two gateways; whichever receives the first upload rejects every segment
   # after a second, so both upload threads fail on it at overlapping times.
@@ -515,6 +517,12 @@ if [ "${LIVEPEER_TEST_UNALIGNED_KEYS:-}" = "1" ]; then
   exit 0
 fi
 
+upload_streams=$("$ffprobe" -v error -show_entries stream=codec_type -of default=noprint_wrappers=1:nokey=1 "$work/upload.ts" | sort -u | tr '\n' ' ')
+upload_count=$("$ffprobe" -v error -show_entries stream=index -of default=noprint_wrappers=1:nokey=1 "$work/upload.ts" | sort -u | wc -l | tr -d ' ')
+if [ "$upload_streams" != "video " ] || [ "$upload_count" -ne 1 ]; then
+  echo "Livepeer uploaded $upload_count streams (types: ${upload_streams:-none}); expected one video stream" >&2
+  exit 1
+fi
 "$ffmpeg" -hide_banner -loglevel error -i "$recording" -map 0 -f null - 2>"$work/decode.log"
 if [ -s "$work/decode.log" ]; then
   echo "Livepeer recording emitted decoder/demuxer diagnostics" >&2
@@ -534,10 +542,6 @@ awk -v video="$video_tail" 'BEGIN { if (video < 29.35) exit 1 }' || {
 tail_finalizations=$(grep -c 'Finalizing Livepeer tail segment' "$work/input.log" || true)
 if [ "$tail_finalizations" -ne 1 ]; then
   echo "Livepeer finalized its EOF tail $tail_finalizations times; expected exactly once" >&2
-  exit 1
-fi
-if ! grep -qF 'Stripping target options: audio=none&video=source,!jpeg,!png,|maxbps' "$work/input.log"; then
-  echo "Livepeer source did not apply its video-only TS selector" >&2
   exit 1
 fi
 if grep -q 'Creating new (delayed) track .*: AAC audio' "$work/input.log"; then

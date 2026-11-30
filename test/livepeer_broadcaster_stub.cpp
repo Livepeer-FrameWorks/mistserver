@@ -66,6 +66,9 @@ namespace {
   // segment is answered without the odd/even response delays.
   uint64_t sessionSetupMs = 0;
   uint64_t sessionWorkMs = 50;
+  // With LIVEPEER_STUB_UPLOAD_FILE set, the first upload that a stub sharing that path gets is
+  // saved there, so the test can check which tracks are sent.
+  const char *uploadFile = 0;
   // With LIVEPEER_STUB_REFUSE_WARMUP=1 warm-ups are answered 400 and start nothing, as by a
   // gateway without the session warm-up endpoint.
   bool refuseWarmup = false;
@@ -219,6 +222,24 @@ namespace {
     }
 
     const uint64_t segment = segmentNumber(request);
+    if (uploadFile) {
+      const int upload = open(uploadFile, O_CREAT | O_EXCL | O_WRONLY, 0600);
+      if (upload >= 0) {
+        size_t written = 0;
+        while (written < bodySize) {
+          const ssize_t got = write(upload, request.data() + bodyStart + written, bodySize - written);
+          if (got < 0 && errno == EINTR) { continue; }
+          if (got <= 0) {
+            perror("LIVEPEER_STUB_UPLOAD_FILE");
+            break;
+          }
+          written += got;
+        }
+        close(upload);
+      } else if (errno != EEXIST) {
+        perror("LIVEPEER_STUB_UPLOAD_FILE");
+      }
+    }
     unsigned long long segmentDeadlineMs = 0;
     {
       // Every upload carries the segment's budget as deadlineMs in the
@@ -347,6 +368,8 @@ int main(int argc, char **argv) {
   if (noResultFirst) { rejectFirst = true; }
   claimFile = getenv("LIVEPEER_STUB_CLAIM_FILE");
   if (claimFile && !*claimFile) { claimFile = 0; }
+  uploadFile = getenv("LIVEPEER_STUB_UPLOAD_FILE");
+  if (uploadFile && !*uploadFile) { uploadFile = 0; }
   const char *rejectDelayEnv = getenv("LIVEPEER_STUB_REJECT_DELAY_MS");
   if (rejectDelayEnv) { rejectDelayMs = strtoull(rejectDelayEnv, 0, 10); }
   holdFile = getenv("LIVEPEER_STUB_HOLD_FILE");
