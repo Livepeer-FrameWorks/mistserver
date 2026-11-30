@@ -9,7 +9,7 @@
 namespace HTTP{
   /// Restricts every fetch of this process to what may follow from its source: the source's own
   /// host and port, and anything public. Set by inputs, whose sources may be given by customers.
-  /// A source with another protocol than HTTP, RTSP or DTSC lifts the restriction.
+  /// A source with another protocol than HTTP, RTSP, DTSC or SRT lifts the restriction.
   /// With publicNames, the source's host name may not resolve to a non-public address either.
   void restrictToSource(const std::string & source, bool publicNames);
   /// Whether an input may open the URI: a network source may not lead to local files, the

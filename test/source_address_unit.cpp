@@ -116,6 +116,12 @@ int main() {
   check(mayConnect("http://localhost:18007/a.mkv", "127.0.0.1"), "a relay source on localhost keeps working");
   HTTP::restrictToSource("rtsp://192.168.1.20:554/stream", true);
   check(mayConnect("rtsp://192.168.1.20:554/stream", "192.168.1.20"), "an approved private camera keeps working");
+  HTTP::restrictToSource("srt://origin.example.com:9000?streamid=a", true);
+  check(mayConnect("srt://origin.example.com:9000", "1.1.1.1"), "an SRT source reaches its public host");
+  check(!mayConnect("srt://origin.example.com:9000", "127.0.0.1"), "an SRT source's name does not lead to this host");
+  check(!mayConnect("srt://origin.example.com:9000", "10.0.0.1"), "nor to a private address");
+  HTTP::restrictToSource("srt://192.168.1.20:9000", true);
+  check(mayConnect("srt://192.168.1.20:9000", "192.168.1.20"), "an approved private SRT source keeps working");
   // A forced container is still the same HTTP source.
   HTTP::restrictToSource("https-hls://origin.example.com/live", true);
   check(!mayConnect("http://127.0.0.1:4242/", "127.0.0.1"), "a source with a forced container is restricted too");

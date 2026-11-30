@@ -479,8 +479,9 @@ namespace Socket{
     return receivedBytes;
   }
 
-  void SRTConnection::connect(const std::string &_host, int _port, const std::string &_direction,
-                              const std::map<std::string, std::string> &_params){
+  void SRTConnection::connect(const std::string & _host, int _port, const std::string & _direction,
+                              const std::map<std::string, std::string> & _params,
+                              const std::function<bool(const sockaddr *)> & mayConnect) {
     direction = _direction;
     timedOut = false;
     handleConnectionParameters(_host, _params);
@@ -498,6 +499,10 @@ namespace Socket{
     if (modeName == "caller"){
       setBlocking(true);
       for (auto & it : addrs) {
+        if (mayConnect && !mayConnect(it)) {
+          WARN_MSG("Not connecting to %s: address not allowed for this source", _host.c_str());
+          continue;
+        }
         remoteaddr = it;
         if (!open()) { return; }
         HIGH_MSG("Going to connect sock %d", sock);

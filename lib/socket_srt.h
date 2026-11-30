@@ -2,6 +2,7 @@
 #include "socket.h"
 #include "url.h"
 
+#include <functional>
 #include <map>
 #include <srt/srt.h>
 #include <string>
@@ -46,8 +47,9 @@ namespace Socket{
     SRTConnection(Socket::UDPConnection & _udpsocket, const Socket::Address & _remote, const std::string & _direction,
                   const paramList & _params);
 
-    void connect(const std::string &_host, int _port, const std::string &_direction = "input",
-                 const paramList &_params = paramList());
+    /// In caller mode, an address that mayConnect (if set) refuses is skipped.
+    void connect(const std::string & _host, int _port, const std::string & _direction = "input",
+                 const paramList & _params = paramList(), const std::function<bool(const sockaddr *)> & mayConnect = nullptr);
     void connect(const Socket::Address & addr, const std::string & _direction = "input", const paramList & _params = paramList());
     void close();
     bool connected() const;

@@ -36,7 +36,8 @@ namespace HTTP{
     if (forced) { url = HTTP::URL(url.protocol.substr(0, dash) + source.substr(source.find("://"))); }
     const std::string & p = url.protocol;
     sourceRestricted = source.find("://") != std::string::npos && (dash == std::string::npos || forced) &&
-      (p == "http" || p == "https" || p == "s3+http" || p == "s3+https" || p == "rtsp" || p == "rtsps" || p == "dtsc" || p == "dtscs");
+      (p == "http" || p == "https" || p == "s3+http" || p == "s3+https" || p == "rtsp" || p == "rtsps" || p == "dtsc" ||
+       p == "dtscs" || p == "srt");
     sourcePublicNames = publicNames;
     restrictedSource = url;
   }

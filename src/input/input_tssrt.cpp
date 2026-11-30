@@ -245,7 +245,8 @@ namespace Mist{
       if (!foghornRendezvous) {
         do {
           if (!srtConn) { srtConn = new Socket::SRTConnection(); }
-          srtConn->connect(u.host, u.getPort(), "input", arguments);
+          srtConn->connect(u.host, u.getPort(), "input", arguments,
+                           [&u](const sockaddr *addr) { return HTTP::sourceMayConnect(u, addr); });
           if (!*srtConn) { Util::sleep(1000); }
           ++connectCnt;
         } while (!*srtConn && connectCnt < 10);
