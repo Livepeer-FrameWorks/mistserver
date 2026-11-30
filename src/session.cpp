@@ -289,6 +289,12 @@ int main(int argc, char **argv){
     // Open the shared memory page containing statistics for each individual connection in this session
     Comms::Connections connections;
     connections.reload(thisSessionId, true);
+    if (!connections) {
+      // Connections find no page to register on, so they are not let in.
+      FAIL_MSG("Unable to create the connections page of session '%s'", thisSessionId.c_str());
+      sessionLock.post();
+      return 1;
+    }
     std::string shortString, longString;
 
     // Set-up some variables for handling JSON web signatures

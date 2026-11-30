@@ -1044,6 +1044,14 @@ namespace Util{
   /// Gets the offset from the structure start where records begin.
   uint16_t RelAccX::getOffset() const{return *hdrOffset;}
 
+  /// Gets how many records fit a structure of this many bytes, with the fields it has now.
+  /// Returns 0 if there are no fields, which is also the case if the structure has no memory.
+  uint64_t RelAccX::recordsThatFit(uint64_t bytes) const {
+    const uint64_t offset = getOffset();
+    const uint64_t size = getRSize();
+    return size && bytes > offset ? (bytes - offset) / size : 0;
+  }
+
   /// Returns true if the structure is ready for read operations.
   bool RelAccX::isReady() const{return p && (p[0] & 1);}
 
@@ -1286,21 +1294,34 @@ namespace Util{
     *hdrRecordSize += fLen;
   }
 
+  // Without memory (a page that could not be created or opened) the header reads as zeroes that
+  // must not be written to, so all functions below that write do nothing then.
+
   /// Sets the record counter to the given value.
-  void RelAccX::setRCount(uint32_t count){*hdrRecordCnt = count;}
+  void RelAccX::setRCount(uint32_t count) {
+    if (p) { *hdrRecordCnt = count; }
+  }
 
   /// Sets the position in the records where the entries start
-  void RelAccX::setStartPos(uint32_t n){*hdrStartPos = n;}
+  void RelAccX::setStartPos(uint32_t n) {
+    if (p) { *hdrStartPos = n; }
+  }
 
   /// Sets the number of deleted records
-  void RelAccX::setDeleted(uint64_t n){*hdrDeleted = n;}
+  void RelAccX::setDeleted(uint64_t n) {
+    if (p) { *hdrDeleted = n; }
+  }
 
   /// Sets the number of records present
   /// Defaults to the record count if set to zero.
-  void RelAccX::setPresent(uint32_t n){*hdrPresent = n;}
+  void RelAccX::setPresent(uint32_t n) {
+    if (p) { *hdrPresent = n; }
+  }
 
   /// Sets the number of the first invalid index
-  void RelAccX::setEndPos(uint64_t n){*hdrEndPos = n;}
+  void RelAccX::setEndPos(uint64_t n) {
+    if (p) { *hdrEndPos = n; }
+  }
 
   /// Sets the ready flag.
   /// After calling this function, addField() may no longer be called.
@@ -1315,11 +1336,15 @@ namespace Util{
 
   // Sets the exit flag.
   /// After calling this function, addField() may no longer be called.
-  void RelAccX::setExit(){p[0] |= 2;}
+  void RelAccX::setExit() {
+    if (p) { p[0] |= 2; }
+  }
 
   // Sets the reload flag.
   /// After calling this function, addField() may no longer be called.
-  void RelAccX::setReload(){p[0] |= 4;}
+  void RelAccX::setReload() {
+    if (p) { p[0] |= 4; }
+  }
 
   /// Writes the given string to the given field in the given record.
   /// Fails if ready is not set.
@@ -1398,6 +1423,7 @@ namespace Util{
   /// Updates the deleted record counter, the start position and the present record counter,
   /// shifting the ring buffer start position forward without moving the ring buffer end position.
   void RelAccX::deleteRecords(uint32_t amount){
+    if (!p) { return; }
     *hdrStartPos += amount;    // update start position
     *hdrDeleted += amount; // update deleted record counter
     if (*hdrPresent >= amount){
@@ -1413,6 +1439,7 @@ namespace Util{
   /// Updates the present record counter, shifting the ring buffer end position forward without
   /// moving the ring buffer start position.
   void RelAccX::addRecords(uint32_t amount){
+    if (!p) { return; }
     if ((*hdrEndPos) + amount - *hdrDeleted > *hdrRecordCnt){
       BACKTRACE;
       WARN_MSG("Exceeding recordCount (%" PRIu64 " [%" PRIu64 " + %" PRIu32 " - %" PRIu64 "] > %" PRIu32 ")", (*hdrEndPos) + amount - (*hdrDeleted), *hdrEndPos, amount, *hdrDeleted, *hdrRecordCnt);

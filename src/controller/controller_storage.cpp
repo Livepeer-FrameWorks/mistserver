@@ -284,7 +284,7 @@ namespace Controller{
       FAIL_MSG("Could not open memory page for access logs buffer");
       return;
     }
-    maxAccsRecs = (1024 * 1024 - rlxAccs->getOffset()) / rlxAccs->getRSize();
+    maxAccsRecs = rlxAccs->recordsThatFit(1024 * 1024);
 
     // max 5M of stream data
     shmStrm = new IPC::sharedPage();
@@ -293,7 +293,7 @@ namespace Controller{
       FAIL_MSG("Could not open memory page for stream data");
       return;
     }
-    rlxStrm->setRCount((1024 * 1024 - rlxStrm->getOffset()) / rlxStrm->getRSize());
+    rlxStrm->setRCount(rlxStrm->recordsThatFit(1024 * 1024));
   }
 
   void deinitStorage(bool leaveBehind) {
@@ -371,7 +371,7 @@ namespace Controller{
       logFPID = rlxLogs->getFieldData("pid");
       logFExe = rlxLogs->getFieldData("exe");
       logFLine = rlxLogs->getFieldData("line");
-      maxLogsRecs = (logSize - rlxLogs->getOffset()) / rlxLogs->getRSize();
+      maxLogsRecs = rlxLogs->recordsThatFit(logSize);
       rlxLogs->setRCount(maxLogsRecs);
     }
 
@@ -775,6 +775,20 @@ namespace Controller{
     }
   }
 
+  /// Creates a page with configuration that other processes must not run without. If that keeps
+  /// failing this process exits with an error, so that its angel starts it again.
+  static void createRequiredPage(IPC::sharedPage & page, const std::string & name, size_t size) {
+    for (size_t attempt = 0; attempt < 6; ++attempt) {
+      if (attempt) { Util::sleep(200); }
+      page.init(name, size, true, false);
+      if (page) { return; }
+    }
+    FAIL_MSG("Could not create page %s; restarting the controller", name.c_str());
+    Util::sleep(250); // The thread that writes the log needs a moment.
+    // Without cleanup: other processes still use the pages of this one.
+    _exit(1);
+  }
+
   /// Writes the current config to shared memory to be used in other processes
   /// \triggers
   /// The `"SYSTEM_START"` trigger is global, and is ran as soon as the server configuration is first stable. It has no payload. If cancelled,
@@ -866,14 +880,14 @@ namespace Controller{
         streamkeyPage.master = true;
         streamkeyPage.close();
       }
-      streamkeyPage.init(SHM_STREAMKEYS, 1 * 1024 * 1024, true, false);
+      createRequiredPage(streamkeyPage, SHM_STREAMKEYS, 1 * 1024 * 1024);
       Util::RelAccX tPage(streamkeyPage.mapped, false);
       tPage.addField("key", RAX_256STRING);
       tPage.addField("stream", RAX_128STRING);
       Util::RelAccXFieldData keyField = tPage.getFieldData("key");
       Util::RelAccXFieldData streamField = tPage.getFieldData("stream");
       uint32_t i = 0;
-      uint32_t max = (streamkeyPage.len - tPage.getOffset()) / tPage.getRSize();
+      uint32_t max = tPage.recordsThatFit(streamkeyPage.len);
       jsonForEach (Controller::Storage["streamkeys"], keyIt) {
         if (i >= max) {
           ERROR_MSG("Not all streamkeys fit on the memory page!");
@@ -907,7 +921,7 @@ namespace Controller{
             pageForType[it.key()].master = true;
             pageForType[it.key()].close();
           }
-          pageForType[it.key()].init(tmpBuf, 32 * 1024, true, false);
+          createRequiredPage(pageForType[it.key()], tmpBuf, 32 * 1024);
           Util::RelAccX tPage(pageForType[it.key()].mapped, false);
           tPage.addField("url", RAX_128STRING);
           tPage.addField("sync", RAX_UINT);
@@ -917,7 +931,7 @@ namespace Controller{
           tPage.addField("onfail", RAX_UINT);
           tPage.setReady();
           uint32_t i = 0;
-          uint32_t max = (32 * 1024 - tPage.getOffset()) / tPage.getRSize();
+          uint32_t max = tPage.recordsThatFit(32 * 1024);
 
           // write data to page
           jsonForEach(*it, triggIt){
@@ -1034,7 +1048,7 @@ namespace Controller{
         keyCfg.close();
       }
 
-      keyCfg.init(SHM_JWK, 8 * 1024 * 1024, true);
+      createRequiredPage(keyCfg, SHM_JWK, 8 * 1024 * 1024);
       addShmPage(SHM_JWK);
       Util::RelAccX keyAccX(keyCfg.mapped, false);
       keyAccX.addField("kid", RAX_64STRING);
@@ -1051,7 +1065,7 @@ namespace Controller{
       Util::RelAccXFieldData strFd = keyAccX.getFieldData("stream");
 
       uint32_t i = 0;
-      uint32_t max = (8 * 1024 * 1024 - keyAccX.getOffset()) / keyAccX.getRSize();
+      uint32_t max = keyAccX.recordsThatFit(8 * 1024 * 1024);
 
       std::map<std::string, uint32_t> uniques;
 

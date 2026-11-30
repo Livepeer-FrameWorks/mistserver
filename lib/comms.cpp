@@ -179,10 +179,14 @@ namespace Comms{
       }else{
         dataPage.init(prefix, currentSize, true);
         dataAccX = Util::RelAccX(dataPage.mapped, false);
+        if (!dataPage) {
+          FAIL_MSG("Could not create page %s", prefix.c_str());
+          fieldAccess();
+          return;
+        }
         addFields();
         fieldAccess();
-        size_t reqCount = (currentSize - dataAccX.getOffset()) / dataAccX.getRSize();
-        dataAccX.setRCount(reqCount);
+        dataAccX.setRCount(dataAccX.recordsThatFit(currentSize));
         dataAccX.setEndPos(1);
         dataAccX.setPresent(0);
         dataAccX.setReady();
@@ -268,7 +272,7 @@ namespace Comms{
     page.master = false;
     rax = Util::RelAccX(page.mapped, false);
     addStateFields(rax, fields);
-    const uint64_t capacity = (capacityBytes - rax.getOffset()) / rax.getRSize();
+    const uint64_t capacity = rax.recordsThatFit(capacityBytes);
     rax.setRCount(capacity);
     if (previous && old.isReady() && old.getRCount()) {
       // Records keep their numbers; only the newest ones that fit the new capacity are kept.

@@ -581,6 +581,10 @@ namespace Controller {
     }
     camerasPage.close();
     camerasPage.init(SHM_CAMERAS, pageSize, true, false);
+    if (!camerasPage) {
+      FAIL_MSG("Could not create the cameras page");
+      return;
+    }
 
     Util::RelAccX camAccX(camerasPage.mapped, false);
     setupCameraAccX(camAccX);
@@ -594,7 +598,7 @@ namespace Controller {
     camAccX.addField("protocols", RAX_NESTED, (uint32_t)calcProtocolsNestedSize(maxProtocols));
     camAccX.addField("streams", RAX_NESTED, (uint32_t)calcStreamsNestedSize(maxStreams));
 
-    size_t reqCount = (pageSize - camAccX.getOffset()) / camAccX.getRSize();
+    size_t reqCount = camAccX.recordsThatFit(pageSize);
     camAccX.setRCount(reqCount);
     size_t cameraCount = Storage["cameras"].size();
     camAccX.setPresent(cameraCount);

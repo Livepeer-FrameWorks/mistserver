@@ -120,6 +120,10 @@ namespace Controller{
     // Close & unlink any existing page and create a new one
     variablesPage.close();
     variablesPage.init(SHM_CUSTOM_VARIABLES, pageSize, true, false);
+    if (!variablesPage) {
+      FAIL_MSG("Could not create the custom variables page");
+      return;
+    }
     Util::RelAccX varAccX = Util::RelAccX(variablesPage.mapped, false);
     varAccX = Util::RelAccX(variablesPage.mapped, false);
     varAccX.addField("name", RAX_32STRING);
@@ -129,7 +133,7 @@ namespace Controller{
     varAccX.addField("lastVal", RAX_128STRING);
     varAccX.addField("waitTime", RAX_32UINT);
     // Set amount of records that can fit and how many will be used by custom variables
-    uint64_t reqCount = (pageSize - varAccX.getOffset()) / varAccX.getRSize();
+    uint64_t reqCount = varAccX.recordsThatFit(pageSize);
     varAccX.setRCount(reqCount);
     varAccX.setPresent(reqCount);
     varAccX.setEndPos(variableCount);

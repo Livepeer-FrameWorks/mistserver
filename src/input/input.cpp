@@ -947,9 +947,14 @@ namespace Mist{
     // Publish the Buffer's live metadata before admitting it or announcing READY.
     if (isBuffer) { meta.setLive(true); }
     users.reload(streamName, true);
+    if (!users) {
+      // Nothing can register on this stream, so it never becomes ready.
+      Util::logExitReason(ER_SHM_LOST, "could not create the users page");
+      config->is_active = false;
+    }
 
     /*LTS-START*/
-    if (Triggers::shouldTrigger("STREAM_READY", config->getString("streamname"))){
+    if (config->is_active && Triggers::shouldTrigger("STREAM_READY", config->getString("streamname"))) {
       std::string payload = config->getString("streamname") + "\n" + capa["name"].asStringRef();
       if (!Triggers::doTrigger("STREAM_READY", payload, config->getString("streamname"))){
         Util::logExitReason(ER_TRIGGER, "STREAM_READY trigger returned false");
@@ -957,7 +962,7 @@ namespace Mist{
       }
     }
     /*LTS-END*/
-    if (streamStatus){streamStatus.mapped[0] = STRMSTAT_READY;}
+    if (users && streamStatus) { streamStatus.mapped[0] = STRMSTAT_READY; }
 
     INFO_MSG("Input started");
     activityCounter = Util::bootSecs();

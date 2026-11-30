@@ -869,6 +869,15 @@ test('Input buffer producer EOF lifecycle', inputbufferlifecycletest, suite: 'Pr
 bufferpausetest = executable('bufferpausetest', 'buffer_pause_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('A buffer leaves out a limited time in which it did not run', bufferpausetest, suite: 'Processing')
 
+if host_machine.system() != 'windows'
+  sharedpageunavailabletest = executable('sharedpageunavailabletest', 'shared_page_unavailable_unit.cpp', header_tgts,
+                                         dependencies: libmist_dep)
+  test('A shared page that cannot be created does not crash its writer', sharedpageunavailabletest)
+  test('The controller does not start without a trigger page', find_program('python3'),
+       args: [files('required_page_integration.py'), exec_tgts.get('MistController')],
+       suite: 'Controller', timeout: 120, is_parallel: false)
+endif
+
 inputbufferprocesstest = executable('inputbufferprocesstest',
                                     files('input_buffer_process_unit.cpp', '../src/input/input.cpp',
                                           '../src/input/input_buffer.cpp', '../src/io.cpp'),

@@ -29,6 +29,10 @@ namespace Controller{
     // Close & unlink any existing page and create a new one
     writersPage.close();
     writersPage.init(EXTWRITERS, pageSize, true, false);
+    if (!writersPage) {
+      FAIL_MSG("Could not create the external writers page");
+      return;
+    }
     addShmPage(EXTWRITERS);
     Util::RelAccX exwriAccx = Util::RelAccX(writersPage.mapped, false);
     exwriAccx = Util::RelAccX(writersPage.mapped, false);
@@ -36,7 +40,7 @@ namespace Controller{
     exwriAccx.addField("cmdline", RAX_256STRING);
     exwriAccx.addField("protocols", RAX_256RAW);
     // Set amount of records that can fit and how many will be used
-    uint64_t reqCount = (pageSize - exwriAccx.getOffset()) / exwriAccx.getRSize();
+    uint64_t reqCount = exwriAccx.recordsThatFit(pageSize);
     exwriAccx.setRCount(reqCount);
     exwriAccx.setPresent(reqCount);
     exwriAccx.setEndPos(writerCount);

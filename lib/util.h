@@ -187,6 +187,7 @@ namespace Util{
     uint32_t getRCount() const;
     uint32_t getRSize() const;
     uint16_t getOffset() const;
+    uint64_t recordsThatFit(uint64_t bytes) const;
     uint32_t getStartPos() const;
     uint64_t getDeleted() const;
     uint64_t getEndPos() const;

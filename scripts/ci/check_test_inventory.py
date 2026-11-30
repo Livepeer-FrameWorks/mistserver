@@ -60,6 +60,8 @@ required.update({
     'Cancelling a seek to media that is not loaded stops its output',
     'The first viewer waits for a slow index and leaving stops the wait',
     'A buffer leaves out a limited time in which it did not run',
+    'A shared page that cannot be created does not crash its writer',
+    'The controller does not start without a trigger page',
     'A processing recording survives a stop longer than the inactivity timeout',
     'An idle buffer that keeps being stopped still ends',
     'A frozen processing recording that loses its session fails',
