@@ -116,6 +116,21 @@ int main() {
   check(mayConnect("http://localhost:18007/a.mkv", "127.0.0.1"), "a relay source on localhost keeps working");
   HTTP::restrictToSource("rtsp://192.168.1.20:554/stream", true);
   check(mayConnect("rtsp://192.168.1.20:554/stream", "192.168.1.20"), "an approved private camera keeps working");
+  // A relay between servers may use a private name, but only with the configured token prefix.
+  const std::string relay = "dtsc://edge-2.example.com:4200/live?a=1&token=relay.abc";
+  HTTP::restrictToSource(relay, true, "relay.");
+  check(mayConnect(relay, "10.0.0.1"), "a relay reaches a server with a private address");
+  check(!mayConnect(relay, "127.0.0.1"), "a relay does not reach this host");
+  check(!mayConnect(relay, "169.254.169.254"), "nor a metadata service");
+  check(!mayConnect("dtsc://edge-3.example.com:4200", "10.0.0.1"), "nor another host with a private address");
+  HTTP::restrictToSource(relay, true, "");
+  check(!mayConnect(relay, "10.0.0.1"), "without a configured prefix no source is a relay");
+  for (const char *other :
+       {"dtsc://edge-2.example.com:4200/live?token=other.abc", "dtsc://edge-2.example.com:4200/live?token=xrelay.abc",
+        "dtsc://edge-2.example.com:4200/live?xtoken=relay.abc", "http://edge-2.example.com:4200/a.m3u8?token=relay.abc"}) {
+    HTTP::restrictToSource(other, true, "relay.");
+    check(!mayConnect(other, "10.0.0.1"), std::string(other) + " is not a relay");
+  }
   HTTP::restrictToSource("srt://origin.example.com:9000?streamid=a", true);
   check(mayConnect("srt://origin.example.com:9000", "1.1.1.1"), "an SRT source reaches its public host");
   check(!mayConnect("srt://origin.example.com:9000", "127.0.0.1"), "an SRT source's name does not lead to this host");

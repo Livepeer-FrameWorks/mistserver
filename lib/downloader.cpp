@@ -27,7 +27,7 @@ namespace HTTP{
   static bool sourcePublicNames = false;
   static HTTP::URL restrictedSource;
 
-  void restrictToSource(const std::string & source, bool publicNames) {
+  void restrictToSource(const std::string & source, bool publicNames, const std::string & relayTokenPrefix) {
     HTTP::URL url(source);
     // "http-hls", "https-ts", "s3+https-hls" and such are HTTP sources with a forced container.
     const size_t dash = url.protocol.find('-');
@@ -38,7 +38,11 @@ namespace HTTP{
     sourceRestricted = source.find("://") != std::string::npos && (dash == std::string::npos || forced) &&
       (p == "http" || p == "https" || p == "s3+http" || p == "s3+https" || p == "rtsp" || p == "rtsps" || p == "dtsc" ||
        p == "dtscs" || p == "srt");
-    sourcePublicNames = publicNames;
+    // The token is matched as written, so no decoding can turn another source into a relay.
+    const bool relay = p == "dtsc" && relayTokenPrefix.size() &&
+      (source.find("?token=" + relayTokenPrefix) != std::string::npos ||
+       source.find("&token=" + relayTokenPrefix) != std::string::npos);
+    sourcePublicNames = publicNames && !relay;
     restrictedSource = url;
   }
 

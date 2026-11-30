@@ -488,8 +488,9 @@ namespace Mist{
     }
 
     // What the source leads to (redirects, playlists, segments, keys) may come from whoever runs it.
-    HTTP::restrictToSource(config->getString("input"),
-                           Util::getStreamConfig(config->getString("streamname"))["public_source_names"].asBool());
+    JSON::Value sourceRules = Util::getStreamConfig(config->getString("streamname"));
+    HTTP::restrictToSource(config->getString("input"), sourceRules["public_source_names"].asBool(),
+                           sourceRules["relay_token_prefix"].asString());
 
     char *isChild = getenv("HOLY_CHILD");
     if (isChild) { unsetenv("HOLY_CHILD"); }
