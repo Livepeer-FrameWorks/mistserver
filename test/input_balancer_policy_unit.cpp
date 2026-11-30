@@ -1,8 +1,12 @@
 #include "../src/input/input_balancer_policy.h"
+#include "../src/input/source_rules.h"
 
+#include <mist/shared_memory.h>
 #include <mist/stream.h>
+#include <mist/util.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <unistd.h>
 
@@ -10,6 +14,29 @@ namespace {
   int fail(const char *message) {
     std::cerr << message << std::endl;
     return 1;
+  }
+
+  void removePage(const std::string & name) {
+    IPC::sharedPage page(name, 0, false, false);
+    if (page) { page.master = true; }
+  }
+
+  /// Writes a stream's configuration page the way the controller does, optionally unfinished.
+  bool writeStreamConfig(const std::string & name, const JSON::Value & conf, bool finished) {
+    removePage(name);
+    const std::string packed = conf.toPacked();
+    IPC::sharedPage page;
+    page.init(name, packed.size() + 100, true, false);
+    if (!page) { return false; }
+    page.master = false;
+    Util::RelAccX acc(page.mapped, false);
+    acc.addField("dtsc_data", RAX_DTSC, packed.size());
+    if (!finished) { return true; }
+    memcpy(acc.getPointer("dtsc_data"), packed.data(), packed.size());
+    acc.setRCount(1);
+    acc.setEndPos(1);
+    acc.setReady();
+    return true;
   }
 } // namespace
 
@@ -68,6 +95,48 @@ int main() {
   approved[Util::PRIVATE_NAMES_OVERRIDE] = "1";
   Util::startInput(stream, "unsupported-source://camera.lan/live", true, false, approved);
   if (getenv("MIST_PRIVATE_SOURCE_NAMES")) { return fail("the approval of a start must not stay behind"); }
+
+  // Without a readable configuration a source's name may not be private, whatever the stream is.
+  for (const std::string & name :
+       {std::string("srcrules") + std::to_string(getpid()), std::string("srcrules") + std::to_string(getpid()) + "+one"}) {
+    const std::string page = "/MstSCnf" + name.substr(0, name.find('+'));
+    if (!Mist::needsPublicSourceName(name, Util::getStreamConfig(name))) {
+      return fail("a stream without configuration must need a public source name");
+    }
+    JSON::Value conf;
+    conf["source"] = "https://origin.example.com/a.m3u8";
+    if (!writeStreamConfig(page, conf, false)) { return fail("could not write a configuration page"); }
+    if (!Mist::needsPublicSourceName(name, Util::getStreamConfig(name))) {
+      return fail("a stream with an unfinished configuration must need a public source name");
+    }
+    if (!writeStreamConfig(page, conf, true)) { return fail("could not write a configuration page"); }
+    if (Mist::needsPublicSourceName(name, Util::getStreamConfig(name))) {
+      return fail("a stream whose configuration allows private source names must keep them");
+    }
+    conf["public_source_names"] = true;
+    if (!writeStreamConfig(page, conf, true)) { return fail("could not write a configuration page"); }
+    if (!Mist::needsPublicSourceName(name, Util::getStreamConfig(name))) {
+      return fail("a stream whose configuration refuses private source names must need a public one");
+    }
+    setenv("MIST_PRIVATE_SOURCE_NAMES", name.c_str(), 1);
+    if (Mist::needsPublicSourceName(name, Util::getStreamConfig(name))) {
+      return fail("an approved start must be allowed a private source name");
+    }
+    removePage(page);
+    if (Mist::needsPublicSourceName(name, Util::getStreamConfig(name))) {
+      return fail("an approved start must not depend on the configuration");
+    }
+    unsetenv("MIST_PRIVATE_SOURCE_NAMES");
+    if (!Mist::needsPublicSourceName(name, Util::getStreamConfig(name))) {
+      return fail("a stream whose configuration was removed must need a public source name");
+    }
+  }
+  JSON::Value empty;
+  empty.null();
+  if (!Mist::needsPublicSourceName("stream", empty)) { return fail("nothing is not a configuration"); }
+  if (Mist::needsPublicSourceName("", empty)) {
+    return fail("a conversion without a stream has no configuration to read");
+  }
 
   return 0;
 }

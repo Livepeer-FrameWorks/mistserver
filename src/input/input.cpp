@@ -2,6 +2,7 @@
 
 #include "../processing_lifecycle.h"
 #include "realtime_track.h"
+#include "source_rules.h"
 
 #include <mist/auth.h>
 #include <mist/defines.h>
@@ -489,9 +490,9 @@ namespace Mist{
 
     // What the source leads to (redirects, playlists, segments, keys) may come from whoever runs it.
     const std::string sourceStream = config->getString("streamname");
-    JSON::Value sourceRules = Util::getStreamConfig(sourceStream);
-    HTTP::restrictToSource(config->getString("input"),
-                           sourceRules["public_source_names"].asBool() && !Util::privateNamesApproved(sourceStream),
+    JSON::Value sourceRules;
+    if (sourceStream.size()) { sourceRules = Util::getStreamConfig(sourceStream); }
+    HTTP::restrictToSource(config->getString("input"), needsPublicSourceName(sourceStream, sourceRules),
                            sourceRules["relay_token_prefix"].asString());
 
     char *isChild = getenv("HOLY_CHILD");
