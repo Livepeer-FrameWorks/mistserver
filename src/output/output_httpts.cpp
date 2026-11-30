@@ -37,6 +37,11 @@ namespace Mist{
     if (config->getString("target").substr(0, 8) == "ts-exec:"){
       std::deque<std::string> args;
       Util::shellSplit(config->getString("target").substr(8), args);
+      if (!Util::Procs::mayRunConfigured(args)) {
+        Util::logExitReason(ER_EXEC_FAILURE, "this command is not allowed as a target");
+        onFail("This command is not allowed as a target", true);
+        return;
+      }
 
       int fin = -1;
       pid_t outProc = Util::Procs::StartPiped(args, &fin, 0, 0);

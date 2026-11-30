@@ -757,8 +757,10 @@ bool Controller::handleAPIConnection(APIConn *aConn) {
       continue;
     }
 
-    // Are we local and not forwarded? Instant-authorized.
-    if (!aConn->authorized && !aConn->H.hasHeader("X-Forwarded-For") && !aConn->H.hasHeader("X-Real-IP") && aConn->C.isLocal()) {
+    // The address of a client says nothing about who makes it send a request, so local clients
+    // log in like any other unless whoever started this controller decided otherwise.
+    if (!aConn->authorized && Controller::trustsLocalClients() && !aConn->H.hasHeader("X-Forwarded-For") &&
+        !aConn->H.hasHeader("X-Real-IP") && aConn->C.isLocal()) {
       MEDIUM_MSG("Local API access automatically authorized");
       aConn->isLocal = true;
       aConn->authorized = true;
@@ -931,6 +933,12 @@ bool Controller::handleAPIConnection(APIConn *aConn) {
         Response["authorize"]["status"] = "OK";
         if (aConn->isLocal) { Response["authorize"]["local"] = true; }
       } else {
+        // Only a JSON POST can create the first account: unlike a GET, nothing sends one by just
+        // following a URL.
+        if (!Storage["account"] && Request.isMember("authorize") && (aConn->H.method != "POST" || reqContType != "application/json")) {
+          Request["authorize"].removeMember("new_username");
+          Request["authorize"].removeMember("new_password");
+        }
         aConn->authorized |= authorize(Request, Response, aConn->C);
       }
       if (aConn->authorized) {
@@ -980,6 +988,39 @@ static void removeDuplicateProtocols(){
       }
       if (reloop){break;}
     }
+  }
+}
+
+/// Whether clients on this host may use the API without a login. Only the environment this
+/// controller was started with decides that, so nothing that uses the API can change it.
+bool Controller::trustsLocalClients() {
+  static const bool trusted = getenv("MIST_API_TRUST_LOCAL") && !strcmp(getenv("MIST_API_TRUST_LOCAL"), "1");
+  return trusted;
+}
+
+/// Handles a request received over the UDP API, which has no login. It takes the updates that
+/// Mist's own processes send and the questions MistUtilHealth asks, and ignores anything else.
+void Controller::handleUDPCommands(JSON::Value & Request, JSON::Value & Response) {
+  if (Controller::trustsLocalClients()) {
+    Response["authorize"]["local"] = true;
+    Controller::handleAPICommands(Request, Response);
+    Response.removeMember("authorize");
+    return;
+  }
+  JSON::Value known;
+  for (const char *name : {"trigger_stat", "push_status_update", "proc_status_update", "tag_sessid", "tag_stream",
+                           "untag_stream", "version", "load"}) {
+    if (Request.isMember(name)) { known[name] = Request[name]; }
+  }
+  if (known.isNull()) {
+    WARN_MSG("Ignoring a command received over UDP that needs a login");
+    return;
+  }
+  JSON::Value result;
+  known["minimal"] = true;
+  Controller::handleAPICommands(known, result);
+  for (const char *name : {"version", "load"}) {
+    if (known.isMember(name) && result.isMember(name)) { Response[name] = result[name]; }
   }
 }
 

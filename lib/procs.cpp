@@ -428,6 +428,27 @@ pid_t Util::Procs::StartPiped(const std::deque<std::string> & argDeq, int *fdIn,
   return Util::Procs::StartPiped(dequeToArgv(argDeq).data(), fdIn, fdOut, fdErr);
 }
 
+/// Whether a command that comes from configuration (a source, a target, a process, a trigger
+/// handler and so on) may be run. Every such command must be checked with this before it is started.
+/// MIST_ALLOWED_COMMANDS lists the allowed programs, separated by commas. Each must equal the
+/// first word of the command, so a name without a path only allows that name, looked up in PATH.
+/// "*" allows every command and an empty list allows none. Without the variable only ffmpeg is
+/// allowed. Processes inherit it from the controller, and no configuration can change it.
+bool Util::Procs::mayRunConfigured(const std::deque<std::string> & argDeq) {
+  if (argDeq.size() && argDeq[0].size()) {
+    const char *allowed = getenv("MIST_ALLOWED_COMMANDS");
+    const std::string list = allowed ? allowed : "ffmpeg";
+    for (size_t start = 0; start <= list.size();) {
+      const size_t end = std::min(list.find(',', start), list.size());
+      const std::string program = list.substr(start, end - start);
+      if (program == "*" || program == argDeq[0]) { return true; }
+      start = end + 1;
+    }
+  }
+  FAIL_MSG("Not running a configured command: MIST_ALLOWED_COMMANDS does not list '%s'", argDeq.size() ? argDeq[0].c_str() : "");
+  return false;
+}
+
 pid_t Util::Procs::StartPiped(const char *const *argv) {
   int fdIn = STDIN_FILENO, fdOut = STDOUT_FILENO, fdErr = STDERR_FILENO;
   return Util::Procs::StartPiped(argv, &fdIn, &fdOut, &fdErr);

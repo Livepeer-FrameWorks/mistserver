@@ -204,6 +204,13 @@ namespace Mist{
     {
       std::unique_lock<std::mutex> lk(xMutex);
       xCV.wait(lk, []() { return conf.is_active && co.is_active; });
+      if (!Util::Procs::mayRunConfigured(args)) {
+        Util::logExitReason(ER_EXEC_FAILURE, "this command is not allowed as a process");
+        conf.is_active = false;
+        co.is_active = false;
+        xCV.notify_all();
+        return;
+      }
       execd_proc = Util::Procs::StartPiped(args, &pipein, &pipeout, &ffer);
       if (!execd_proc) { return; }
     }

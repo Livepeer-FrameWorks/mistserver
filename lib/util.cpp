@@ -408,6 +408,7 @@ namespace Util{
               HIGH_MSG("Using %s in order connect to URL with protocol %s", name.c_str(), target.protocol.c_str());
               std::deque<std::string> parameterList;
               Util::shellSplit(cmdline, parameterList);
+              if (!Util::Procs::mayRunConfigured(parameterList)) { return false; }
               parameterList.push_back(uri);
               pid_t child = startConverted(parameterList, conn);
               if (child == -1) {

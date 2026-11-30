@@ -131,6 +131,10 @@ namespace Mist{
       standAlone = false;
       std::deque<std::string> args;
       Util::shellSplit(config->getString("input").substr(9), args);
+      if (!Util::Procs::mayRunConfigured(args)) {
+        Util::logExitReason(ER_EXEC_FAILURE, "this command is not allowed as a source");
+        return false;
+      }
 
       int fin = -1, fout = -1;
       pid_t inProc = Util::Procs::StartPiped(args, &fin, &fout, 0);

@@ -398,6 +398,10 @@ namespace Mist{
       if (skipPipes){return true;}
       std::deque<std::string> args;
       Util::shellSplit(inCfg.substr(8), args);
+      if (!Util::Procs::mayRunConfigured(args)) {
+        Util::logExitReason(ER_EXEC_FAILURE, "this command is not allowed as a source");
+        return false;
+      }
 
       int fin = -1, fout = -1;
       inputProcess = Util::Procs::StartPiped(args, &fin, &fout, 0);

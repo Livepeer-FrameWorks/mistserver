@@ -853,11 +853,9 @@ int main_loop(int argc, char **argv){
         JSON::Value Response;
         if (Request.isObject()) {
           std::lock_guard<std::mutex> guard(Controller::configMutex);
-          Response["authorize"]["local"] = true;
-          Controller::handleAPICommands(Request, Response);
-          Response.removeMember("authorize");
+          Controller::handleUDPCommands(Request, Response);
           // Only reply if the request does not come from our own port (prevent loops)
-          if (uSock.getRemoteAddr().port() != boundPort) { uSock.SendNow(Response.toString()); }
+          if (!Response.isNull() && uSock.getRemoteAddr().port() != boundPort) { uSock.SendNow(Response.toString()); }
         } else {
           WARN_MSG("Invalid API command received over UDP: %s", (const char *)uSock.data);
         }

@@ -64,5 +64,7 @@ namespace Controller{
   bool authorize(JSON::Value &Request, JSON::Value &Response, Socket::Connection &conn);
   bool handleAPIConnection(APIConn *aConn);
   void handleAPICommands(JSON::Value &Request, JSON::Value &Response);
+  void handleUDPCommands(JSON::Value & Request, JSON::Value & Response);
+  bool trustsLocalClients();
   void handleWebSocket(APIConn *aConn);
 }// namespace Controller

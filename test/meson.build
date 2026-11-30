@@ -885,6 +885,19 @@ if host_machine.system() != 'windows'
          args: [files('trigger_page_update_integration.py'), mode, exec_tgts.get('MistController'), triggerpageprobe],
          suite: 'Controller', timeout: 180, is_parallel: false)
   endforeach
+  foreach name, mode : {
+    'The controller API needs a login from every client': 'account',
+    'Only a JSON POST creates the first API account': 'no-account',
+  }
+    test(name, find_program('python3'),
+         args: [files('controller_access_integration.py'), mode, exec_tgts.get('MistController')],
+         suite: 'Controller', timeout: 90, is_parallel: false)
+  endforeach
+  test('Only allowed programs run from the configuration', find_program('python3'),
+       args: [files('configured_command_integration.py'), meson.project_build_root()],
+       depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'),
+                 exec_tgts.get('MistOutEBML'), exec_tgts.get('MistOutHTTPTS')],
+       suite: 'Controller', timeout: 300, is_parallel: false)
 endif
 
 inputbufferprocesstest = executable('inputbufferprocesstest',
@@ -1900,8 +1913,15 @@ if get_option('WITH_AV') and ffmpeg_program.found()
        env: {'MIST_AV_BACKOFF_STABLE': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: false)
 endif
 
+# Fixtures use the API of their own controller without a login, and run their own scripts. Tests
+# of those limits remove these variables again.
+fixture_env = {'MIST_API_TRUST_LOCAL': '1', 'MIST_ALLOWED_COMMANDS': '*'}
+if host_machine.system() != 'linux'
+  add_test_setup('fixtures', env: fixture_env, is_default: true)
+endif
 if host_machine.system() == 'linux'
-  add_test_setup('owned_processes', exe_wrapper: [find_program('python3'), meson.current_source_dir() / 'owned_process_guard.py'], is_default: true)
+  add_test_setup('owned_processes', exe_wrapper: [find_program('python3'), meson.current_source_dir() / 'owned_process_guard.py'],
+                 env: fixture_env, is_default: true)
   test('Process audit reaps adopted zombies while the test runs', python_program,
        args: files('process_guard_reap_test.py'), suite: 'Build', timeout: 10)
   test('Process audit bounds children that ignore stop signals', python_program,

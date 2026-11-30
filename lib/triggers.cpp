@@ -199,6 +199,10 @@ namespace Triggers{
       std::deque<std::string> args;
       args.push_back(value);
       args.push_back(trigger);
+      if (!Util::Procs::mayRunConfigured(args)) {
+        submitTriggerStat(trigger, tStartMs, false);
+        return failedResult(defaultResponse, onFail);
+      }
       std::map<std::string, std::string> handlerEnv;
       handlerEnv["MIST_TRIGGER"] = trigger;
       handlerEnv["MIST_TRIG_DEF"] = defaultResponse;

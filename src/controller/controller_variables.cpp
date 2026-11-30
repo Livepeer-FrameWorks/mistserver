@@ -287,11 +287,12 @@ namespace Controller{
 
     // Fork target executable and catch stdout
     if (varExecs.count(name)) { return false; }
-    VarExec & ve = varExecs[name];
 
     // Rewrite target command
     std::deque<std::string> args;
     Util::shellSplit(target, args);
+    if (!Util::Procs::mayRunConfigured(args)) { return true; }
+    VarExec & ve = varExecs[name];
     // Run and get stdout
     int fdOut = -1;
     setenv("MIST_CUSTOM_VARIABLE", name.c_str(), 1);

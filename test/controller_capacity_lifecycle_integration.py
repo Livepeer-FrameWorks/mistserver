@@ -199,6 +199,14 @@ class Fixture:
         with urllib.request.urlopen(url, timeout=5) as response:
             return json.load(response)
 
+    def create_account(self, username):
+        command = {'authorize': {'new_username': username, 'new_password': 'fixture-only'}}
+        request = urllib.request.Request('http://127.0.0.1:%d/api2' % self.api, json.dumps(command).encode(),
+                                         {'Content-Type': 'application/json'})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            made = json.load(response)
+        assert made.get('authorize', {}).get('status') == 'ACC_MADE', ('could not create private fixture account', made)
+
     def stats(self):
         with urllib.request.urlopen('http://127.0.0.1:%d/metrics.json' % self.api, timeout=5) as response:
             return json.load(response)
@@ -472,8 +480,7 @@ def internal_bandwidth(fixture):
 
 def processing_capacity_wake(fixture):
     fixture.start()
-    made = fixture.request({'authorize': {'new_username': 'capacity-test', 'new_password': 'fixture-only'}})
-    assert made.get('authorize', {}).get('status') == 'ACC_MADE', ('could not create private fixture account', made)
+    fixture.create_account('capacity-test')
     first = fixture.request({'processing_capacity_released': True})
     second = fixture.request({'processing_capacity_released': True})
     assert first.get('authorize', {}).get('status') == 'OK', ('fixture authentication failed', first)
@@ -487,8 +494,7 @@ def session_tag_history(f):
     subprocess.run([f.ffmpeg,'-v','error','-y','-f','lavfi','-i','testsrc2=size=320x180:rate=10','-t','2','-c:v','libx264','-preset','ultrafast','-g','10','-bf','0',str(source)],check=True,env=f.tool_env)
     port=free_port()
     f.start(streams_override={f.stream:{'source':'push://'}},extra_protocols=[{'connector':'RTMP','interface':'127.0.0.1','port':port}])
-    made=f.request({'authorize':{'new_username':'history-test','new_password':'fixture-only'}})
-    assert made.get('authorize',{}).get('status')=='ACC_MADE',made
+    f.create_account('history-test')
     pub=subprocess.Popen([f.ffmpeg,'-v','error','-re','-stream_loop','-1','-i',str(source),'-t','40','-c','copy','-f','flv',f'rtmp://127.0.0.1:{port}/live/{f.stream}'],env=f.tool_env,stdout=f.log,stderr=subprocess.STDOUT)
     f.children.append(pub)
     until(lambda:f.stream in (f.request({'active_streams':{'longform':True}}).get('active_streams') or {}),15,'publisher not active')
