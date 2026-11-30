@@ -325,6 +325,16 @@ namespace IPC{
     rhs.master = false; // Make sure the memory does not get unlinked
   }
 
+  /// Gives this page the name `target`, in place of any page that has it. Whoever opens that name
+  /// gets either the previous page or this one, and the previous page stays usable where it is
+  /// open. Returns false, and changes nothing, if that is not possible. POSIX has no such call for
+  /// shared memory, but Linux keeps it as files.
+  bool sharedPage::replace(const std::string & target) {
+    if (!mapped || rename(("/dev/shm" + name).c_str(), ("/dev/shm" + target).c_str())) { return false; }
+    name = target;
+    return true;
+  }
+
   /// Exchanges the open handle, mapping and ownership of two pages. Neither page is
   /// closed, unmapped or unlinked in the process.
   void sharedPage::swap(sharedPage & rhs) {
@@ -455,6 +465,14 @@ namespace IPC{
     std::swap(len, rhs.len);
     std::swap(master, rhs.master);
     std::swap(mapped, rhs.mapped);
+  }
+
+  /// Gives this file the name `target`, in place of any file that has it. See sharedPage::replace.
+  bool sharedFile::replace(const std::string & target) {
+    const std::string folder = Util::getTmpFolder();
+    if (!mapped || rename((folder + name).c_str(), (folder + target).c_str())) { return false; }
+    name = target;
+    return true;
   }
 
   ///\brief Unmaps a shared file if allowed

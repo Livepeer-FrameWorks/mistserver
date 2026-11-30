@@ -775,18 +775,29 @@ namespace Controller{
     }
   }
 
+  /// Exits with an error, so that the angel starts the controller again.
+  [[noreturn]] static void exitWithoutPage(const std::string & name) {
+    FAIL_MSG("Could not create page %s; restarting the controller", name.c_str());
+    Util::sleep(250); // The thread that writes the log needs a moment.
+    // Without cleanup: other processes still use the pages of this one.
+    _exit(1);
+  }
+
   /// Creates a page with configuration that other processes must not run without. If that keeps
-  /// failing this process exits with an error, so that its angel starts it again.
+  /// failing this process exits with an error.
   static void createRequiredPage(IPC::sharedPage & page, const std::string & name, size_t size) {
     for (size_t attempt = 0; attempt < 6; ++attempt) {
       if (attempt) { Util::sleep(200); }
       page.init(name, size, true, false);
       if (page) { return; }
     }
-    FAIL_MSG("Could not create page %s; restarting the controller", name.c_str());
-    Util::sleep(250); // The thread that writes the log needs a moment.
-    // Without cleanup: other processes still use the pages of this one.
-    _exit(1);
+    exitWithoutPage(name);
+  }
+
+  /// Removes a page, if it exists.
+  static void removePage(const std::string & name) {
+    IPC::sharedPage page(name, 0, false, false);
+    if (page) { page.master = true; }
   }
 
   /// Writes the current config to shared memory to be used in other processes
@@ -902,34 +913,35 @@ namespace Controller{
       tPage.setReady();
     }
 
-    static std::map<std::string, IPC::sharedPage> pageForType; // should contain one page for every trigger type
+    static bool triggersWritten = false;
     static JSON::Value writtenTrigs;
     char tmpBuf[NAME_BUFFER_SIZE];
 
-    if (writtenTrigs != Storage["config"]["triggers"]){
+    if (!triggersWritten || writtenTrigs != Storage["config"]["triggers"]) {
+      // Types that may have a page now: those written before or, for the first write, by a
+      // previous controller.
+      JSON::Value oldTrigs = triggersWritten ? writtenTrigs : capabilities["triggers"];
       writtenTrigs = Storage["config"]["triggers"];
-      // for all shm pages that hold triggers
-      pageForType.clear();
+      triggersWritten = true;
 
+      // Other processes take a missing or empty page to mean that there are no triggers of its
+      // type. So each page is filled under another name before it replaces the previous one, and
+      // these pages stay when the controller restarts: only a full shutdown removes them.
       if (Storage["config"]["triggers"].size()){
         jsonForEach(Storage["config"]["triggers"], it){
           snprintf(tmpBuf, NAME_BUFFER_SIZE, SHM_TRIGGER, (it.key()).c_str());
-          pageForType[it.key()].init(tmpBuf, 32 * 1024, false, false);
-          if (pageForType[it.key()]){
-            Util::RelAccX tmpA(pageForType[it.key()].mapped, false);
-            if (tmpA.isReady()){tmpA.setReload();}
-            pageForType[it.key()].master = true;
-            pageForType[it.key()].close();
-          }
-          createRequiredPage(pageForType[it.key()], tmpBuf, 32 * 1024);
-          Util::RelAccX tPage(pageForType[it.key()].mapped, false);
+          const std::string pageName = tmpBuf;
+          const std::string newName = pageName + ".new";
+          removePage(newName); // Left behind by a controller that did not get to use it.
+          IPC::sharedPage newPage;
+          createRequiredPage(newPage, newName, 32 * 1024);
+          Util::RelAccX tPage(newPage.mapped, false);
           tPage.addField("url", RAX_128STRING);
           tPage.addField("sync", RAX_UINT);
           tPage.addField("streams", RAX_256RAW);
           tPage.addField("params", RAX_128STRING);
           tPage.addField("default", RAX_128STRING);
           tPage.addField("onfail", RAX_UINT);
-          tPage.setReady();
           uint32_t i = 0;
           uint32_t max = tPage.recordsThatFit(32 * 1024);
 
@@ -1005,7 +1017,19 @@ namespace Controller{
           }
           tPage.setRCount(std::min(i, max));
           tPage.setEndPos(std::min(i, max));
+          tPage.setReady();
+          if (!newPage.replace(pageName)) {
+            removePage(newName);
+            exitWithoutPage(pageName);
+          }
+          newPage.master = false;
+          addShmPage(pageName);
         }
+      }
+      jsonForEach (oldTrigs, it) {
+        if (writtenTrigs.isMember(it.key())) { continue; }
+        snprintf(tmpBuf, NAME_BUFFER_SIZE, SHM_TRIGGER, it.key().c_str());
+        removePage(tmpBuf);
       }
     }
 

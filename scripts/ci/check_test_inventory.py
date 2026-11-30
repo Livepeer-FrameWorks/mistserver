@@ -62,6 +62,8 @@ required.update({
     'A buffer leaves out a limited time in which it did not run',
     'A shared page that cannot be created does not crash its writer',
     'The controller does not start without a trigger page',
+    'Changing the triggers never hides a configured trigger',
+    'A rolling restart never hides a configured trigger',
     'A processing recording survives a stop longer than the inactivity timeout',
     'An idle buffer that keeps being stopped still ends',
     'A frozen processing recording that loses its session fails',

@@ -68,6 +68,7 @@ namespace IPC{
     void close();
     void unmap();
     bool exists();
+    bool replace(const std::string & target);
     ///\brief The fd handle of the opened shared file
     int handle;
     ///\brief The name of the opened shared file
@@ -95,6 +96,7 @@ namespace IPC{
     void unmap();
     void close();
     bool exists();
+    bool replace(const std::string & target);
     ///\brief The fd handle of the opened shared memory page
     int handle;
     ///\brief The name of the opened shared memory page

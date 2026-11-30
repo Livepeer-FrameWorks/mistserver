@@ -876,6 +876,15 @@ if host_machine.system() != 'windows'
   test('The controller does not start without a trigger page', find_program('python3'),
        args: [files('required_page_integration.py'), exec_tgts.get('MistController')],
        suite: 'Controller', timeout: 120, is_parallel: false)
+  triggerpageprobe = executable('triggerpageprobe', 'trigger_page_probe.cpp', header_tgts, dependencies: libmist_dep)
+  foreach name, mode : {
+    'Changing the triggers never hides a configured trigger': 'update',
+    'A rolling restart never hides a configured trigger': 'restart',
+  }
+    test(name, find_program('python3'),
+         args: [files('trigger_page_update_integration.py'), mode, exec_tgts.get('MistController'), triggerpageprobe],
+         suite: 'Controller', timeout: 180, is_parallel: false)
+  endforeach
 endif
 
 inputbufferprocesstest = executable('inputbufferprocesstest',
