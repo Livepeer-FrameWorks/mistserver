@@ -1,5 +1,6 @@
 #include "../process_graph.h"
 #include "buffer_hold.h"
+#include "buffer_pause.h"
 #include "input.h"
 
 #include <mist/dtsc.h>
@@ -40,6 +41,7 @@ namespace Mist{
     bool resumeMode;
     bool processControlledRealtime;
     uint64_t maxKeepAway;
+    BufferPauses pauses;
 
   protected:
     // Private Functions

@@ -359,6 +359,13 @@ namespace Mist{
         if ((connectedUsers || isAlwaysOn()) && M.getValidTracks().size()) { activityCounter = currLastUpdate; }
       }
     }
+    if (updateActCtr) {
+      const uint64_t pause = pauses.scan(Util::bootSecs(), activityCounter, inputTimeout);
+      if (pause) {
+        WARN_MSG("This buffer did not run for %" PRIu64 "s, which does not count as inactivity", pause);
+        activityCounter += pause;
+      }
+    }
     return Input::keepRunning(false);
   }
 

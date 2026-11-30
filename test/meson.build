@@ -866,6 +866,9 @@ inputbufferlifecycletest = executable('inputbufferlifecycletest',
                                       dependencies: libmist_dep)
 test('Input buffer producer EOF lifecycle', inputbufferlifecycletest, suite: 'Processing')
 
+bufferpausetest = executable('bufferpausetest', 'buffer_pause_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('A buffer leaves out a limited time in which it did not run', bufferpausetest, suite: 'Processing')
+
 inputbufferprocesstest = executable('inputbufferprocesstest',
                                     files('input_buffer_process_unit.cpp', '../src/input/input.cpp',
                                           '../src/input/input_buffer.cpp', '../src/io.cpp'),
@@ -2032,6 +2035,14 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
     test(name, find_program('python3'),
          args: [files('realtime_long_gop_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
          env: env, depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+  endforeach
+  foreach name, mode : {
+    'A processing recording survives a stop longer than the inactivity timeout': 'active',
+    'An idle buffer that keeps being stopped still ends': 'idle',
+  }
+    test(name, find_program('python3'),
+         args: [files('buffer_pause_integration.py'), mode, meson.project_build_root(), ffmpeg_program, ffprobe_program],
+         depends: media_test_deps, suite: 'Processing', timeout: 240, is_parallel: false)
   endforeach
   test('A processing recording fails with a reason for every refused frame', find_program('python3'),
        args: [files('processing_refused_frame_integration.py'), meson.project_build_root(), ffmpeg_program],
