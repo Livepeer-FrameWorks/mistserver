@@ -1,6 +1,7 @@
 #define private public
 #define protected public
 #include "../src/input/input_buffer.h"
+#include "../src/output/output_start_policy.h"
 #undef protected
 #undef private
 #include "../src/input/processing_rate.h"
@@ -464,10 +465,26 @@ namespace {
           const uint8_t valid = input.meta.trackValid(tracks[i]);
           if (valid != TRACK_VALID_ALL) {
             masked.insert(i);
-            check(valid == TRACK_VALID_INT_PROCESS, name + "a replaced original stays readable by processes only");
+            check(valid == (TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_RESTREAM),
+                  name + "a replaced original stays readable by processes and source restreams only");
           }
         }
         check(masked == rc.masked, name + "masked originals, got " + joinedTracks(masked));
+        {
+          const uint8_t ownMask = DTSC::trackValidMask;
+          const auto visible = [&](const char *mode) {
+            DTSC::trackValidMask = Mist::outputPushTrackMask(mode);
+            const std::set<size_t> found = input.meta.getValidTracks();
+            DTSC::trackValidMask = ownMask;
+            return found;
+          };
+          const std::set<size_t> source = visible("restream_source"), automatic = visible("restream_auto");
+          const std::set<size_t> processed = visible("restream_processed"), ordinary = visible("");
+          for (const size_t i : masked) {
+            check(source.count(tracks[i]) && automatic.count(tracks[i]), name + "a source restream finds a replaced original");
+            check(!processed.count(tracks[i]) && !ordinary.count(tracks[i]), name + "another push does not find a replaced original");
+          }
+        }
         check(input.meta.trackValid(rendition) == TRACK_VALID_ALL, name + "the rendition must stay visible");
       }
       input.stopAll();
@@ -514,7 +531,59 @@ namespace {
       input.tick(configured);
       check(input.meta.trackValid(tracks[0]) == TRACK_VALID_ALL && input.meta.trackValid(tracks[2]) == TRACK_VALID_ALL,
             "local AV ladder: originals that retain another process's rung stay visible");
-      check(input.meta.trackValid(tracks[1]) == TRACK_VALID_INT_PROCESS, "local AV ladder: the unretained original is masked");
+      check(input.meta.trackValid(tracks[1]) == (TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_RESTREAM),
+            "local AV ladder: the unretained original is masked");
+      input.stopAll();
+      if (state) {
+        state.master = true;
+        state.close();
+      }
+    }
+
+    {
+      // A process that hides its source on purpose (source_mask) keeps it from source restreams too.
+      // The local AV ladder: one process per rung, each retained by its own original.
+      const RetainCase rc = retainCases().at(5); // two 720p candidates
+      const std::string stream = "privateAV" + suffix;
+      InputBufferProbe input(&config);
+      input.initMetadata(stream);
+      const std::vector<size_t> tracks = addCaseTracks(input, rc);
+      char statePage[NAME_BUFFER_SIZE];
+      snprintf(statePage, sizeof(statePage), SHM_STREAM_STATE, stream.c_str());
+      IPC::sharedPage state(statePage, STRMSTATE_PAGE_LEN, true, false);
+      if (state) {
+        memset(state.mapped, 0, state.len);
+        state.mapped[0] = STRMSTAT_READY;
+      }
+      JSON::Value configured;
+      for (const LadderRung & rung : ladderRungs) { configured.append(retainAVRung(avName, rung)); }
+      for (size_t i = 0; i < configured.size(); ++i) {
+        configured[(unsigned int)i]["source_mask"] = TRACK_VALID_INT_PROCESS;
+      }
+      input.tick(configured);
+      const Mist::ProcessGraph & graph = input.processGraph;
+      check(graph.runs.size() == 2 && graph.runs.count(input.key(configured[0u])) && graph.runs.count(input.key(configured[1u])),
+            "private source: only the 360p and 480p rungs run, got " + std::to_string(graph.runs.size()));
+      check(graph.skipReasons.count(input.key(configured[2u])) &&
+              graph.skipReasons.at(input.key(configured[2u])) ==
+                std::string("track_retain '") + ladderRungs[2].retain + "' satisfied by track " + std::to_string(tracks[2]),
+            "private source: the 720p rung is satisfied by the 5 Mbps original, got '" +
+              (graph.skipReasons.count(input.key(configured[2u])) ? graph.skipReasons.at(input.key(configured[2u])) : "") + "'");
+      check(graph.skipReasons.count(input.key(configured[3u])) &&
+              graph.skipReasons.at(input.key(configured[3u])) ==
+                std::string("track_retain '") + ladderRungs[3].retain + "' satisfied by track " + std::to_string(tracks[0]),
+            "private source: the 1080p rung is satisfied by the source");
+      check(graph.outputs.size() == 2, "private source: retained rungs add no expected outputs");
+
+      // The 480p rung produces: the 3 Mbps 720p original is replaced, the retaining originals are not.
+      const size_t rendition = input.addTrack("video", "H264", 854, 480, tracks.at(0));
+      input.meta.setOutputKey(rendition, DTSC::outputKey(DTSC::processIdentity(input.key(configured[1u])), "video"));
+      input.tick(configured);
+      check(input.meta.trackValid(tracks[0]) == TRACK_VALID_ALL && input.meta.trackValid(tracks[2]) == TRACK_VALID_ALL,
+            "private source: originals that retain another process's rung stay visible");
+      check(input.meta.trackValid(tracks[1]) == TRACK_VALID_INT_PROCESS &&
+              !(input.meta.trackValid(tracks[1]) & Mist::outputPushTrackMask("restream_source")),
+            "an original hidden on purpose stays hidden from source restreams");
       input.stopAll();
       if (state) {
         state.master = true;
@@ -632,7 +701,7 @@ namespace {
       input.tick(configured);
       check(graphOutputNames(input.processGraph) == std::set<std::string>({"480p"}),
             "latch: a new original track decides again, got " + joined(graphOutputNames(input.processGraph)));
-      check(input.meta.trackValid(rung) == TRACK_VALID_INT_PROCESS,
+      check(input.meta.trackValid(rung) == (TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_RESTREAM),
             "latch: the 15 Mbps original that now retains nothing is masked by the new decision");
       input.stopAll();
       if (state) {

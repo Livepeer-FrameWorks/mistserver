@@ -27,7 +27,7 @@ namespace Mist{
         parseData = true;
         wantRequest = false;
         INFO_MSG("Recording %s to %s in H264 format", streamName.c_str(),
-                 config->getString("target").c_str());
+                 HTTP::logTarget(config->getString("target")).c_str());
       } else {
         conn.close();
       }

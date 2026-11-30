@@ -521,8 +521,9 @@ namespace Mist {
   /// validity mask each gets. Once a running, producing process that sets mask_replaced_originals
   /// has one of its renditions here carrying data, every original continuous-video track that
   /// retains no rendition of any configured process (process or declared-output track_retain),
-  /// the transcode source included, is hidden from viewers and pushes and stays readable by
-  /// processes: the process's source_mask, TRACK_VALID_INT_PROCESS without one. A source that
+  /// the transcode source included, is hidden from viewers and ordinary pushes. It stays readable
+  /// by processes and by restreams that may send the original. A process's source_mask, when set,
+  /// decides this instead. A source that
   /// retains no rendition while none is produced (it is below every rung) keeps playing. Empty
   /// while no such process produces.
   inline std::map<size_t, uint8_t>
@@ -540,7 +541,8 @@ namespace Mist {
         const size_t track = M.findOutputKeyTrack(output.first);
         if (track == INVALID_TRACK_ID || !withData.count(track)) { continue; }
         producing = true;
-        mask &= node.proc.isMember("source_mask") ? node.proc["source_mask"].asInt() : TRACK_VALID_INT_PROCESS;
+        mask &= node.proc.isMember("source_mask") ? node.proc["source_mask"].asInt()
+                                                  : (TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_RESTREAM);
         break;
       }
     }

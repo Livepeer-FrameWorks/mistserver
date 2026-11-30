@@ -3273,8 +3273,9 @@ namespace DTSC{
     if (t.track.getInt(t.trackNowmsField) < nowms) { t.track.setInt(t.trackNowmsField, nowms); }
   }
   uint64_t Meta::getNowms(size_t trackIdx) const{
-    const DTSC::Track &t = tracks.find(trackIdx)->second;
-    return t.track.getInt(t.trackNowmsField);
+    const std::map<size_t, Track>::const_iterator t = tracks.find(trackIdx);
+    if (t == tracks.end()) { return 0; }
+    return t->second.track.getInt(t->second.trackNowmsField);
   }
 
   uint64_t Meta::getDuration(size_t trackIdx) const{

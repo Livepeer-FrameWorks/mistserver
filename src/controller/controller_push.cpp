@@ -272,12 +272,13 @@ namespace Controller{
     std::lock_guard<std::recursive_mutex> actGuard(actPushMut);
     for (std::map<pid_t, JSON::Value>::iterator it = activePushes.begin(); it != activePushes.end(); ++it) {
       if (it->second[1].asStringRef() == stream && it->second[3].asStringRef() == target && Util::Procs::isActive(it->first)) {
-        INFO_MSG("Sending SIGHUP command to stream '%s' target '%s' to force a soft restart", stream.c_str(), target.c_str());
+        INFO_MSG("Sending SIGHUP command to stream '%s' target '%s' to force a soft restart", stream.c_str(),
+                 HTTP::logTarget(target).c_str());
         kill(it->first, SIGHUP);
         return;
       }
     }
-    WARN_MSG("Unable to find an active push for stream '%s' to target '%s'", stream.c_str(), target.c_str());
+    WARN_MSG("Unable to find an active push for stream '%s' to target '%s'", stream.c_str(), HTTP::logTarget(target).c_str());
   }
 
   /// Soft-restarts the push with the given ID

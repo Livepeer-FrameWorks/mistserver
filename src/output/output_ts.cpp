@@ -16,12 +16,13 @@ namespace Mist{
     if (config->getString("target").size()){
       HTTP::URL target(config->getString("target"));
       if (target.protocol != "tsudp" && target.protocol != "tsrtp" && target.protocol != "tstcp"){
-        FAIL_MSG("Target %s must begin with tsudp:// or tsrtp:// or tstcp://, aborting", target.getUrl().c_str());
+        FAIL_MSG("Target %s must begin with tsudp:// or tsrtp:// or tstcp://, aborting",
+                 HTTP::logTarget(target.getUrl()).c_str());
         onFail("Invalid TS target: doesn't start with tsudp:// or tsrtp:// or tstcp://", true);
         return;
       }
       if (!target.getPort()){
-        FAIL_MSG("Target %s must contain a port, aborting", target.getUrl().c_str());
+        FAIL_MSG("Target %s must contain a port, aborting", HTTP::logTarget(target.getUrl()).c_str());
         onFail("Invalid TS target: missing port", true);
         return;
       }

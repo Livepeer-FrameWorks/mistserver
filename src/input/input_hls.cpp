@@ -945,6 +945,11 @@ namespace Mist{
         tsStream.initializeMetadata(meta, tmpTrackId, packetId);
         idx = M.trackIDToIndex(packetId, getpid());
       }
+      // A stream that cannot be set up (H264 without parameter sets) has no track to buffer to.
+      if (idx == INVALID_TRACK_ID) {
+        tsStream.getEarliestPacket(headerPack);
+        continue;
+      }
       if (ntry.timeOffset){
         packetTime += ntry.timeOffset;
       }else{

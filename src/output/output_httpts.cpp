@@ -30,7 +30,8 @@ namespace Mist{
     }
     if (target.protocol == "srt"){
       std::string newTarget = "ts-exec:srt-live-transmit file://con " + target.getUrl();
-      INFO_MSG("Rewriting SRT target '%s' to '%s'", config->getString("target").c_str(), newTarget.c_str());
+      INFO_MSG("Rewriting SRT target '%s' to '%s'", HTTP::logTarget(config->getString("target")).c_str(),
+               HTTP::logTarget(newTarget).c_str());
       config->getOption("target", true).append(newTarget);
     }
     if (config->getString("target").substr(0, 8) == "ts-exec:"){
@@ -40,7 +41,7 @@ namespace Mist{
       int fin = -1;
       pid_t outProc = Util::Procs::StartPiped(args, &fin, 0, 0);
       myConn.open(fin, -1);
-      INFO_MSG("Sending to process %d: %s", outProc, config->getString("target").substr(8).c_str());
+      INFO_MSG("Sending to process %d: %s", outProc, HTTP::logTarget(config->getString("target")).c_str());
 
       wantRequest = false;
       parseData = true;

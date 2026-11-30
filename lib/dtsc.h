@@ -25,6 +25,7 @@
 #define TRACK_VALID_EXT_HUMAN 1 //(assumed) humans connecting externally
 #define TRACK_VALID_EXT_PUSH 2 //(assumed) humans connecting externally
 #define TRACK_VALID_INT_PROCESS 4 //internal processes
+#define TRACK_VALID_EXT_RESTREAM 8 // restreams that may use the original video, beside all other pushes
 #define TRACK_VALID_ALL 0xFF //all of the above, default
 
 #define UTCSRC_UNKNOWN 0

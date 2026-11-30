@@ -315,8 +315,7 @@ namespace Mist {
     targetParams["stream"] = streamOut;
     targetParams["app"] = app;
 
-    INFO_MSG("About to push stream %s out. Host: %s, port: %d, app: %s, stream: %s", streamName.c_str(),
-             remoteHost.c_str(), pushUrl.getPort(), app.c_str(), streamOut.c_str());
+    INFO_MSG("About to push stream %s out. Host: %s, port: %d", streamName.c_str(), remoteHost.c_str(), pushUrl.getPort());
 
     myConn.setHost(remoteHost);
     initialize();
@@ -2290,7 +2289,7 @@ namespace Mist {
           targetParams["app"] = newUrl.path;
           config->getOption("target", true).append(newUrl.getUrl() + "/" + targetParams["stream"]);
         }
-        INFO_MSG("Received reconnect request to %s: %s", config->getString("target").c_str(), desc.c_str());
+        INFO_MSG("Received reconnect request to %s: %s", HTTP::logTarget(config->getString("target")).c_str(), desc.c_str());
         pushState = "ReconnectRequest";
         return;
       }

@@ -365,3 +365,18 @@ bool HTTP::URL::operator==(const URL& rhs) const{
 /// Simply calls == internally, and negates the result.
 bool HTTP::URL::operator!=(const URL& rhs) const{return !(*this == rhs);}
 
+/// Returns only the protocol, host and port of a URL, only the type of an "-exec:" command, and the
+/// path without options of a local file.
+std::string HTTP::logTarget(const std::string & target) {
+  const size_t scheme = target.find("://");
+  const size_t exec = target.find("-exec:");
+  if (exec != std::string::npos && (scheme == std::string::npos || exec < scheme)) {
+    return target.substr(0, exec + 6) + "<command>";
+  }
+  if (scheme == std::string::npos) { return target.substr(0, target.find('?')); }
+  const HTTP::URL url(target);
+  if (url.protocol == "file") { return target.substr(0, target.find('?')); }
+  std::string host = url.host;
+  if (url.IPv6Addr || host.find(':') != std::string::npos) { host = "[" + host + "]"; }
+  return target.substr(0, scheme + 3) + host + (url.port.size() ? ":" + url.port : "");
+}

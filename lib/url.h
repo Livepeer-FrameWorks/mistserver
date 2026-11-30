@@ -39,4 +39,8 @@ namespace HTTP{
     bool operator!=(const URL& rhs) const;
   };
 
+  /// What is safe to log of a push target or other destination, which can hold a stream key in its
+  /// path, its arguments or its credentials. See the definition.
+  std::string logTarget(const std::string & target);
+
 }// namespace HTTP

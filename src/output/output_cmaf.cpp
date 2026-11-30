@@ -112,8 +112,8 @@ namespace Mist{
       target.replace(0, 4, "http"); // Translate to http for cmaf:// or https for cmafs://
       pushUrl = HTTP::URL(target);
 
-      INFO_MSG("About to push stream %s out. Host: %s, port: %" PRIu32 ", location: %s",
-               streamName.c_str(), pushUrl.host.c_str(), pushUrl.getPort(), pushUrl.path.c_str());
+      INFO_MSG("About to push stream %s out. Host: %s, port: %" PRIu32, streamName.c_str(), pushUrl.host.c_str(),
+               pushUrl.getPort());
       myConn.setHost(pushUrl.host);
       initialize();
       initialSeek();

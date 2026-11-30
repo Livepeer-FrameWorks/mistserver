@@ -224,12 +224,12 @@ namespace Mist {
         }
       }
       if (target.protocol != "srt"){
-        FAIL_MSG("Target %s must begin with srt://, aborting", target.getUrl().c_str());
+        FAIL_MSG("Target %s must begin with srt://, aborting", HTTP::logTarget(target.getUrl()).c_str());
         onFail("Invalid srt target: doesn't start with srt://", true);
         return;
       }
       if (!target.getPort()){
-        FAIL_MSG("Target %s must contain a port, aborting", target.getUrl().c_str());
+        FAIL_MSG("Target %s must contain a port, aborting", HTTP::logTarget(target.getUrl()).c_str());
         onFail("Invalid srt target: missing port", true);
         return;
       }
@@ -249,7 +249,7 @@ namespace Mist {
         } while ((!srtConn || !*srtConn) && connectCnt < 5);
       }
       if (!srtConn){
-        FAIL_MSG("Failed to connect to '%s'!", config->getString("target").c_str());
+        FAIL_MSG("Failed to connect to '%s'!", HTTP::logTarget(config->getString("target")).c_str());
       }
       srtConn->setBlocking(true);
       wantRequest = true;

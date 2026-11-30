@@ -1128,10 +1128,10 @@ pid_t Util::startPush(const std::string & streamname, std::string & target, int 
   }
 
   if (!output_bin.size()){
-    FAIL_MSG("No output found for target %s, aborting push.", target.c_str());
+    FAIL_MSG("No output found for target %s, aborting push.", HTTP::logTarget(target).c_str());
     return 0;
   }
-  INFO_MSG("Pushing %s to %s through %s", streamname.c_str(), target.c_str(), output_bin.c_str());
+  INFO_MSG("Pushing %s to %s through %s", streamname.c_str(), HTTP::logTarget(target).c_str(), output_bin.c_str());
   // Start  output.
   std::string dLvl = JSON::Value(debugLvl).asString();
   std::string paramsJSON = params.isObject() ? params.toString() : "";

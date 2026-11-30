@@ -37,6 +37,9 @@ socketblockedsendtest = executable('socketblockedsendtest', 'socket_blocked_send
 test('A blocking send keeps calling back while its destination reads nothing', socketblockedsendtest,
      suite: 'Sockets')
 
+logtargettest = executable('logtargettest', 'log_target_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('Push targets are logged without keys', logtargettest, suite: 'HTTP')
+
 httpheadresponsetest = executable('httpheadresponsetest', 'http_head_response_unit.cpp', header_tgts,
                                   dependencies: libmist_dep)
 test('Header-only replies are complete after their headers', httpheadresponsetest, suite: 'HTTP')
@@ -1835,6 +1838,9 @@ if ffmpeg_program.found()
   test('HLS defaults to AAC over EAC-3', find_program('python3'),
        args: [files('hls_audio_preference_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: false)
+  test('A live HLS pull survives a stream that gets no track', find_program('python3'),
+       args: [files('hls_input_missing_track_integration.py'), meson.project_build_root(), ffmpeg_program],
+       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: false)
   test('Inputs advertise the index version they write and rebuild an outdated index', find_program('python3'),
        args: [files('input_index_version_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistInTS'], exec_tgts['MistInMP4'], exec_tgts['MistInEBML']],

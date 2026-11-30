@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mist/defines.h>
+#include <mist/dtsc.h>
 #include <mist/triggers.h>
 
 #include <string>
@@ -56,6 +57,16 @@ namespace Mist {
   inline bool outputWaitsForMetaPage(bool hasMeta, bool streamAlive, uint8_t streamStatus, uint64_t waitedMs) {
     if (hasMeta || waitedMs >= OUTPUT_BUFFER_BOOT_WAIT_MS) { return false; }
     return streamAlive || streamStatus == STRMSTAT_INIT || streamStatus == STRMSTAT_BOOT || streamStatus == STRMSTAT_WAIT;
+  }
+
+  /// Which tracks a push may select. A ladder hides the originals it replaces from viewers and
+  /// ordinary pushes. A restream that may send the original video sees those as well, but not an
+  /// original a process hides on purpose (source_mask).
+  inline uint8_t outputPushTrackMask(const std::string & videoMode) {
+    if (videoMode == "restream_auto" || videoMode == "restream_source") {
+      return TRACK_VALID_EXT_PUSH | TRACK_VALID_EXT_RESTREAM;
+    }
+    return TRACK_VALID_EXT_PUSH;
   }
 
   /// How long a booting input may make no progress before its viewers stop waiting for it.

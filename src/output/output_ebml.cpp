@@ -40,7 +40,7 @@ namespace Mist{
         int fin = -1;
         pid_t outProc = Util::Procs::StartPiped(args, &fin, 0, 0);
         myConn.open(fin, -1);
-        INFO_MSG("Sending to process %d: %s", outProc, config->getString("target").substr(9).c_str());
+        INFO_MSG("Sending to process %d: %s", outProc, HTTP::logTarget(config->getString("target")).c_str());
 
         wantRequest = false;
         parseData = true;

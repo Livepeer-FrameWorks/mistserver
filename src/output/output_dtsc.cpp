@@ -24,8 +24,7 @@ namespace Mist{
       setSyncMode(JSON::Value(targetParams["sync"]).asBool());
 
       if (!pushUrl.path.size()){pushUrl.path = streamName;}
-      INFO_MSG("About to push stream %s out. Host: %s, port: %d, target stream: %s", streamName.c_str(),
-               pushUrl.host.c_str(), pushUrl.getPort(), pushUrl.path.c_str());
+      INFO_MSG("About to push stream %s out. Host: %s, port: %d", streamName.c_str(), pushUrl.host.c_str(), pushUrl.getPort());
       myConn.close();
       myConn.Received().clear();
       myConn.open(pushUrl.host, pushUrl.getPort(), true);
@@ -182,7 +181,7 @@ namespace Mist{
         WARN_MSG("Invalid push URL format, must start with dtsc:// - %s", config->getString("pushURI").c_str());
       } else {
         if (!pushUrl.path.size()) { pushUrl.path = streamName; }
-        INFO_MSG("About to push stream %s out. target stream: %s", streamName.c_str(), pushUrl.path.c_str());
+        INFO_MSG("About to push stream %s out", streamName.c_str());
         JSON::Value prep;
         prep["cmd"] = "push";
         prep["version"] = APPIDENT;

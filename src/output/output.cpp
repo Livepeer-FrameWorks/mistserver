@@ -205,7 +205,7 @@ namespace Mist{
     if (config->hasOption("target")){
       std::string tgt = config->getString("target");
       if (!hasPushParams && tgt.rfind('?') != std::string::npos) {
-        INFO_MSG("Stripping target options: %s", tgt.substr(tgt.rfind('?') + 1).c_str());
+        INFO_MSG("Stripping the options from the target");
         HTTP::parseVars(tgt.substr(tgt.rfind('?') + 1), targetParams);
         config->getOption("target", true).append(tgt.substr(0, tgt.rfind('?')));
       }
@@ -219,7 +219,7 @@ namespace Mist{
       }
     }
     if (isRecording() && DTSC::trackValidMask == TRACK_VALID_EXT_HUMAN){
-      DTSC::trackValidMask = TRACK_VALID_EXT_PUSH;
+      DTSC::trackValidMask = outputPushTrackMask(targetParams.count("video") ? targetParams["video"] : "");
       if (targetParams.count("unmask")){DTSC::trackValidMask = TRACK_VALID_ALL;}
     }
     /*LTS-END*/
@@ -2274,7 +2274,8 @@ namespace Mist{
           return 3;
         }
         INFO_MSG("Recording %s to %s with %s format", streamName.c_str(),
-                 newTarget.c_str(), capa["name"].asString().c_str());
+                 HTTP::logTarget(newTarget).c_str(),
+                 capa["name"].asString().c_str());
       }
       parseData = true;
       wantRequest = false;
@@ -2644,7 +2645,7 @@ namespace Mist{
             INFO_MSG("Switching to next push target filename: %s", newTarget.c_str());
             if (!Util::externalWriter(newTarget, myConn)) {
               FAIL_MSG("Failed to open file, aborting: %s", newTarget.c_str());
-              Util::logExitReason(ER_WRITE_FAILURE, "failed to open file, aborting: %s", newTarget.c_str());
+              Util::logExitReason(ER_WRITE_FAILURE, "failed to open file, aborting: %s", HTTP::logTarget(newTarget).c_str());
               onFinish();
               break;
             }

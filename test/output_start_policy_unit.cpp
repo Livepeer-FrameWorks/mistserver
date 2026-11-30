@@ -72,6 +72,27 @@ int main() {
     if (Mist::outputWaitsForBootingBuffer(state, 0, false)) { return fail("only booting states make an output wait"); }
   }
 
+  // Only a restream that may send the original sees what a ladder hides from other pushes. No push
+  // sees a track that is left to processes.
+  const uint8_t replaced = TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_RESTREAM;
+  const char *originalModes[] = {"restream_auto", "restream_source"};
+  for (const char *mode : originalModes) {
+    if (!(Mist::outputPushTrackMask(mode) & replaced)) {
+      return fail("a source restream must see a replaced original");
+    }
+  }
+  const char *otherModes[] = {"", "maxbps", "restream_processed"};
+  for (const char *mode : otherModes) {
+    if (Mist::outputPushTrackMask(mode) & replaced) { return fail("another push must not see a replaced original"); }
+  }
+  const char *allModes[] = {"", "maxbps", "restream_processed", "restream_auto", "restream_source"};
+  for (const char *mode : allModes) {
+    if (Mist::outputPushTrackMask(mode) & TRACK_VALID_INT_PROCESS) {
+      return fail("no push may see a track hidden on purpose");
+    }
+  }
+  if (TRACK_VALID_EXT_HUMAN & replaced) { return fail("a viewer must not see a replaced original"); }
+
   // A viewer waits for a starting input for as long as it makes progress, however long it takes.
   const uint8_t startingStates[] = {STRMSTAT_OFF, STRMSTAT_INIT, STRMSTAT_BOOT};
   for (uint8_t state : startingStates) {

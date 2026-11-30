@@ -110,17 +110,17 @@ namespace Mist{
         ristURL = target.getUrl();
       }
       if (target.protocol != "rist"){
-        FAIL_MSG("Target %s must begin with rist://, aborting", target.getUrl().c_str());
+        FAIL_MSG("Target %s must begin with rist://, aborting", HTTP::logTarget(target.getUrl()).c_str());
         onFail("Invalid RIST target: doesn't start with rist://", true);
         return;
       }
       if (!target.getPort()){
-        FAIL_MSG("Target %s must contain a port, aborting", target.getUrl().c_str());
+        FAIL_MSG("Target %s must contain a port, aborting", HTTP::logTarget(target.getUrl()).c_str());
         onFail("Invalid RIST target: missing port", true);
         return;
       }
       if (target.getPort() % 2 != 0){
-        FAIL_MSG("Target %s must contain an even port number, aborting", target.getUrl().c_str());
+        FAIL_MSG("Target %s must contain an even port number, aborting", HTTP::logTarget(target.getUrl()).c_str());
         onFail("Invalid RIST target: port number may not be uneven", true);
         return;
       }
@@ -138,11 +138,11 @@ namespace Mist{
       INFO_MSG("Letting libRIST parse URL: %s", ristURL.c_str());
       struct rist_peer_config *peer_config_link = 0;
       if (rist_parse_address2(ristURL.c_str(), &peer_config_link)){
-        onFail("Failed to parse target URL: %s", config->getString("target").c_str());
+        onFail("Failed to parse target URL: %s", HTTP::logTarget(config->getString("target")).c_str());
         return;
       }
       strcpy(peer_config_link->cname, streamName.c_str());
-      INFO_MSG("Set up RIST target address for %s", target.getUrl().c_str());
+      INFO_MSG("Set up RIST target address for %s", HTTP::logTarget(target.getUrl()).c_str());
       if (rist_peer_create(sender_ctx, &peer, peer_config_link) == -1){
         onFail("Could not create peer");
         return;
@@ -514,11 +514,11 @@ int main(int argc, char *argv[]){
 
 //      struct rist_peer_config *peer_config_link = 0;
 //      if (rist_parse_address2(config->getString("target").c_str(), &peer_config_link)){
-//        onFail("Failed to parse target URL: %s", config->getString("target").c_str());
+// onFail("Failed to parse target URL: %s", HTTP::logTarget(config->getString("target")).c_str());
 //        return;
 //}
 //      strcpy(peer_config_link->cname, streamName.c_str());
-//      INFO_MSG("Set up RIST target address for %s", target.getUrl().c_str());
+// INFO_MSG("Set up RIST target address for %s", HTTP::logTarget(target.getUrl()).c_str());
 //      if (rist_peer_create(sender_ctx, &peer, peer_config_link) == -1){
 //        onFail("Could not create peer");
 //        return;

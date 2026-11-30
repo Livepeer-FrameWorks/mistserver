@@ -152,10 +152,10 @@ namespace Mist{
     if (!M.getLive()){
       return false;
     }
-    // All pages at or after the current live page should not get removed
-    if (curPageNum[idx] && curPageNum[idx] <= pageNumber){
-      return true;
-    }
+    // All pages at or after the current live page should not get removed. A track's first page is
+    // number 0, so whether there is a current page depends on the entry, not on its number.
+    const auto current = curPageNum.find(idx);
+    if (current != curPageNum.end() && current->second <= pageNumber) { return true; }
     // Compare last timestamp on the track with the time of the first key of the page
     uint64_t lastMs = meta.getNowms(idx);
     uint64_t thisTime = meta.getTimeForKeyIndex(idx, pageNumber);
