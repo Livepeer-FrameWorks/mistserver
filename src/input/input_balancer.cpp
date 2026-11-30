@@ -176,6 +176,7 @@ namespace Mist{
     }
 
     // Attempt to boot the source we got
+    passPrivateNamesApproval(streamName, responseKind, dl.getHeader(PRIVATE_NAMES_HEADER));
     Util::startInput(streamName, source, false, isProv);
     return 1;
   }

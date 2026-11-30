@@ -1,6 +1,7 @@
 #include "input.h"
 
 #include "../processing_lifecycle.h"
+#include "input_balancer_policy.h"
 #include "realtime_track.h"
 
 #include <mist/auth.h>
@@ -488,8 +489,10 @@ namespace Mist{
     }
 
     // What the source leads to (redirects, playlists, segments, keys) may come from whoever runs it.
-    JSON::Value sourceRules = Util::getStreamConfig(config->getString("streamname"));
-    HTTP::restrictToSource(config->getString("input"), sourceRules["public_source_names"].asBool(),
+    const std::string sourceStream = config->getString("streamname");
+    JSON::Value sourceRules = Util::getStreamConfig(sourceStream);
+    HTTP::restrictToSource(config->getString("input"),
+                           sourceRules["public_source_names"].asBool() && !privateNamesApproved(sourceStream),
                            sourceRules["relay_token_prefix"].asString());
 
     char *isChild = getenv("HOLY_CHILD");

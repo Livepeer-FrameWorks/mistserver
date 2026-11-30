@@ -35,5 +35,24 @@ int main() {
     return fail("an unsupported source must remain a fallback-eligible startup failure");
   }
 
+  // The load balancer approves private names for the source and stream it answers for, nothing else.
+  if (Mist::privateNamesApproved("pull+one")) { return fail("nothing is approved by default"); }
+  Mist::passPrivateNamesApproval("pull+one", Mist::BALANCER_USE_RESPONSE, "1");
+  if (!Mist::privateNamesApproved("pull+one")) { return fail("an approved source must keep its approval"); }
+  if (Mist::privateNamesApproved("pull+two") || Mist::privateNamesApproved("pull+on") || Mist::privateNamesApproved("")) {
+    return fail("an approval must not reach another stream");
+  }
+  Mist::passPrivateNamesApproval("pull+one", Mist::BALANCER_USE_RESPONSE, "");
+  if (Mist::privateNamesApproved("pull+one")) { return fail("a response without approval must end an earlier one"); }
+  for (const char *value : {"0", "true", "1, 1", " 1"}) {
+    Mist::passPrivateNamesApproval("pull+one", Mist::BALANCER_USE_RESPONSE, value);
+    if (Mist::privateNamesApproved("pull+one")) { return fail("only the exact value approves"); }
+  }
+  Mist::passPrivateNamesApproval("pull+one", Mist::BALANCER_USE_RESPONSE, "1");
+  Mist::passPrivateNamesApproval("pull+one", Mist::BALANCER_KEEP_FALLBACK, "1");
+  if (Mist::privateNamesApproved("pull+one")) { return fail("a fallback source must not be approved"); }
+  Mist::passPrivateNamesApproval("", Mist::BALANCER_USE_RESPONSE, "1");
+  if (Mist::privateNamesApproved("")) { return fail("a source without a stream must not be approved"); }
+
   return 0;
 }
