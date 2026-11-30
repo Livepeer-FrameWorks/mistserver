@@ -1,4 +1,7 @@
 #include "input_tsrist.h"
+
+#include "rist_address.h"
+
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -263,6 +266,12 @@ namespace Mist{
       onFail("Failed to parse input URL: "+config->getString("input"));
       return false;
     }
+    std::string address = peer_config_link->address;
+    if (!pinRistAddress(address) || address.size() >= sizeof(peer_config_link->address)) {
+      onFail("Not connecting: no address is allowed for this source");
+      return false;
+    }
+    memcpy(peer_config_link->address, address.c_str(), address.size() + 1);
     strcpy(peer_config_link->cname, streamName.c_str());
     struct rist_peer *peer;
     if (rist_peer_create(receiver_ctx, &peer, peer_config_link) == -1){

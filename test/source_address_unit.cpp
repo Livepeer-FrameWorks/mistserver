@@ -1,5 +1,4 @@
-#include <mist/downloader.h>
-#include <mist/socket.h>
+#include "../src/input/rist_address.h"
 
 #include <arpa/inet.h>
 #include <cstdlib>
@@ -39,6 +38,18 @@ static bool mayConnect(const std::string & url, const std::string & ip) {
 /// A name whose DNS points at this host, as a source's owner can make it do at any moment.
 static int resolveToLoopback(const char *, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
   return ::getaddrinfo("127.0.0.1", service, hints, res);
+}
+
+static int resolveToPublic(const char *, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
+  return ::getaddrinfo("1.2.3.4", service, hints, res);
+}
+
+/// Checks what librist gets for an address it parsed from a source; nothing if it may not connect.
+static void checkRist(const std::string & source, const std::string & parsed, const std::string & expected) {
+  HTTP::restrictToSource(source, true);
+  std::string address = parsed;
+  if (!Mist::pinRistAddress(address)) { address.clear(); }
+  check(address == expected, "RIST address " + parsed + " becomes '" + address + "', not '" + expected + "'");
 }
 
 int main() {
@@ -148,6 +159,20 @@ int main() {
   }
   HTTP::restrictToSource("/media/local.m3u8", false);
   check(HTTP::sourceMayOpen(HTTP::URL("file:///media/seg.ts")), "a local source opens local files");
+
+  // librist gets a checked numeric address, and the host it would use is the one that is checked.
+  Socket::setAddrInfoResolver(resolveToPublic);
+  checkRist("rist://origin.example.com:8000", "rist://origin.example.com:8000", "1.2.3.4:8000");
+  Socket::setAddrInfoResolver(resolveToLoopback);
+  checkRist("rist://origin.example.com:8000", "rist://origin.example.com:8000", "");
+  checkRist("rist://1.2.3.4:8000/origin.example.com:5000", "rist://1.2.3.4:8000/origin.example.com:5000", "");
+  Socket::setAddrInfoResolver(nullptr);
+  checkRist("rist://192.168.1.20:8000", "rist://192.168.1.20:8000", "192.168.1.20:8000");
+  checkRist("rist://[2606:4700::1111]:8000", "rist://[2606:4700::1111]:8000", "[2606:4700::1111]:8000");
+  checkRist("rist://1.2.3.4:8000/127.0.0.1:5000", "rist://1.2.3.4:8000/127.0.0.1:5000", "");
+  checkRist("rist://1.2.3.4:8000/:5000", "rist://1.2.3.4:8000/:5000", "");
+  checkRist("rist://1.2.3.4:8000", "rist://[1.2.3.4:8000", "");
+  checkRist("rist://@0.0.0.0:8000", "rist://@0.0.0.0:8000", "rist://@0.0.0.0:8000");
 
   // The check is on the connected address: a name that resolves elsewhere when connecting is refused.
   Socket::Server server(0, "127.0.0.1", true);

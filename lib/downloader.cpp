@@ -37,7 +37,7 @@ namespace HTTP{
     const std::string & p = url.protocol;
     sourceRestricted = source.find("://") != std::string::npos && (dash == std::string::npos || forced) &&
       (p == "http" || p == "https" || p == "s3+http" || p == "s3+https" || p == "rtsp" || p == "rtsps" || p == "dtsc" ||
-       p == "dtscs" || p == "srt");
+       p == "dtscs" || p == "srt" || p == "rist");
     // The token is matched as written, so no decoding can turn another source into a relay.
     const bool relay = p == "dtsc" && relayTokenPrefix.size() &&
       (source.find("?token=" + relayTokenPrefix) != std::string::npos ||
