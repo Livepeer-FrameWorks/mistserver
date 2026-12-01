@@ -177,6 +177,8 @@ namespace Mist{
 
     // Attempt to boot the source we got
     std::map<std::string, std::string> overrides;
+    // The load balancer checked the source as it returned it. A fallback is from the configuration.
+    if (responseKind == BALANCER_USE_RESPONSE) { overrides[Util::LITERAL_SOURCE_OVERRIDE] = ""; }
     if (approvesPrivateNames(responseKind, dl.getHeader(PRIVATE_NAMES_HEADER))) {
       overrides[Util::PRIVATE_NAMES_OVERRIDE] = "1";
     }

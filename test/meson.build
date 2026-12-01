@@ -902,6 +902,11 @@ if host_machine.system() != 'windows'
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'),
                  exec_tgts.get('MistOutEBML'), exec_tgts.get('MistOutHTTPTS')],
        suite: 'Controller', timeout: 300, is_parallel: false)
+  test('A source from the load balancer is used exactly as it was returned', find_program('python3'),
+       args: [files('balancer_literal_source_integration.py'), exec_tgts.get('MistController'),
+              exec_tgts.get('MistInBalancer'), exec_tgts.get('MistOutEBML')],
+       depends: [exec_tgts.get('MistUtilNuke')],
+       suite: 'Inputs', timeout: 180, is_parallel: false)
 endif
 
 inputbufferprocesstest = executable('inputbufferprocesstest',

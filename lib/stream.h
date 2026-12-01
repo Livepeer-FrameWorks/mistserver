@@ -35,6 +35,8 @@ namespace Util{
   static const char *const PRIVATE_NAMES_OVERRIDE = "privateSourceNames";
   /// Whether this process was started with that override, for this stream.
   bool privateNamesApproved(const std::string & streamname);
+  /// startInput override that uses the given source as it is, without replacing variables in it.
+  static const char *const LITERAL_SOURCE_OVERRIDE = "literalSource";
   bool startInput(std::string streamname, std::string filename = "", bool forkFirst = true, bool isProvider = false,
                   const std::map<std::string, std::string> & overrides = std::map<std::string, std::string>(),
                   pid_t *spawn_pid = NULL, bool *outOffline = NULL);

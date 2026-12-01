@@ -1088,6 +1088,8 @@ namespace Mist{
   void Input::stream(){
     std::map<std::string, std::string> overrides;
     overrides["throughboot"] = "";
+    // Variables in this input's source were replaced before it started, if they had to be.
+    overrides[Util::LITERAL_SOURCE_OVERRIDE] = "";
     if (config->getBool("realtime")) { overrides["resume"] = "1"; }
     if (capa.isMember("hardcoded")) {
       jsonForEach (capa["hardcoded"], it) { overrides[it.key()] = it->asString(); }

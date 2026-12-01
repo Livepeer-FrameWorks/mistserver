@@ -73,6 +73,7 @@ void parseThread(Mist::InputTS *input){
         std::lock_guard<std::mutex> guard(threadClaimMutex);
         std::map<std::string, std::string> overrides;
         overrides["singular"] = "";
+        overrides[Util::LITERAL_SOURCE_OVERRIDE] = "";
         if (!Util::streamAlive(globalStreamName) && !Util::startInput(globalStreamName, "push://INTERNAL_ONLY:" + cfgPointer->getString("input"), true, true, overrides)){
           FAIL_MSG("Could not start buffer for %s", globalStreamName.c_str());
           return;

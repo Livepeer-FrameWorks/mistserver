@@ -71,6 +71,7 @@ required.update({
     'The controller API needs a login from every client',
     'Only a JSON POST creates the first API account',
     'Only allowed programs run from the configuration',
+    'A source from the load balancer is used exactly as it was returned',
     'A processing recording survives a stop longer than the inactivity timeout',
     'An idle buffer that keeps being stopped still ends',
     'A frozen processing recording that loses its session fails',

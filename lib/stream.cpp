@@ -659,6 +659,7 @@ bool Util::startInput(std::string streamname, std::string filename, bool forkFir
                       const std::map<std::string, std::string> & overrides, pid_t *spawn_pid, bool *outOffline) {
   // An approval that this process was started with is not for the source it starts now.
   if (getenv(PRIVATE_NAMES_ENV)) { unsetenv(PRIVATE_NAMES_ENV); }
+  const bool givenSource = filename.size();
   sanitizeName(streamname);
   if (streamname.size() > 100){
     FAIL_MSG("Stream opening denied: %s is longer than 100 characters (%zu).", streamname.c_str(),
@@ -742,6 +743,9 @@ bool Util::startInput(std::string streamname, std::string filename, bool forkFir
   }
   /*LTS-END*/
 
+  // The override is for a source that the caller gave, not for one that is looked up here.
+  const bool literalSource = givenSource && overrides.count(LITERAL_SOURCE_OVERRIDE);
+
   // Only use configured source if not manually overridden. Abort if no config is available.
   if (!filename.size()){
     if (!stream_cfg || !stream_cfg.isMember("source") || !stream_cfg["source"].isString() || !stream_cfg["source"]){
@@ -753,7 +757,7 @@ bool Util::startInput(std::string streamname, std::string filename, bool forkFir
 
   bool hadOriginal = getenv("MIST_ORIGINAL_SOURCE");
   if (!hadOriginal){setenv("MIST_ORIGINAL_SOURCE", filename.c_str(), 1);}
-  streamVariables(filename, streamname);
+  if (!literalSource) { streamVariables(filename, streamname); }
   const JSON::Value input = getInputBySource(filename, isProvider);
   if (!input){return false;}
 
