@@ -327,8 +327,12 @@ namespace JWT {
     // Call internal function for getting the base64-encoded SHA HMAC digest
     std::string digest = Secure::digest_hmac(msg, key, getSHA(hashMode));
 
-    if (digest != sig) {
-      INFO_MSG("Signature did not match HMAC: expected %s but got %s", sig.c_str(), digest.c_str());
+    // Comparing every character keeps the time from showing how many of them match. The digest is
+    // the correct signature, so it must never be logged.
+    unsigned char difference = digest.size() != sig.size();
+    for (size_t i = 0; i < digest.size() && i < sig.size(); ++i) { difference |= digest[i] ^ sig[i]; }
+    if (difference) {
+      INFO_MSG("Signature did not match HMAC");
       return false;
     }
     HIGH_MSG("Signature verification was successful");
