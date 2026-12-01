@@ -3515,8 +3515,8 @@ namespace Mist{
       targetWaitStats = &statComm;
       Socket::setBlockedSendCallback(keepTargetWaitStatsCurrent);
     }
-    VERYHIGH_MSG("Writing stats: %s, %s, %s, %" PRIu64 ", %" PRIu64, getConnectedHost().c_str(), streamName.c_str(),
-             tkn.c_str(), myConn.dataUp(), myConn.dataDown());
+    VERYHIGH_MSG("Writing stats: %s, %s, %" PRIu64 ", %" PRIu64, getConnectedHost().c_str(), streamName.c_str(),
+                 myConn.dataUp(), myConn.dataDown());
     statComm.setNow(now);
     connStats(now, statComm);
     statComm.setLastSecond(thisPacket ? thisPacket.getTime()/1000 : 0);

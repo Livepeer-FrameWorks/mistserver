@@ -78,6 +78,7 @@ required.update({
     'Only the program that a handover starts gets its file',
     'Media paths of the controller never reach the API or pass on its login',
     'A saved empty media token gives no access',
+    'The values of a viewer reach only its own session, unchanged',
     'Only allowed programs run from the configuration',
     'A source from the load balancer is used exactly as it was returned',
     'A processing recording survives a stop longer than the inactivity timeout',

@@ -11,9 +11,16 @@
 
 #include <cstdint>
 #include <iostream>
+#include <map>
 #include <signal.h>
 #include <sstream>
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#if defined(__APPLE__) || defined(__MACH__)
+extern char **environ;
+#endif
 
 // Global counters
 uint64_t thisType = 0;
@@ -118,7 +125,20 @@ void userOnDisconnect(Comms::Connections & connections, size_t idx){
   connPktretrans.erase(idx);
 }
 
+/// Takes every SESSION_* variable out of the environment, so no child process gets them.
+static std::map<std::string, std::string> takeSessionEnvironment() {
+  std::map<std::string, std::string> values;
+  for (char **it = environ; it && *it; ++it) {
+    const char *eq = strchr(*it, '=');
+    if (eq && !strncmp(*it, "SESSION_", 8)) { values.insert({std::string(*it, eq - *it), eq + 1}); }
+  }
+  for (const auto & it : values) { unsetenv(it.first.c_str()); }
+  return values;
+}
+
 int main(int argc, char **argv){
+  // This comes before anything that can start a thread or a process.
+  std::map<std::string, std::string> sessionEnv = takeSessionEnvironment();
   Comms::Sessions sessions;
   Event::Loop evLp;
   evLp.setup();
@@ -133,7 +153,8 @@ int main(int argc, char **argv){
   // Init config and parse arguments
   Util::Config config = Util::Config("MistSession");
   JSON::Value option;
-  char * tmpStr = 0;
+  // Versions that pass some of these values as arguments can start this one. An argument replaces
+  // the value from the environment.
 
   option.null();
   option["arg_num"] = 1;
@@ -146,8 +167,7 @@ int main(int argc, char **argv){
   option["short"] = "s";
   option["arg"] = "string";
   option["help"] = "Stream name initial value. May also be passed as SESSION_STREAM";
-  tmpStr = getenv("SESSION_STREAM");
-  option["default"] = tmpStr?tmpStr:"";
+  option["default"] = sessionEnv["SESSION_STREAM"];
   config.addOption("streamname", option);
 
   option.null();
@@ -155,8 +175,7 @@ int main(int argc, char **argv){
   option["short"] = "i";
   option["arg"] = "string";
   option["help"] = "IP address initial value. May also be passed as SESSION_IP";
-  tmpStr = getenv("SESSION_IP");
-  option["default"] = tmpStr?tmpStr:"";
+  option["default"] = sessionEnv["SESSION_IP"];
   config.addOption("ip", option);
 
   option.null();
@@ -164,8 +183,7 @@ int main(int argc, char **argv){
   option["short"] = "t";
   option["arg"] = "string";
   option["help"] = "Client-side session ID initial value. May also be passed as SESSION_TKN";
-  tmpStr = getenv("SESSION_TKN");
-  option["default"] = tmpStr?tmpStr:"";
+  option["default"] = sessionEnv["SESSION_TKN"];
   config.addOption("tkn", option);
 
   option.null();
@@ -173,8 +191,7 @@ int main(int argc, char **argv){
   option["short"] = "p";
   option["arg"] = "string";
   option["help"] = "Protocol initial value. May also be passed as SESSION_PROTOCOL";
-  tmpStr = getenv("SESSION_PROTOCOL");
-  option["default"] = tmpStr?tmpStr:"";
+  option["default"] = sessionEnv["SESSION_PROTOCOL"];
   config.addOption("protocol", option);
 
   option.null();
@@ -182,24 +199,21 @@ int main(int argc, char **argv){
   option["short"] = "r";
   option["arg"] = "string";
   option["help"] = "Request URL initial value. May also be passed as SESSION_REQURL";
-  tmpStr = getenv("SESSION_REQURL");
-  option["default"] = tmpStr?tmpStr:"";
+  option["default"] = sessionEnv["SESSION_REQURL"];
   config.addOption("requrl", option);
 
   option.null();
   option["long"] = "origin";
   option["arg"] = "string";
   option["help"] = "Origin header of the viewer request. May also be passed as SESSION_ORIGIN";
-  tmpStr = getenv("SESSION_ORIGIN");
-  option["default"] = tmpStr ? tmpStr : "";
+  option["default"] = sessionEnv["SESSION_ORIGIN"];
   config.addOption("origin", option);
 
   option.null();
   option["long"] = "referer";
   option["arg"] = "string";
   option["help"] = "Referer header of the viewer request. May also be passed as SESSION_REFERER";
-  tmpStr = getenv("SESSION_REFERER");
-  option["default"] = tmpStr ? tmpStr : "";
+  option["default"] = sessionEnv["SESSION_REFERER"];
   config.addOption("referer", option);
 
   config.activate();
@@ -221,10 +235,7 @@ int main(int argc, char **argv){
   std::string thisHost = Socket::getBinForms(config.getString("ip"));
   thisHost.resize(16, '\0');
 
-  std::string ipHex;
-  Socket::hostBytesToStr(thisHost.c_str(), thisHost.size(), ipHex);
-  VERYHIGH_MSG("Starting a new session. Passed variables are stream name '%s', session token '%s', protocol '%s', requested URL '%s', IP '%s' and session id '%s'",
-  thisStreamName.c_str(), thisToken.c_str(), thisProtocol.c_str(), thisReqUrl.c_str(), ipHex.c_str(), thisSessionId.c_str());
+  VERYHIGH_MSG("Starting a new session with ID '%s'", thisSessionId.c_str());
 
   // Try to lock to ensure we are the only process initialising this session
   IPC::semaphore sessionLock;
@@ -269,7 +280,7 @@ int main(int argc, char **argv){
   sessions.setSessId(thisSessionId);
   sessions.setStream(thisStreamName);
   // Retain the admitted rewrite across separate HTTP requests for its alias.
-  sessions.setRequestedStream(getenv("SESSION_REQUESTED_STREAM") ? getenv("SESSION_REQUESTED_STREAM") : "");
+  sessions.setRequestedStream(sessionEnv["SESSION_REQUESTED_STREAM"]);
   if (thisProtocol.size() && thisProtocol != "HTTP"){connectorLastActive[thisProtocol] = now;}
   if (thisStreamName.size()){streamLastActive[thisStreamName] = now;}
   if (memcmp(thisHost.data(), nullAddress, 16)){hostLastActive[thisHost] = now;}

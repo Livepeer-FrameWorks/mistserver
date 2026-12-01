@@ -961,39 +961,16 @@ namespace Comms{
         std::deque<std::string> args;
         args.push_back(Util::getMyPath() + "MistSession");
         args.push_back(sessionId);
-        // Values not passed as arguments reach the session through its own environment. Every
-        // thread of this process can boot sessions and fire triggers concurrently, so the
-        // process environment itself is never modified.
+        // Every user of this host can list arguments, so the values of the viewer only reach the
+        // session through its own environment, whichever of them the session ID includes. Every
+        // thread of this process can boot sessions and fire triggers concurrently, so the process
+        // environment itself is never modified. All of the values are set, also empty ones, so the
+        // session never gets a value that this process was started with.
         std::map<std::string, std::string> sessionEnv;
-
-        // First bit defines whether to include stream name
-        if (sessMode & 0x08){
-          args.push_back("--streamname");
-          args.push_back(streamName);
-        }else{
-          sessionEnv["SESSION_STREAM"] = streamName;
-        }
-        // Second bit defines whether to include viewer ip
-        if (sessMode & 0x04){
-          args.push_back("--ip");
-          args.push_back(host);
-        }else{
-          sessionEnv["SESSION_IP"] = host;
-        }
-        // Third bit defines whether to include tkn
-        if (sessMode & 0x02){
-          args.push_back("--tkn");
-          args.push_back(tkn);
-        }else{
-          sessionEnv["SESSION_TKN"] = tkn;
-        }
-        // Fourth bit defines whether to include protocol
-        if (sessMode & 0x01){
-          args.push_back("--protocol");
-          args.push_back(protocol);
-        }else{
-          sessionEnv["SESSION_PROTOCOL"] = protocol;
-        }
+        sessionEnv["SESSION_STREAM"] = streamName;
+        sessionEnv["SESSION_IP"] = host;
+        sessionEnv["SESSION_TKN"] = tkn;
+        sessionEnv["SESSION_PROTOCOL"] = protocol;
         if (Util::printDebugLevel != DEBUG){
           args.push_back("--debug");
           args.push_back(JSON::Value(Util::printDebugLevel).asString());
@@ -1007,7 +984,8 @@ namespace Comms{
         if (!thisPid) {
           // No session process means no session semaphore will ever appear: report the
           // failure now instead of waiting it out. The caller retries on its next stats tick.
-          WARN_MSG("Could not start session %s; retrying on the next stats update", sessionId.c_str());
+          // The reason can be that a value is longer than the system allows.
+          WARN_MSG("Could not start session %s: %s; retrying on the next stats update", sessionId.c_str(), strerror(errno));
           startFailed = true;
           index = INVALID_RECORD_INDEX;
           return;
@@ -1297,29 +1275,27 @@ namespace Comms{
     // A viewer's origin always participates: it is part of what USER_NEW admitted.
     if (viewerOrigin.size()) {
       concat += viewerOrigin + "\n";
-      debugMsg += " origin '" + viewerOrigin + "'";
+      debugMsg += " origin";
     }
     // First bit defines whether to include stream name
     if (sessionMode & 0x08){
       concat += streamName;
-      debugMsg += " stream name '" + streamName + "'";
+      debugMsg += " stream name";
     }
     // Second bit defines whether to include viewer ip
     if (sessionMode & 0x04){
       concat += ip;
-      std::string ipHex;
-      Socket::hostBytesToStr(ip.c_str(), ip.size(), ipHex);
-      debugMsg += " IP '" + ipHex + "'";
+      debugMsg += " IP";
     }
     // Third bit defines whether to include client-side session token
     if (sessionMode & 0x02){
       concat += tkn;
-      debugMsg += " session token '" + tkn + "'";
+      debugMsg += " session token";
     }
     // Fourth bit defines whether to include protocol
     if (sessionMode & 0x01){
       concat += connector;
-      debugMsg += " protocol '" + connector + "'";
+      debugMsg += " protocol";
     }
     VERYHIGH_MSG("%s", debugMsg.c_str());
     return Secure::sha256(concat.c_str(), concat.length());

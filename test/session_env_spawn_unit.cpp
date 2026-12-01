@@ -72,10 +72,7 @@ namespace {
   int runSession(int argc, char **argv) {
     if (argc < 2) { return 1; }
     const std::string sessionId = argv[1];
-    std::string tkn;
-    for (int i = 2; i + 1 < argc; ++i) {
-      if (std::string(argv[i]) == "--tkn") { tkn = argv[i + 1]; }
-    }
+    const std::string tkn = envOr("SESSION_TKN", "");
     std::stringstream record;
     record << "tkn=" << tkn << "\n";
     record << "requrl=" << envOr("SESSION_REQURL", "<unset>") << "\n";

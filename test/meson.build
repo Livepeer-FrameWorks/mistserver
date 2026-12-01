@@ -922,6 +922,13 @@ if host_machine.system() != 'windows'
            suite: 'HTTP', timeout: 180, is_parallel: false)
     endforeach
   endif
+  sessionvaluesprobe = executable('sessionvaluesprobe', 'session_values_probe.cpp', header_tgts,
+                                  dependencies: libmist_dep)
+  test('The values of a viewer reach only its own session, unchanged', find_program('python3'),
+       args: [files('session_values_integration.py'), 'values', meson.project_build_root(), sessionvaluesprobe],
+       depends: [exec_tgts.get('MistController'), exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke'),
+                 exec_tgts.get('MistUtilLog')],
+       suite: 'Comms', timeout: 300, is_parallel: false)
   test('Only allowed programs run from the configuration', find_program('python3'),
        args: [files('configured_command_integration.py'), meson.project_build_root()],
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'),
