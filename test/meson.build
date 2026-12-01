@@ -883,6 +883,7 @@ if host_machine.system() != 'windows'
   foreach name, mode : {
     'Changing the triggers never hides a configured trigger': 'update',
     'A rolling restart never hides a configured trigger': 'restart',
+    'A new controller removes the triggers that are no longer configured': 'leftover',
   }
     test(name, find_program('python3'),
          args: [files('trigger_page_update_integration.py'), mode, exec_tgts.get('MistController'), triggerpageprobe],

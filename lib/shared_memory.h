@@ -1,10 +1,10 @@
 #pragma once
-#include <string>
-#include <sys/stat.h>
-
 #include "defines.h"
 
 #include <semaphore.h>
+#include <set>
+#include <string>
+#include <sys/stat.h>
 
 #ifndef ACCESSPERMS
 #define ACCESSPERMS (S_IRWXU | S_IRWXG | S_IRWXO)
@@ -69,6 +69,7 @@ namespace IPC{
     void unmap();
     bool exists();
     bool replace(const std::string & target);
+    static std::set<std::string> list(const std::string & prefix);
     ///\brief The fd handle of the opened shared file
     int handle;
     ///\brief The name of the opened shared file
@@ -97,6 +98,7 @@ namespace IPC{
     void close();
     bool exists();
     bool replace(const std::string & target);
+    static std::set<std::string> list(const std::string & prefix);
     ///\brief The fd handle of the opened shared memory page
     int handle;
     ///\brief The name of the opened shared memory page

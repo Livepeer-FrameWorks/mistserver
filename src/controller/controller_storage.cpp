@@ -918,11 +918,9 @@ namespace Controller{
     char tmpBuf[NAME_BUFFER_SIZE];
 
     if (!triggersWritten || writtenTrigs != Storage["config"]["triggers"]) {
-      // Types that may have a page now: those written before or, for the first write, by a
-      // previous controller.
-      JSON::Value oldTrigs = triggersWritten ? writtenTrigs : capabilities["triggers"];
       writtenTrigs = Storage["config"]["triggers"];
       triggersWritten = true;
+      std::set<std::string> configuredPages;
 
       // Other processes take a missing or empty page to mean that there are no triggers of its
       // type. So each page is filled under another name before it replaces the previous one, and
@@ -1024,12 +1022,14 @@ namespace Controller{
           }
           newPage.master = false;
           addShmPage(pageName);
+          configuredPages.insert(pageName);
         }
       }
-      jsonForEach (oldTrigs, it) {
-        if (writtenTrigs.isMember(it.key())) { continue; }
-        snprintf(tmpBuf, NAME_BUFFER_SIZE, SHM_TRIGGER, it.key().c_str());
-        removePage(tmpBuf);
+      // Every other trigger page is of a type that is not configured, or was never used. A previous
+      // controller may have left pages of any type, so this goes by the pages that exist.
+      snprintf(tmpBuf, NAME_BUFFER_SIZE, SHM_TRIGGER, "");
+      for (const std::string & page : IPC::sharedPage::list(tmpBuf)) {
+        if (!configuredPages.count(page)) { removePage(page); }
       }
     }
 

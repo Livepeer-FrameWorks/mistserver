@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/sem.h>
@@ -20,6 +21,23 @@
 
 namespace IPC{
   namespace {
+    /// Returns the names of the files in a folder that start with a prefix. Like the prefix, the
+    /// names start with a slash.
+    std::set<std::string> listFiles(const std::string & folder, const std::string & prefix) {
+      std::set<std::string> result;
+      DIR *dir = opendir(folder.c_str());
+      if (!dir) {
+        WARN_MSG("Could not list the pages in %s: %s", folder.c_str(), strerror(errno));
+        return result;
+      }
+      while (const struct dirent *entry = readdir(dir)) {
+        const std::string name = std::string("/") + entry->d_name;
+        if (name.compare(0, prefix.size(), prefix) == 0) { result.insert(name); }
+      }
+      closedir(dir);
+      return result;
+    }
+
     /// Calls open until it returns a handle, backing off for up to about 20 seconds in total. A
     /// process told to stop gives up: it would not use the page any more.
     template<typename Open> int openWithBackoff(Open tryOpen) {
@@ -335,6 +353,11 @@ namespace IPC{
     return true;
   }
 
+  /// Returns the names of the existing pages that start with `prefix`.
+  std::set<std::string> sharedPage::list(const std::string & prefix) {
+    return listFiles("/dev/shm", prefix);
+  }
+
   /// Exchanges the open handle, mapping and ownership of two pages. Neither page is
   /// closed, unmapped or unlinked in the process.
   void sharedPage::swap(sharedPage & rhs) {
@@ -473,6 +496,11 @@ namespace IPC{
     if (!mapped || rename((folder + name).c_str(), (folder + target).c_str())) { return false; }
     name = target;
     return true;
+  }
+
+  /// Returns the names of the existing files that start with `prefix`.
+  std::set<std::string> sharedFile::list(const std::string & prefix) {
+    return listFiles(Util::getTmpFolder(), prefix);
   }
 
   ///\brief Unmaps a shared file if allowed

@@ -66,6 +66,7 @@ required.update({
     'The controller does not start without a trigger page',
     'Changing the triggers never hides a configured trigger',
     'A rolling restart never hides a configured trigger',
+    'A new controller removes the triggers that are no longer configured',
     'Sources that open a port do not share it',
     'The controller API needs a login from every client',
     'Only a JSON POST creates the first API account',
