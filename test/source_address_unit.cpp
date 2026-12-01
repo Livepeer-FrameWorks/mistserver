@@ -52,7 +52,38 @@ static void checkRist(const std::string & source, const std::string & parsed, co
   check(address == expected, "RIST address " + parsed + " becomes '" + address + "', not '" + expected + "'");
 }
 
+/// Checks which host and port are checked for an address that librist listens on; port 0 if none.
+static void checkRistListener(const std::string & address, const std::string & expectedHost, int expectedPort) {
+  Mist::RistAddress parsed;
+  if (!Mist::parseRistAddress(address, parsed) || !parsed.listen) { parsed = Mist::RistAddress(); }
+  check(parsed.host == expectedHost && parsed.port == expectedPort,
+        "RIST listener " + address + " is '" + parsed.host + "' port " + std::to_string(parsed.port) + ", not '" +
+          expectedHost + "' port " + std::to_string(expectedPort));
+}
+
 int main() {
+  // librist takes the first colon after the host, which brackets end, and any number as a port. An
+  // address that could be read in another way is refused.
+  checkRistListener("rist://@127.0.0.1:5000", "127.0.0.1", 5000);
+  checkRistListener("rist://1.2.3.4:8000/@127.0.0.1:5000", "127.0.0.1", 5000);
+  checkRistListener("@:5000", "0.0.0.0", 5000);
+  checkRistListener("@[]:5000", "::", 5000);
+  checkRistListener("@[::1]:5000", "::1", 5000);
+  checkRistListener("@::1:5000", "", 0);
+  checkRistListener("@::5000", "", 0);
+  checkRistListener("@127.0.0.1:5000:6000", "", 0);
+  checkRistListener("@127.0.0.1:5000x", "", 0);
+  checkRistListener("@127.0.0.1:+5000", "", 0);
+  checkRistListener("@127.0.0.1:70536", "", 0);
+  checkRistListener("@127.0.0.1:0", "", 0);
+  checkRistListener("@127.0.0.1:", "", 0);
+  checkRistListener("@127.0.0.1", "", 0);
+  checkRistListener("@[::1:5000", "", 0);
+  checkRistListener("@[::1]x:5000", "", 0);
+  checkRistListener("@[::1]", "", 0);
+  checkRistListener("@", "", 0);
+  checkRistListener("127.0.0.1:5000", "", 0);
+
   const char *publicAddresses[] = {"1.1.1.1",    "8.8.8.8",         "100.63.255.255", "100.128.0.1",
                                    "172.15.0.1", "172.32.0.1",      "192.167.1.1",    "198.17.1.1",
                                    "223.1.1.1",  "2606:4700::1111", "::ffff:1.1.1.1", "64:ff9b::101:101"};

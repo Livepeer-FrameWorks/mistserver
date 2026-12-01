@@ -605,6 +605,8 @@ namespace Mist{
     if (!udpMode){return reader;}
     HTTP::URL input_url(config->getString("input"));
     udpCon.setBlocking(false);
+    // The port comes from the source, so it must not take the datagrams of another program.
+    udpCon.setPortExclusive(true);
     udpCon.bind(input_url.getPort(), input_url.host, input_url.path);
     // This line assures memory for destination address is allocated, so we can fill it during receive later
     udpCon.allocateDestination();

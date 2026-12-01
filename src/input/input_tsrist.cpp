@@ -267,8 +267,16 @@ namespace Mist{
       return false;
     }
     std::string address = peer_config_link->address;
-    if (!pinRistAddress(address) || address.size() >= sizeof(peer_config_link->address)) {
+    if (!pinRistAddress(address)) {
       onFail("Not connecting: no address is allowed for this source");
+      return false;
+    }
+    if (!ristPortsAreFree(address, profile == RIST_PROFILE_SIMPLE)) {
+      onFail("Not listening: the address of this source is not valid or its port is not free");
+      return false;
+    }
+    if (address.size() >= sizeof(peer_config_link->address)) {
+      onFail("The address of this source is too long");
       return false;
     }
     memcpy(peer_config_link->address, address.c_str(), address.size() + 1);

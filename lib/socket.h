@@ -81,6 +81,7 @@ namespace Socket{
       const uint8_t *const ipPtr() const;
       operator sockaddr *() const { return (sockaddr *)(const char *)addr; }
       size_t size() const { return addr.size(); }
+      socklen_t length() const; ///< The length to pass to bind() and connect()
       void swap(Socket::Address & rhs);
       void assign(const void *ptr, size_t len = 0);
       bool operator<(const Address & rhs) const;
@@ -329,6 +330,7 @@ namespace Socket{
     bool ignoreSendErrors;
     bool pretendReceive; ///< If true, will pretend to have just received the current data buffer on new Receive() call
     bool portSharing; ///< If true, bind(0) leaves the ephemeral port open for later per-peer sockets to join
+    bool portExclusive; ///< If true, bind() does not share an explicit unicast port with other sockets
     bool onData();
    
     // dTLS-related members
@@ -374,6 +376,7 @@ namespace Socket{
     void swapSocket(UDPConnection & other);
     uint16_t bind(int port, std::string iface = "", const std::string &multicastAddress = "");
     void setPortSharing(bool share);
+    void setPortExclusive(bool exclusive);
     void setMulticastTTL(size_t ttl);
     bool connect();
     bool connectDestination();

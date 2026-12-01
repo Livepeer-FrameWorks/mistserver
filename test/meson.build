@@ -1878,6 +1878,15 @@ if ffmpeg_program.found()
   test('A source cannot lead its input to local services or files', find_program('python3'),
        args: [files('input_source_address_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: false)
+  port_sharing_deps = [exec_tgts['MistController'], exec_tgts['MistInTS']]
+  foreach name : ['MistInTSSRT', 'MistInTSRIST']
+    if exec_tgts.has_key(name)
+      port_sharing_deps += exec_tgts[name]
+    endif
+  endforeach
+  test('Sources that open a port do not share it', find_program('python3'),
+       args: [files('input_port_sharing_integration.py'), meson.project_build_root()],
+       depends: port_sharing_deps, suite: 'Processing', timeout: 300, is_parallel: false)
   test('A live HLS pull survives a stream that gets no track', find_program('python3'),
        args: [files('hls_input_missing_track_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: false)

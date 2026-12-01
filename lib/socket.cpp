@@ -304,6 +304,28 @@ void Socket::Address::clear() {
   addr.truncate(0);
 }
 
+/// Returns the length of the address itself. size() includes the space that reserve() made for
+/// any kind of address, which macOS refuses as the length of an address.
+socklen_t Socket::Address::length() const {
+  socklen_t len = size();
+  if (len < sizeof(struct sockaddr)) { return len; }
+  switch (family()) {
+    case AF_INET: return std::min<socklen_t>(len, sizeof(struct sockaddr_in));
+    case AF_INET6: return std::min<socklen_t>(len, sizeof(struct sockaddr_in6));
+    default: return len;
+  }
+}
+
+/// Lets other UDP sockets of Mist hold the same local address and port. On macOS that takes
+/// SO_REUSEPORT on all of them, for which it does not matter whether a socket is bound already.
+static void shareLocalPort(int sock) {
+  const int on = 1;
+  setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+#ifdef __APPLE__
+  setsockopt(sock, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on));
+#endif
+}
+
 std::string Socket::Address::binForm() const {
   char tmpBuffer[17] = "\000\000\000\000\000\000\000\000\000\000\377\377\000\000\000\000";
   switch (family()) {
@@ -2516,6 +2538,7 @@ void Socket::UDPConnection::init(bool _nonblock, int _family){
   wasEncrypted = false;
   pretendReceive = false;
   portSharing = false;
+  portExclusive = false;
   ignoreSendErrors = false;
   intTimer = 0;
   finTimer = 0;
@@ -3052,7 +3075,7 @@ void Socket::UDPConnection::SendNow(const char *sdata){
 /// Does not do anything if len < 1.
 /// Prints an DLVL_FAIL level debug message if sending failed.
 void Socket::UDPConnection::SendNow(const char *sdata, size_t len){
-  SendNow(sdata, len, destAddr, destAddr.size());
+  SendNow(sdata, len, destAddr, destAddr.length());
 }
 
 /// Sends a UDP datagram using the buffer sdata of length len.
@@ -3265,6 +3288,13 @@ void Socket::UDPConnection::setPortSharing(bool share) {
   portSharing = share;
 }
 
+/// Makes the next bind() to an explicit port fail while another socket holds that port, even one
+/// that allows sharing it. Multicast addresses are still shared: every receiver of a group gets its
+/// datagrams.
+void Socket::UDPConnection::setPortExclusive(bool exclusive) {
+  portExclusive = exclusive;
+}
+
 /// Bind to a port number, returning the bound port.
 /// If that fails, returns zero.
 /// \arg port Port to bind to, required.
@@ -3341,7 +3371,7 @@ repeatAddressFinding:
       // An explicit port may be shared on purpose (per-peer sockets connected on a listener's port). An ephemeral
       // bind never carries SO_REUSEADDR into the bind: Linux hands an SO_REUSEADDR socket any port that other
       // SO_REUSEADDR sockets hold, and the newest socket on an address takes all of its unicast datagrams.
-      if (port) { setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)); }
+      if (port && !portExclusive) { setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)); }
       // Restore broadcast if it was set
       if (hadBroadcast) {
         setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on));
@@ -3394,10 +3424,7 @@ repeatAddressFinding:
     if (::bind(sock, rp->ai_addr, rp->ai_addrlen) == 0){
       // Only a socket that per-peer sockets join later opens its ephemeral port to sharing, and only once bound.
       // That also lets any other SO_REUSEADDR binder be handed the port, so every other ephemeral port stays closed.
-      if (!port && portSharing) {
-        const int on = 1;
-        setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
-      }
+      if (portSharing) { shareLocalPort(sock); }
       bindAddr.reserve();
       socklen_t alen = bindAddr.size();
       if (getsockname(sock, bindAddr, &alen)) { WARN_MSG("Could not read bind address: %s", strerror(errno)); }
@@ -3526,16 +3553,13 @@ bool Socket::UDPConnection::connect(){
   }
   if (!bindAddr.size()) {
     // A per-peer socket joins the port its listener holds; an ephemeral local port must not share one (see bind()).
-    if (recvAddr.port()) {
-      const int on = 1;
-      setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
-    }
-    if (::bind(sock, recvAddr, recvAddr.size())) {
+    if (recvAddr.port()) { shareLocalPort(sock); }
+    if (::bind(sock, recvAddr, recvAddr.length())) {
       FAIL_MSG("Failed to bind socket %d to %s: %s", sock, recvAddr.toString().c_str(), strerror(errno));
       return false;
     }
   }
-  if (::connect(sock, destAddr, destAddr.size())) {
+  if (::connect(sock, destAddr, destAddr.length())) {
     FAIL_MSG("Failed to connect socket %d to %s: %s", sock, destAddr.toString().c_str(), strerror(errno));
     return false;
   }
@@ -3551,7 +3575,7 @@ bool Socket::UDPConnection::connect(){
 /// Returns false when no destination is set or connecting fails.
 bool Socket::UDPConnection::connectDestination() {
   if (sock == -1 || !destAddr.size() || destAddr.family() == AF_UNSPEC) { return false; }
-  if (::connect(sock, destAddr, destAddr.size())) {
+  if (::connect(sock, destAddr, destAddr.length())) {
     FAIL_MSG("Failed to connect UDP socket %d to %s: %s", sock, destAddr.toString().c_str(), strerror(errno));
     return false;
   }
