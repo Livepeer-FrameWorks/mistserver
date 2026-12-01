@@ -889,6 +889,19 @@ if host_machine.system() != 'windows'
          args: [files('trigger_page_update_integration.py'), mode, exec_tgts.get('MistController'), triggerpageprobe],
          suite: 'Controller', timeout: 180, is_parallel: false)
   endforeach
+  streampageprobe = executable('streampageprobe', 'stream_page_probe.cpp', header_tgts, dependencies: libmist_dep)
+  foreach name, mode : {
+    'Changing a stream never hides its configuration': 'update',
+    'A rolling restart never hides a stream configuration': 'restart',
+    'A new controller removes the pages of streams that are no longer configured': 'leftover',
+    'A stream page that cannot be replaced is written later': 'retry',
+    'A stream page stays in use while its new page cannot be written for a moment': 'blocked',
+    'An outdated stream page is removed when its new page stays impossible to write': 'withdrawn',
+  }
+    test(name, find_program('python3'),
+         args: [files('stream_page_update_integration.py'), mode, exec_tgts.get('MistController'), streampageprobe],
+         suite: 'Controller', timeout: 180, is_parallel: false)
+  endforeach
   foreach name, mode : {
     'The controller API needs a login from every client': 'account',
     'Only a JSON POST creates the first API account': 'no-account',

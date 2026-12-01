@@ -17,6 +17,7 @@
 #include <mist/trusted_proxy.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -729,50 +730,161 @@ namespace Controller{
     mistProtoOut.master = false;
   }
 
-  void writeStream(const std::string &sName, const JSON::Value &sConf){
-    static std::map<std::string, JSON::Value> writtenStrms;
-    static std::set<std::string> skip;
-    if (!skip.size()){
-      skip.insert("online");
-      skip.insert("error");
-      skip.insert("x-LSP-name");
+  /// A configured stream, and whether its page has this configuration.
+  struct StreamPage {
+      JSON::Value conf;
+      bool written = false;
+      uint64_t failingSince = 0; ///< When its page first could not be written, or 0.
+      bool withdrawn = false; ///< Whether its outdated page has to be gone because of that.
+  };
+
+  // How long an outdated page stays in use while its replacement cannot be written. After that it
+  // is removed: what it still allows may no longer be allowed. A source may only use public
+  // addresses while the page is missing (see needsPublicSourceName).
+  static const uint64_t STREAM_PAGE_RETRY_MS = 10000;
+
+  // Streams change under configMutex, but not all of them do: camera discovery adds its own.
+  static std::mutex streamPagesMutex;
+  static std::map<std::string, StreamPage> streamPages; ///< Every configured stream, by name.
+  static bool streamPagesComplete = false; ///< Whether streamPages has the whole configuration.
+  static bool streamPagesUnchecked = true; ///< Whether there may be pages of other streams.
+
+  static std::string streamPageName(const char *format, const std::string & stream) {
+    char name[NAME_BUFFER_SIZE];
+    snprintf(name, NAME_BUFFER_SIZE, format, stream.c_str());
+    return name;
+  }
+
+  /// Removes the page of a stream, if it exists, and tells the processes that have it open.
+  static void removeStreamPage(const std::string & name) {
+    IPC::sharedPage page(name, 0, false, false);
+    if (!page) { return; }
+    Util::RelAccX acc(page.mapped, false);
+    if (acc.isReady()) { acc.setReload(); }
+    page.master = true;
+  }
+
+  /// Writes the configuration of a stream to a new page, which replaces its page in one step: the
+  /// name of that page always leads to a complete one. Processes that have the previous page open
+  /// are told about it after that, so they find the new page. Returns false, and leaves the
+  /// previous page as it was, if that is not possible. Requires streamPagesMutex.
+  static bool replaceStreamPage(const std::string & stream, const JSON::Value & conf) {
+    const std::string pageName = streamPageName(SHM_STREAM_CONF, stream);
+    const std::string newName = streamPageName(SHM_STREAM_CONF_NEW, stream);
+    const std::string packed = conf.toPacked();
+    removeStreamPage(newName); // Left behind by a controller that did not get to use it.
+    IPC::sharedPage newPage(newName, packed.size() + 100, true, false);
+    if (!newPage) { return false; }
+    {
+      Util::RelAccX acc(newPage.mapped, false);
+      acc.addField("dtsc_data", RAX_DTSC, packed.size());
+      memcpy(acc.getPointer("dtsc_data"), packed.data(), packed.size());
+      acc.setRCount(1);
+      acc.setEndPos(1);
+      acc.setReady();
     }
-    if (sConf.isNull()){
-      writtenStrms.erase(sName);
-      IPC::sharedPage P;
-      char tmpBuf[NAME_BUFFER_SIZE];
-      snprintf(tmpBuf, NAME_BUFFER_SIZE, SHM_STREAM_CONF, sName.c_str());
-      P.init(tmpBuf, 0, false, false);
-      if (P) { P.master = true; }
+    IPC::sharedPage oldPage(pageName, 0, false, false);
+    if (!newPage.replace(pageName)) { return false; } // Closing the new page removes it.
+    newPage.master = false;
+    addShmPage(pageName);
+    if (oldPage) {
+      Util::RelAccX acc(oldPage.mapped, false);
+      if (acc.isReady()) { acc.setReload(); }
+    }
+    return true;
+  }
+
+  /// Writes the page of a stream that does not have its current configuration. Requires
+  /// streamPagesMutex.
+  static void updateStreamPage(const std::string & stream, StreamPage & page) {
+    if (replaceStreamPage(stream, page.conf)) {
+      if (page.failingSince) { INFO_MSG("Wrote the configuration page of stream %s", stream.c_str()); }
+      page.written = true;
+      page.withdrawn = false;
+      page.failingSince = 0;
       return;
     }
-    if (!writtenStrms.count(sName) || !writtenStrms[sName].compareExcept(sConf, skip)){
-      writtenStrms[sName].assignFrom(sConf, skip);
-      std::string temp = writtenStrms[sName].toPacked();
-      char tmpBuf[NAME_BUFFER_SIZE];
-      snprintf(tmpBuf, NAME_BUFFER_SIZE, SHM_STREAM_CONF, sName.c_str());
-      IPC::sharedPage P(tmpBuf, temp.size() + 100, false, false);
-      if (P){
-        Util::RelAccX tmpA(P.mapped, false);
-        if (tmpA.isReady()){tmpA.setReload();}
-        P.master = true;
-        P.close();
+    const uint64_t now = Util::bootMS();
+    if (!page.failingSince) {
+      page.failingSince = now;
+      FAIL_MSG("Could not write the configuration page of stream %s; trying again", stream.c_str());
+    } else if (now >= page.failingSince + STREAM_PAGE_RETRY_MS) {
+      if (!page.withdrawn) {
+        FAIL_MSG("Still could not write the configuration page of stream %s; removing its outdated page", stream.c_str());
+        page.withdrawn = true;
       }
-      P.init(tmpBuf, temp.size() + 100, true, false);
-      if (!P){
-        writtenStrms.erase(sName);
-        return;
-      }
-      addShmPage(tmpBuf);
-      P.master = false;
-      Util::RelAccX A(P.mapped, false);
-      A.addField("dtsc_data", RAX_DTSC, temp.size());
-      // write config
-      memcpy(A.getPointer("dtsc_data"), temp.data(), temp.size());
-      A.setRCount(1);
-      A.setEndPos(1);
-      A.setReady();
+      // On every attempt, because removing it can fail for the same reason as writing the new one.
+      removeStreamPage(streamPageName(SHM_STREAM_CONF, stream));
     }
+  }
+
+  /// Removes the pages of streams that are not configured, whichever controller left them, and new
+  /// pages that were never used. Requires streamPagesMutex.
+  static void removeOtherStreamPages() {
+    // Names are compared without case: on macOS, pages can be files that ignore it.
+    const auto lower = [](std::string name) {
+      std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)tolower(c); });
+      return name;
+    };
+    std::set<std::string> configured;
+    for (const auto & it : streamPages) { configured.insert(lower(streamPageName(SHM_STREAM_CONF, it.first))); }
+    for (const std::string & name : IPC::sharedPage::list(streamPageName(SHM_STREAM_CONF, ""))) {
+      if (!configured.count(lower(name))) { removeStreamPage(name); }
+    }
+    for (const std::string & name : IPC::sharedPage::list(streamPageName(SHM_STREAM_CONF_NEW, ""))) {
+      removeStreamPage(name);
+    }
+    streamPagesUnchecked = false;
+  }
+
+  /// Writes the configuration of a stream for other processes, or removes it if it is null.
+  void writeStream(const std::string & sName, const JSON::Value & sConf) {
+    static const std::set<std::string> skip = {"online", "error", "x-LSP-name"};
+    std::lock_guard<std::mutex> guard(streamPagesMutex);
+    if (sConf.isNull()) {
+      streamPages.erase(sName);
+      streamPagesUnchecked = true; // In case its page cannot be removed now.
+      removeStreamPage(streamPageName(SHM_STREAM_CONF, sName));
+      return;
+    }
+    const bool known = streamPages.count(sName);
+    StreamPage & page = streamPages[sName];
+    if (!known || !page.conf.compareExcept(sConf, skip)) {
+      page.conf.assignFrom(sConf, skip);
+      page.written = false;
+    }
+    if (!page.written) { updateStreamPage(sName, page); }
+  }
+
+  /// Writes the pages of all configured streams, and removes those of all other streams. Requires
+  /// configMutex, except before other threads start.
+  static void writeStreams() {
+    std::set<std::string> removed;
+    {
+      std::lock_guard<std::mutex> guard(streamPagesMutex);
+      for (const auto & it : streamPages) {
+        // A stream is always added to the configuration before its page.
+        if (!Storage["streams"].isMember(it.first)) { removed.insert(it.first); }
+      }
+    }
+    for (const std::string & name : removed) { writeStream(name, JSON::Value()); }
+    jsonForEach (Storage["streams"], it) {
+      it->removeNullMembers();
+      writeStream(it.key(), *it);
+    }
+    std::lock_guard<std::mutex> guard(streamPagesMutex);
+    streamPagesComplete = true;
+    if (streamPagesUnchecked) { removeOtherStreamPages(); }
+  }
+
+  /// Tries again to write the stream pages that could not be written, and to remove the pages of
+  /// removed streams.
+  void retryStreamPages() {
+    std::lock_guard<std::mutex> guard(streamPagesMutex);
+    for (auto & it : streamPages) {
+      if (!it.second.written) { updateStreamPage(it.first, it.second); }
+    }
+    if (streamPagesComplete && streamPagesUnchecked) { removeOtherStreamPages(); }
   }
 
   /// Exits with an error, so that the angel starts the controller again.
@@ -809,10 +921,7 @@ namespace Controller{
   /// JSON format. This trigger cannot be cancelled.
   void writeConfig(){
     writeProtocols();
-    jsonForEach(Storage["streams"], it){
-      it->removeNullMembers();
-      writeStream(it.key(), *it);
-    }
+    writeStreams();
 
     {
       // Global configuration options, if any

@@ -55,6 +55,7 @@ namespace Controller{
   void deinitStorage(bool leaveBehind);
   void writeConfig();
   void writeStream(const std::string &sName, const JSON::Value &sConf);
+  void retryStreamPages();
   void writeCapabilities();
   void writeProtocols();
 

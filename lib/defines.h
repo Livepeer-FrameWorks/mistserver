@@ -255,6 +255,9 @@ static inline void prime_stackframe() {}
 
 #define SHM_STREAM_STATE "/MstSTATE%s" //%s stream name
 #define SHM_STREAM_CONF "/MstSCnf%s"   //%s stream name
+// A new SHM_STREAM_CONF page before it replaces the previous one. Any suffix could be part of the
+// name of a stream, so it has a prefix of its own.
+#define SHM_STREAM_CONF_NEW "/MstNCnf%s" //%s stream name
 #define SHM_STREAM_IPID "/MstIPID%s"   //%s stream name
 #define SHM_STREAM_PPID "/MstPPID%s"   //%s stream name
 // Output key and resume hold of each track of a stream, by track index (see

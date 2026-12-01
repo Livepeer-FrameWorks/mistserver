@@ -470,6 +470,7 @@ void Controller::deinitStats() {
 /// statistics from all connected clients, as well as wipes
 /// old statistics that have disconnected over 10 minutes ago.
 size_t Controller::runStats() {
+  retryStreamPages();
   {
     std::lock_guard<std::mutex> guard(Controller::configMutex);
     std::lock_guard<std::recursive_mutex> guard2(statsMutex);
