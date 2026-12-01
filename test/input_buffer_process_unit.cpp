@@ -1367,6 +1367,58 @@ namespace {
     input.userOnDisconnect(0);
     check(!input.M.isClaimed(track), "the disconnect of the process that claimed the track kept its claim");
   }
+
+  /// Writes the configuration page of a stream, the way the controller does.
+  void writeStreamPage(IPC::sharedPage & page, const std::string & name, bool processControlled) {
+    JSON::Value conf;
+    conf["source"] = "push://";
+    conf["process_controlled_realtime"] = processControlled;
+    const std::string packed = conf.toPacked();
+    page.init(name, packed.size() + 100, true, false);
+    if (!page) { return; }
+    Util::RelAccX acc(page.mapped, false);
+    acc.addField("dtsc_data", RAX_DTSC, packed.size());
+    memcpy(acc.getPointer("dtsc_data"), packed.data(), packed.size());
+    acc.setRCount(1);
+    acc.setEndPos(1);
+    acc.setReady();
+  }
+
+  /// A feed that waits for its processing admission keeps waiting while the configuration of its
+  /// stream cannot be read. Only a configuration that can be read ends that.
+  void testHoldWithoutConfiguration(Util::Config & config) {
+    const std::string stream = "holdtest" + std::to_string(getpid());
+    const std::string pageName = "/MstSCnf" + stream;
+    InputBufferProbe input(&config);
+    // The constructor adds this option again, without a value.
+    config.getOption("streamname", true).append(stream + "+x");
+    input.streamStatus.init("/mist_probe_hold_" + std::to_string(getpid()), STRMSTATE_PAGE_LEN, true, false);
+    IPC::sharedPage page;
+    writeStreamPage(page, pageName, true);
+    check(input.streamStatus && page, "hold fixture owns its pages");
+    if (!input.streamStatus || !page) { return; }
+    memset(input.streamStatus.mapped, 0, input.streamStatus.len);
+    const auto paused = [&]() { return input.streamStatus.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET] != 0; };
+
+    input.preRun();
+    check(input.processControlledRealtime && paused(), "a processing feed is not paused before its admission");
+    page.close(); // Removes it.
+    input.preRun();
+    check(input.processControlledRealtime && paused(), "a missing configuration ended the hold of a processing feed");
+    // The process check reads the configuration too, also when preRun() is not due.
+    input.processControlledRealtime = true;
+    input.lastReTime = Util::epoch();
+    input.lastProcTime = 0;
+    input.userLeadIn();
+    check(input.lastProcTime, "the process check did not run");
+    check(input.processControlledRealtime, "the process check ended the hold without a configuration");
+    writeStreamPage(page, pageName, false);
+    input.preRun();
+    check(!input.processControlledRealtime && !paused(), "a changed configuration did not end the hold");
+    page.close();
+    input.preRun();
+    check(!input.processControlledRealtime && !paused(), "a missing configuration held an ordinary feed");
+  }
 } // namespace
 
 int main() {
@@ -1391,6 +1443,7 @@ int main() {
       check(!input.streamStatus.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET], "ordinary streams do not wait for processing admission");
     }
   }
+  testHoldWithoutConfiguration(config);
   testInhibitSeesNewSourceAtGraphSelection(config);
   testInhibitors(config);
   testGraph(config);

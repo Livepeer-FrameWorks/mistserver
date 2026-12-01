@@ -965,7 +965,7 @@ namespace Mist{
           publishProcessGraph(publishedGraph, readyTracks);
         }
       }else{
-        processControlledRealtime = false;
+        // This does not change whether the feed is held, see preRun().
         //If there is no config, we assume all processes are running, since, well, there can't be any
         allProcsRunning = true;
       }
@@ -1394,7 +1394,9 @@ namespace Mist{
     DTSC::Scan streamCfg = rStrmConf.getScan();
     // The source can attach as soon as serve marks this buffer ready, before its first user scan.
     // Publish the unresolved admission hold now, while header-only tracks remain inspectable.
-    processControlledRealtime = streamCfg.getMember("process_controlled_realtime").asBool();
+    // Only a configuration that can be read changes that: one that is missing for a moment must not
+    // release a feed that waits for its admission or for a recorder.
+    if (streamCfg) { processControlledRealtime = streamCfg.getMember("process_controlled_realtime").asBool(); }
     publishFeedPaused();
 
     //Check if bufferTime setting is correct
