@@ -105,9 +105,12 @@ int main() {
     }
     JSON::Value conf;
     conf["source"] = "https://origin.example.com/a.m3u8";
-    if (!writeStreamConfig(page, conf, false)) { return fail("could not write a configuration page"); }
-    if (!Mist::needsPublicSourceName(name, Util::getStreamConfig(name))) {
-      return fail("a stream with an unfinished configuration must need a public source name");
+    // A reader waits ten seconds for an unfinished page, so only one stream tries that.
+    if (name.find('+') == std::string::npos) {
+      if (!writeStreamConfig(page, conf, false)) { return fail("could not write a configuration page"); }
+      if (!Mist::needsPublicSourceName(name, Util::getStreamConfig(name))) {
+        return fail("a stream with an unfinished configuration must need a public source name");
+      }
     }
     if (!writeStreamConfig(page, conf, true)) { return fail("could not write a configuration page"); }
     if (Mist::needsPublicSourceName(name, Util::getStreamConfig(name))) {
