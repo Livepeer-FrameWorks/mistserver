@@ -10,15 +10,144 @@
 #include <mist/url.h>
 #include <mist/util.h>
 
+#include <errno.h>
+#include <fcntl.h>
 #include <set>
 #include <sstream>
+#include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
-const char *safenv(const char *name) {
-  const char *r = getenv(name);
-  if (!r) { return ""; }
-  return r;
-}
+namespace {
+  /// Base64 of a request without any client data ("OPTIONS * HTTP/1.0"). The argument of a handover
+  /// is this, a colon, the descriptor of the handover file, a colon and the nonce of that file.
+  /// Versions that expect the request itself in this argument stop reading at the first colon. They
+  /// find no connector for this request, so they refuse it and close the connection.
+  const char *const HANDOVER_PLACEHOLDER = "T1BUSU9OUyAqIEhUVFAvMS4wDQoNCg==";
+
+  /// Start of a handover file. The stream name and then the request follow it.
+  /// The process ID and nonce tie the file to the one start that it was made for: only the process
+  /// that starts another program in its own place can have written them. Other versions of this
+  /// code read this, so its layout cannot change.
+  struct HandoverHeader {
+      char magic[8];
+      char nonce[32];
+      uint64_t pid;
+      uint64_t streamSize;
+      uint64_t requestSize;
+  };
+  const char HANDOVER_MAGIC[] = "MistReq1";
+
+  bool writeAll(int fd, const void *data, size_t size) {
+    const char *ptr = (const char *)data;
+    while (size) {
+      const ssize_t done = write(fd, ptr, size);
+      if (done < 0 && errno == EINTR) { continue; }
+      if (done <= 0) { return false; }
+      ptr += done;
+      size -= done;
+    }
+    return true;
+  }
+
+  bool readAll(int fd, void *data, size_t size, off_t offset) {
+    char *ptr = (char *)data;
+    while (size) {
+      const ssize_t done = pread(fd, ptr, size, offset);
+      if (done < 0 && errno == EINTR) { continue; }
+      if (done <= 0) { return false; }
+      ptr += done;
+      offset += done;
+      size -= done;
+    }
+    return true;
+  }
+
+  /// Opens a file without a name, so only this process can reach it. Programs that it starts do not
+  /// get the descriptor. Returns -1 on failure.
+  int openUnnamedFile() {
+    int fd = -1;
+#ifdef MFD_CLOEXEC
+    fd = memfd_create("mist-request", MFD_CLOEXEC);
+#endif
+    if (fd < 0) {
+      // Nothing is written before the name is gone.
+      std::string path = Util::getTmpFolder() + "requestXXXXXX";
+      fd = mkostemp(&path[0], O_CLOEXEC);
+      if (fd >= 0 && unlink(path.c_str())) {
+        close(fd);
+        return -1;
+      }
+    }
+    if (fd >= 0 && fd < 3) {
+      const int low = fd;
+      fd = fcntl(low, F_DUPFD_CLOEXEC, 3);
+      close(low);
+    }
+    return fd;
+  }
+
+  /// Writes a handover file. A file has no capacity that could block this process, which cannot
+  /// read what it wrote until it has started the other program in its own place.
+  /// Returns its descriptor and sets the argument for it, or returns -1.
+  int writeHandover(const std::string & stream, const std::string & request, std::string & argument) {
+    const int fd = openUnnamedFile();
+    if (fd < 0) { return -1; }
+    const std::string nonce = Util::getRandomAlphanumeric(sizeof(HandoverHeader::nonce));
+    HandoverHeader header = {};
+    memcpy(header.magic, HANDOVER_MAGIC, sizeof(header.magic));
+    memcpy(header.nonce, nonce.data(), sizeof(header.nonce));
+    header.pid = getpid();
+    header.streamSize = stream.size();
+    header.requestSize = request.size();
+    struct stat info;
+    if (fstat(fd, &info) || info.st_nlink || !writeAll(fd, &header, sizeof(header)) ||
+        !writeAll(fd, stream.data(), stream.size()) || !writeAll(fd, request.data(), request.size())) {
+      const int error = errno;
+      close(fd);
+      errno = error;
+      return -1;
+    }
+    argument = std::string(HANDOVER_PLACEHOLDER) + ":" + std::to_string(fd) + ":" + nonce;
+    return fd;
+  }
+
+  /// Reads what writeHandover wrote and closes the descriptor. Any other descriptor is left alone.
+  bool readHandover(const std::string & argument, std::string & stream, std::string & request) {
+    const std::string prefix = std::string(HANDOVER_PLACEHOLDER) + ":";
+    if (argument.compare(0, prefix.size(), prefix)) { return false; }
+    const size_t colon = argument.find(':', prefix.size());
+    if (colon == std::string::npos) { return false; }
+    const std::string number = argument.substr(prefix.size(), colon - prefix.size());
+    const std::string nonce = argument.substr(colon + 1);
+    if (number.empty() || number.size() > 6 || number.find_first_not_of("0123456789") != std::string::npos) {
+      return false;
+    }
+    const int fd = atoi(number.c_str());
+    struct stat info;
+    // Only a file without a name, of this user, can be a handover file. Its descriptor can be read
+    // only after that, and then at an offset, so nothing else loses any data.
+    if (fd < 3 || fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_nlink || info.st_uid != geteuid()) {
+      return false;
+    }
+    HandoverHeader header;
+    if (!readAll(fd, &header, sizeof(header), 0) || memcmp(header.magic, HANDOVER_MAGIC, sizeof(header.magic)) ||
+        header.pid != (uint64_t)getpid() || nonce != std::string(header.nonce, sizeof(header.nonce))) {
+      return false;
+    }
+    const uint64_t size = info.st_size - sizeof(header);
+    const bool complete = header.streamSize <= size && header.requestSize == size - header.streamSize;
+    if (complete) {
+      stream.resize(header.streamSize);
+      request.resize(header.requestSize);
+    }
+    const bool success = complete && request.size() && readAll(fd, &stream[0], stream.size(), sizeof(header)) &&
+      readAll(fd, &request[0], request.size(), sizeof(header) + stream.size());
+    close(fd);
+    return success;
+  }
+} // namespace
 
 namespace Mist{
   HTTPOutput::HTTPOutput(Socket::Connection & conn, Util::Config & _cfg, JSON::Value & _capa)
@@ -43,8 +172,30 @@ namespace Mist{
     if (config->getString("ip").size()){
       myConn.setHost(config->getString("ip"));
     }
-    if (config->getString("prequest").size()) {
-      myConn.Received().append(Encodings::Base64::decode(config->getString("prequest")));
+    // Versions that put the name from the URL in the environment can have started this process.
+    // It can be a stream key, so the processes that this one starts must not get it.
+    unsetenv("stream");
+    unsetenv("stream_raw");
+    const std::string prequest = config->getString("prequest");
+    if (prequest.find(':') != std::string::npos) {
+      std::string request;
+      if (readHandover(prequest, streamName, request)) {
+        myConn.Received().append(request);
+      } else {
+        FAIL_MSG("Could not read the request that was handed over");
+        H.SetHeader("Server", APPIDENT);
+        H.SetHeader("Connection", "close");
+        H.SetHeader("Cache-Control", "no-store");
+        H.SetBody("Could not process this request\n");
+        H.SendResponse("500", "Internal Server Error", myConn);
+        H.Clean();
+        myConn.close();
+      }
+    } else if (prequest.size()) {
+      // Versions that pass the request itself do so in base64, which never has a colon. They pass
+      // the stream name as an option, which can be a stream key: keep it out of the logs.
+      Util::setStreamName("");
+      myConn.Received().append(Encodings::Base64::decode(prequest));
     }
     config->activate();
     // Start only reading headers from requests
@@ -192,13 +343,8 @@ namespace Mist{
         }
       }
       if (match){
-        if (streamname.size()){
-          setenv("stream_raw", streamname.c_str(), 1);
-          setenv("stream", streamname.c_str(), 1);
-        } else {
-          unsetenv("stream");
-          unsetenv("stream_raw");
-        }
+        urlStreamRaw = streamname;
+        urlStream = streamname;
         return capa["name"].asStringRef();
       }
     }
@@ -235,14 +381,9 @@ namespace Mist{
           }
         }
         if (match){
-          if (streamname.size()){
-            setenv("stream_raw", streamname.c_str(), 1);
-            Util::sanitizeName(streamname);
-            setenv("stream", streamname.c_str(), 1);
-          } else {
-            unsetenv("stream");
-            unsetenv("stream_raw");
-          }
+          urlStreamRaw = streamname;
+          Util::sanitizeName(streamname);
+          urlStream = streamname;
           return capa.getIndiceName(i);
         }
       }
@@ -377,10 +518,11 @@ namespace Mist{
 
       //First, figure out which handler we need to use
       std::string handler = getHandler();
-      if (handler != capa["name"].asStringRef() || streamName != safenv("stream")) {
-        INFO_MSG("Received request: %s => %s (%s)", H.getUrl().c_str(), handler.c_str(), safenv("stream"));
+      // The URL and the name in it can be credentials, so these messages leave them out.
+      if (handler != capa["name"].asStringRef() || streamName != urlStream) {
+        INFO_MSG("Received request => %s", handler.c_str());
       } else {
-        MEDIUM_MSG("Received request: %s => %s (%s)", H.getUrl().c_str(), handler.c_str(), safenv("stream"));
+        MEDIUM_MSG("Received request => %s", handler.c_str());
       }
       //None found? Abort the request with a 415 response status code.
       if (!handler.size()){
@@ -451,17 +593,16 @@ namespace Mist{
       if (!tkn.size() && Comms::tknMode > 3) {
         const std::string newTkn = UA + JSON::Value(getpid()).asString();
         tkn = JSON::Value(checksum::crc32(0, newTkn.data(), newTkn.size())).asString();
-        MEDIUM_MSG("Generated tkn '%s'", tkn.c_str());
+        MEDIUM_MSG("Generated a session token");
       }
 
       //Check if we need to change binary and/or reconnect
-      if (handler != capa["name"].asStringRef() || streamName != safenv("stream") ||
+      if (handler != capa["name"].asStringRef() || streamName != urlStream ||
           (statComm && (statComm.getHost() != getConnectedBinHost() || statComm.getTkn() != tkn))) {
-        MEDIUM_MSG("Switching from %s (%s) to %s (%s)", capa["name"].asStringRef().c_str(), streamName.c_str(),
-                   handler.c_str(), safenv("stream"));
+        MEDIUM_MSG("Switching from %s to %s", capa["name"].asStringRef().c_str(), handler.c_str());
         //Prepare switch
         disconnect();
-        streamName = safenv("stream");
+        streamName = urlStream;
         userSelect.clear();
         trackSelectionChanged();
         if (statComm){statComm.setStatus(COMM_STATUS_DISCONNECT | statComm.getStatus());}
@@ -1123,14 +1264,16 @@ namespace Mist{
     if (!trueHostStr.size()) { trueHostStr = "PIPE"; }
     args.push_back("--ip");
     args.push_back(trueHostStr);
-    args.push_back("--stream");
-    args.push_back(streamName);
-    if (H.url.size()) {
-      args.push_back("--prequest");
-      myConn.Received().remove(bodyData, myConn.Received().bytes());
-      H.body.assign(bodyData, bodyData.size());
-      args.push_back(Encodings::Base64::encode(H.BuildRequest()));
+    myConn.Received().remove(bodyData, myConn.Received().bytes());
+    H.body.assign(bodyData, bodyData.size());
+    std::string handover;
+    const int handoverFd = writeHandover(streamName, H.BuildRequest(), handover);
+    if (handoverFd < 0) {
+      FAIL_MSG("Could not store the request for %s: %s", connector.c_str(), strerror(errno));
+      return;
     }
+    args.push_back("--prequest");
+    args.push_back(handover);
     // set the debug level if non-default
     if (Util::printDebugLevel != DEBUG){
       args.push_back("--debug");
@@ -1139,8 +1282,12 @@ namespace Mist{
     Util::optionsToArguments(cnf, capa, args);
     std::vector<char *> argv = Util::dequeToArgv(args);
 
-    /// start new/better process
+    /// start new/better process, which is the only one that gets the handover file
+    fcntl(handoverFd, F_SETFD, 0);
     execv(argv[0], argv.data());
+    const int error = errno;
+    close(handoverFd);
+    FAIL_MSG("Could not start %s: %s", connector.c_str(), strerror(error));
   }
 
   std::string HTTPOutput::getConnectedHost(){

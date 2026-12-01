@@ -33,6 +33,7 @@
 #include <fstream>
 #include <signal.h>
 #include <sstream>
+#include <strings.h> // strncasecmp
 #include <sys/stat.h> //for browse API call
 
 std::set<APIConn *> reggedLoggers;
@@ -607,6 +608,35 @@ void Controller::handleWebSocket(APIConn *aConn) {
   while (aConn->W->readFrame(true)) {}
 }
 
+/// Answers a request for media with an error that has nothing of the request in it.
+static void sendMediaError(APIConn *aConn, const char *code, const char *status, const char *text) {
+  aConn->H.Clean();
+  aConn->H.SetHeader("Server", APPIDENT);
+  aConn->H.SetHeader("Cache-Control", "no-store");
+  aConn->H.SetBody(text);
+  aConn->H.SendResponse(code, status, aConn->C);
+  aConn->H.Clean();
+}
+
+/// Passes a request for media on to the connector, without the login for the controller itself.
+/// Header names keep the case that they were sent in, so this leaves out every spelling of them.
+static void sendMediaRequest(APIConn *aConn) {
+  HTTP::Parser head = aConn->H;
+  head.body.clear();
+  const std::string lines = head.BuildRequest();
+  std::string request;
+  for (size_t start = 0; start < lines.size();) {
+    const size_t end = lines.find('\n', start) + 1;
+    if (strncasecmp(lines.c_str() + start, "Authorization:", 14)) { request.append(lines, start, end - start); }
+    start = end;
+  }
+  aConn->proxyC.SendNow(request);
+  // Reading the request removed its chunks.
+  aConn->H.sendingChunks = aConn->H.GetHeader("Transfer-Encoding") == "chunked";
+  if (aConn->H.body.size()) { aConn->H.Chunkify(aConn->H.body, aConn->proxyC); }
+  if (aConn->H.sendingChunks) { aConn->H.Chunkify(0, 0, aConn->proxyC); }
+}
+
 /// Handles a single incoming API connection.
 /// Assumes the connection is unauthorized and will allow for 4 requests without authorization before disconnecting.
 bool Controller::handleAPIConnection(APIConn *aConn) {
@@ -655,104 +685,97 @@ bool Controller::handleAPIConnection(APIConn *aConn) {
       continue;
     }
 
-    // Check admin_http access
-    if (Storage.isMember("admin_http") && url.size() > 6 && url.substr(0, 6) == "/http/") {
+    // Check admin_http access. These paths are only for media and never reach the API below.
+    if (url.compare(0, 6, "/http/") == 0) {
       size_t slashPos = url.find('/', 6);
-      if (slashPos != std::string::npos) {
-        std::string token = url.substr(6, slashPos - 6);
-        if (!Storage["admin_http"].isMember(token)) {
-          // Invalid token? Just close the connection
-          aConn->C.close();
-          return false;
-        } else {
-          const JSON::Value & tknConf = Storage["admin_http"][token];
-          if (tknConf["expire"].asInt() < Util::epoch()) {
-            INFO_MSG("Admin token expired");
-            aConn->H.SetBody("Token expired");
-            aConn->H.SendResponse("403", "Token expired", aConn->C);
-            aConn->H.Clean();
-            Storage["admin_http"].removeMember(token);
-            continue;
-          }
-          // Strip the "/http/token" prefix, keep the following slash
-          aConn->H.url.erase(0, 6 + token.size());
-          if (!aConn->proxyP || !Util::Procs::childRunning(aConn->proxyP)) {
-            aConn->proxyP = 0;
-            std::string connector = "HTTP";
-            if (tknConf.isMember("connector")) { connector = tknConf["connector"].asStringRef(); }
-            if (!capabilities["connectors"].isMember(connector) && capabilities["connectors"].isMember("HTTP")) {
-              connector = "HTTP";
-            }
-            if (!capabilities["connectors"].isMember(connector) && capabilities["connectors"].isMember("HTTP.exe")) {
-              connector = "HTTP.exe";
-            }
-            std::string bin = Util::getMyPath() + "MistOut" + connector;
-            struct stat buf;
-            if (!::stat(bin.c_str(), &buf)) {
-              std::deque<std::string> args;
-              args.push_back(bin);
-              args.push_back("--connection_handler");
-              args.push_back(aConn->C.getHost());
-              Util::optionsToArguments(tknConf, capabilities["connectors"][connector], args);
-              int stdIn{-1};
-              int stdOut{-1};
-              int stdErr{STDERR_FILENO};
-              setenv("MIST_ADMIN_HTTP", "1", 1);
-              aConn->proxyP = Util::Procs::StartPiped(args, &stdIn, &stdOut, &stdErr);
-              unsetenv("MIST_ADMIN_HTTP");
-              if (stdIn < 0 || stdOut < 0 || aConn->proxyP < 1) {
-                if (stdIn >= 0) { ::close(stdIn); }
-                if (stdOut >= 0) { ::close(stdOut); }
-                if (aConn->proxyP > 1) { Util::Procs::Stop(aConn->proxyP); }
-                aConn->H.SetBody("Process spawn error!");
-                aConn->H.SendResponse("500", "Spawn error!", aConn->C);
-                aConn->H.Clean();
-                aConn->C.close();
-                return false;
-              }
-              Util::Procs::socketList.insert(stdIn);
-              Util::Procs::socketList.insert(stdOut);
-              INFO_MSG("Proxy to %s connected to %d (stdin) and %d (stdout)", Util::argStr(args).c_str(), stdIn, stdOut);
-              aConn->proxyC.open(stdIn, stdOut);
-              aConn->proxyC.setBlocking(false);
-              Controller::E.addSocket(stdOut, [](void *C) {
-                APIConn *aConn = (APIConn *)C;
-                while (aConn->proxyC.spool()) {
-                  while (aConn->proxyC.Received().size()) {
-                    std::string & B = aConn->proxyC.Received().get();
-                    aConn->C.SendNow(B);
-                    B.clear();
-                  }
-                }
-              }, aConn);
-              aConn->proxyC.onClose([&, stdIn, stdOut, aConn](int s) {
-                Util::Procs::socketList.erase(stdIn);
-                Util::Procs::socketList.erase(stdOut);
-                int origSock = aConn->C.getSocket();
-                if (origSock > 0) { ::shutdown(origSock, SHUT_RDWR); }
-                aConn->proxyP = 0;
-                E.remove(s);
-              });
-            }
-          }
-          if (aConn->proxyP && Util::Procs::childRunning(aConn->proxyP)) {
-            aConn->H.SetHeader("X-Forwarded-For", aConn->C.getHost());
-            if (Controller::isTLSEnabled) { aConn->H.SetHeader("X-Forwarded-Proto", "https"); }
-            aConn->H.SetHeader("X-Mst-Path", aConn->H.GetHeader("X-Mst-Path") + "/http/" + token);
-            aConn->H.SendRequest(aConn->proxyC);
-            // Upgrade requests go into passthrough mode and never come back
-            if (aConn->H.hasHeader("Upgrade")) {
-              aConn->pass = true;
-              return aConn->C;
-            }
-            aConn->H.Clean();
-            continue;
-          } else {
-            aConn->H.SetBody("Could not spawn process!");
-            aConn->H.SendResponse("500", "Spawn error!", aConn->C);
-            aConn->H.Clean();
-          }
+      const std::string token = slashPos == std::string::npos ? "" : url.substr(6, slashPos - 6);
+      // An empty token gives no access, also when the configuration has one.
+      if (token.empty() || !Storage.isMember("admin_http") || !Storage["admin_http"].isMember(token)) {
+        sendMediaError(aConn, "404", "Not Found",
+                       slashPos == std::string::npos ? "Media paths need a slash after the token" : "No such media token");
+        aConn->C.close();
+        return false;
+      }
+      const JSON::Value & tknConf = Storage["admin_http"][token];
+      if (tknConf["expire"].asInt() < Util::epoch()) {
+        INFO_MSG("Admin token expired");
+        sendMediaError(aConn, "403", "Token expired", "Token expired");
+        Storage["admin_http"].removeMember(token);
+        continue;
+      }
+      // Strip the "/http/token" prefix, keep the following slash
+      aConn->H.url.erase(0, 6 + token.size());
+      if (!aConn->proxyP || !Util::Procs::childRunning(aConn->proxyP)) {
+        aConn->proxyP = 0;
+        std::string connector = "HTTP";
+        if (tknConf.isMember("connector")) { connector = tknConf["connector"].asStringRef(); }
+        if (!capabilities["connectors"].isMember(connector) && capabilities["connectors"].isMember("HTTP")) {
+          connector = "HTTP";
         }
+        if (!capabilities["connectors"].isMember(connector) && capabilities["connectors"].isMember("HTTP.exe")) {
+          connector = "HTTP.exe";
+        }
+        std::string bin = Util::getMyPath() + "MistOut" + connector;
+        struct stat buf;
+        if (!::stat(bin.c_str(), &buf)) {
+          std::deque<std::string> args;
+          args.push_back(bin);
+          args.push_back("--connection_handler");
+          args.push_back(aConn->C.getHost());
+          Util::optionsToArguments(tknConf, capabilities["connectors"][connector], args);
+          int stdIn{-1};
+          int stdOut{-1};
+          int stdErr{STDERR_FILENO};
+          setenv("MIST_ADMIN_HTTP", "1", 1);
+          aConn->proxyP = Util::Procs::StartPiped(args, &stdIn, &stdOut, &stdErr);
+          unsetenv("MIST_ADMIN_HTTP");
+          if (stdIn < 0 || stdOut < 0 || aConn->proxyP < 1) {
+            if (stdIn >= 0) { ::close(stdIn); }
+            if (stdOut >= 0) { ::close(stdOut); }
+            if (aConn->proxyP > 1) { Util::Procs::Stop(aConn->proxyP); }
+            sendMediaError(aConn, "500", "Spawn error!", "Process spawn error!");
+            aConn->C.close();
+            return false;
+          }
+          Util::Procs::socketList.insert(stdIn);
+          Util::Procs::socketList.insert(stdOut);
+          INFO_MSG("Proxy to %s connected to %d (stdin) and %d (stdout)", Util::argStr(args).c_str(), stdIn, stdOut);
+          aConn->proxyC.open(stdIn, stdOut);
+          aConn->proxyC.setBlocking(false);
+          Controller::E.addSocket(stdOut, [](void *C) {
+            APIConn *aConn = (APIConn *)C;
+            while (aConn->proxyC.spool()) {
+              while (aConn->proxyC.Received().size()) {
+                std::string & B = aConn->proxyC.Received().get();
+                aConn->C.SendNow(B);
+                B.clear();
+              }
+            }
+          }, aConn);
+          aConn->proxyC.onClose([&, stdIn, stdOut, aConn](int s) {
+            Util::Procs::socketList.erase(stdIn);
+            Util::Procs::socketList.erase(stdOut);
+            int origSock = aConn->C.getSocket();
+            if (origSock > 0) { ::shutdown(origSock, SHUT_RDWR); }
+            aConn->proxyP = 0;
+            E.remove(s);
+          });
+        }
+      }
+      if (aConn->proxyP && Util::Procs::childRunning(aConn->proxyP)) {
+        aConn->H.SetHeader("X-Forwarded-For", aConn->C.getHost());
+        if (Controller::isTLSEnabled) { aConn->H.SetHeader("X-Forwarded-Proto", "https"); }
+        aConn->H.SetHeader("X-Mst-Path", aConn->H.GetHeader("X-Mst-Path") + "/http/" + token);
+        const bool upgrade = aConn->H.hasHeader("Upgrade");
+        sendMediaRequest(aConn);
+        // Upgrade requests go into passthrough mode and never come back
+        if (upgrade) {
+          aConn->pass = true;
+          return aConn->C;
+        }
+        aConn->H.Clean();
+      } else {
+        sendMediaError(aConn, "500", "Spawn error!", "Could not spawn process!");
       }
       continue;
     }
@@ -1398,11 +1421,16 @@ void Controller::handleAPICommands(JSON::Value &Request, JSON::Value &Response){
   if (Request.isMember("admin_http_add")) {
     JSON::Value & R = Request["admin_http_add"];
     if (!R.isMember("token")) { R["token"] = Util::generateUUID(); }
-    if (!R.isMember("expire") || !R["expire"].asInt()) { R["expire"] = Util::epoch() + 300; }
-    if (R["expire"].asInt() < Util::epoch() - 360000) { R["expire"] = Util::epoch() + R["expire"].asInt(); }
-    if (R["expire"].asInt() > Util::epoch() + 3600) { R["expire"] = Util::epoch() + 3600; }
-    Storage["admin_http"][R["token"].asStringRef()] = R;
-    Response["admin_http_token"] = R["token"];
+    // This is also empty for a token that is not a string
+    if (R["token"].asStringRef().empty()) {
+      Response["error"] = "The admin_http_add token must be a string that is not empty";
+    } else {
+      if (!R.isMember("expire") || !R["expire"].asInt()) { R["expire"] = Util::epoch() + 300; }
+      if (R["expire"].asInt() < Util::epoch() - 360000) { R["expire"] = Util::epoch() + R["expire"].asInt(); }
+      if (R["expire"].asInt() > Util::epoch() + 3600) { R["expire"] = Util::epoch() + 3600; }
+      Storage["admin_http"][R["token"].asStringRef()] = R;
+      Response["admin_http_token"] = R["token"];
+    }
   }
 
   // Extends one or more admin http access tokens by the given number of seconds, or sets them to expire at the given time

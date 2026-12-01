@@ -1064,7 +1064,7 @@ namespace Mist{
   /// Refuses a WHIP/WHEP offer with an HTTP error that carries its reason,
   /// and logs the reason.
   void OutWebRTC::respondOfferError(const HTTP::Parser & req, const char *code, const char *status, const std::string & reason) {
-    WARN_MSG("Rejecting WebRTC offer to %s from %s: %s", req.url.c_str(), getConnectedHost().c_str(), reason.c_str());
+    WARN_MSG("Rejecting WebRTC offer from %s: %s", getConnectedHost().c_str(), reason.c_str());
     H.setCORSHeaders();
     H.StartResponse(code, status, req, myConn, true);
     H.Chunkify(reason, myConn);
@@ -1454,8 +1454,7 @@ namespace Mist{
       }
     }
 
-    char *rawStream = getenv("stream_raw");
-    if (rawStream) { streamName = rawStream; }
+    if (urlStreamRaw.size()) { streamName = urlStreamRaw; }
     if (checkStreamKey()) {
       if (!streamName.size()) {
         WARN_MSG("Push from %s rejected: the stream key matches no stream", getConnectedHost().c_str());

@@ -897,6 +897,31 @@ if host_machine.system() != 'windows'
          args: [files('controller_access_integration.py'), mode, exec_tgts.get('MistController')],
          suite: 'Controller', timeout: 90, is_parallel: false)
   endforeach
+  if exec_tgts.has_key('MistOutHTTPS')
+    handoverprobe = executable('MistOutHandoverProbe',
+                               ['../src/output/mist_out.cpp', '../src/output/output.cpp',
+                                '../src/output/output_http.cpp', io_cpp],
+                               header_tgts, dependencies: libmist_dep,
+                               cpp_args: [string_opt.format('OUTPUTTYPE', '../../test/http_handover_probe.h'),
+                                          '-DTS_BASECLASS=Output'])
+    foreach name, mode : {
+      'A handed over HTTP request arrives whole and stays private': 'http',
+      'A handed over HTTPS request arrives whole and stays private': 'https',
+      'A handed over request can be larger than a pipe': 'large',
+      'A connector that cannot start leaves no request behind': 'failed-start',
+      'A connector only reads the file of its own handover': 'descriptor',
+      'Only the program that a handover starts gets its file': 'stand-in',
+      'Media paths of the controller never reach the API or pass on its login': 'media',
+      'A saved empty media token gives no access': 'media-saved',
+    }
+      test(name, find_program('python3'),
+           args: [files('http_handover_integration.py'), mode, meson.project_build_root(), handoverprobe],
+           depends: [exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistOutHTTPS'),
+                     exec_tgts.get('MistOutJSON'), exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke'),
+                     exec_tgts.get('MistUtilLog')],
+           suite: 'HTTP', timeout: 180, is_parallel: false)
+    endforeach
+  endif
   test('Only allowed programs run from the configuration', find_program('python3'),
        args: [files('configured_command_integration.py'), meson.project_build_root()],
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'),

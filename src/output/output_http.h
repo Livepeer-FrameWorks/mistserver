@@ -50,6 +50,10 @@ namespace Mist{
       size_t prevVidTrack; ///< Previously selected main video track
       bool stayLive; ///< Whether or not we're trying to stay on the live-most point, for live streams
 
+      // These can be a stream key, so they never go into the environment.
+      std::string urlStream; ///< Stream name in the URL of the current request, as streams are named
+      std::string urlStreamRaw; ///< Stream name in the URL of the current request, as it was sent
+
       std::string fwdHostStr; ///< Forwarded string IP, if non-empty
       std::string fwdHostBin; ///< Forwarded binary IP, if non-empty
 

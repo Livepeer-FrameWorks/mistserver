@@ -182,8 +182,7 @@ namespace Mist{
       return;
     }
 
-    char *rawStream = getenv("stream_raw");
-    if (rawStream) { streamName = rawStream; }
+    if (urlStreamRaw.size()) { streamName = urlStreamRaw; }
     if (checkStreamKey()) {
       if (!streamName.size()) {
         onFail("Stream key rejected for push");

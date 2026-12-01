@@ -402,11 +402,11 @@ def stale_stun_replies(fixture):
 def whep_liveness(fixture):
     fixture.start(media=True)
     offer(fixture)
-    handlers = until(lambda: processes(fixture.group, 'MistOutWebRTC') & processes(fixture.group, fixture.stream), 5, 'answered WHEP handler is missing')
+    handlers = until(lambda: processes(fixture.group, 'MistOutWebRTC') & processes(fixture.group, '--prequest'), 5, 'answered WHEP handler is missing')
     until(lambda: not (handlers & processes(fixture.group)), 15, 'silent WHEP client retained its output after the liveness deadline')
     until(lambda: 'received no data for 10+ seconds' in (fixture.root / 'mist.log').read_text(errors='replace'), 2, 'silent WHEP output did not retain its 10-second inactivity exit reason')
     answer = offer(fixture)
-    handlers = until(lambda: processes(fixture.group, 'MistOutWebRTC') & processes(fixture.group, fixture.stream), 5, 'second WHEP handler is missing')
+    handlers = until(lambda: processes(fixture.group, 'MistOutWebRTC') & processes(fixture.group, '--prequest'), 5, 'second WHEP handler is missing')
     fields = dict(line[2:].split(':', 1) for line in answer.splitlines() if line.startswith(('a=ice-ufrag:', 'a=ice-pwd:')))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
         udp.settimeout(0.25)
@@ -436,7 +436,7 @@ def whep_liveness(fixture):
 def whep_dtls_idle(fixture):
     fixture.start(media=True)
     offer(fixture)
-    handlers = until(lambda: processes(fixture.group, 'MistOutWebRTC') & processes(fixture.group, fixture.stream), 5, 'idle WHEP handler is missing')
+    handlers = until(lambda: processes(fixture.group, 'MistOutWebRTC') & processes(fixture.group, '--prequest'), 5, 'idle WHEP handler is missing')
     assert len(handlers) == 1, 'idle WHEP probe requires one playback handler'
     pid = next(iter(handlers))
     path = Path('/proc/%d/status' % pid)
