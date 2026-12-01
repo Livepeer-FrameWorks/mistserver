@@ -39,7 +39,9 @@ stopped = set()
 
 
 def media(*names):
-    """The processes of this stream that run one of these binaries. The stream name is unique."""
+    """The processes of this stream that run one of these binaries. The stream name is unique, but a
+    session does not have it on its command line. Tests with sessions do not run in parallel, so
+    every session that started during this test belongs to this stream."""
     result = set()
     for pid, (_, _, state, command) in process_table().items():
         if not command:
@@ -47,9 +49,15 @@ def media(*names):
                 command = Path('/proc/%d/cmdline' % pid).read_bytes().replace(b'\0', b' ').decode(errors='replace')
             except OSError:
                 continue
-        if not state.startswith('Z') and f.stream in command and any(str(build / name) in command for name in names):
-            result.add(pid)
+        for name in names:
+            ours = pid not in older_sessions if name == 'MistSession' else f.stream in command
+            if ours and not state.startswith('Z') and str(build / name) in command:
+                result.add(pid)
     return result
+
+
+older_sessions = set()
+older_sessions = media('MistSession')
 
 
 def send(pids, signum):

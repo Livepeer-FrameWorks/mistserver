@@ -110,23 +110,25 @@ try:
     assert covered > MEDIA_SECONDS - 3, ('the playlist covers only part of the file', covered, media_playlist[:600])
     print('PASS the first viewer waited %.1f s and got %.1f s of %d s' % (waited, covered, MEDIA_SECONDS), flush=True)
 
-    def outputs(stream):
+    def outputs():
+        """The HLS outputs. Their command lines do not name the stream, and this test does not run
+        in parallel with others, so one that starts after a request belongs to that request."""
         listing = subprocess.run(['ps', '-axo', 'pid=,stat=,command='], capture_output=True, text=True, check=True).stdout
         return [line.split()[0] for line in listing.splitlines()
-                if 'MistOutHLS' in line and '--stream ' + stream in line and not line.split()[1].startswith('Z')]
+                if str(build / 'MistOutHLS') in line and not line.split()[1].startswith('Z')]
 
-    def leaves(stream, target, seconds, reason):
+    def leaves(target, seconds, reason):
         """Requests target, leaves after the given time, and requires its output to exit."""
-        before = set(outputs(stream))
+        before = set(outputs())
         client = socket.create_connection(('127.0.0.1', fixture.http), timeout=10)
         client.sendall(('GET %s HTTP/1.1\r\nHost: localhost\r\n\r\n' % target).encode())
-        until(lambda: set(outputs(stream)) - before, 10, 'no output started for the viewer')
-        waiting = set(outputs(stream)) - before
+        until(lambda: set(outputs()) - before, 10, 'no output started for the viewer')
+        waiting = set(outputs()) - before
         time.sleep(seconds)
-        assert waiting & set(outputs(stream)), 'the output did not wait for ' + reason
+        assert waiting & set(outputs()), 'the output did not wait for ' + reason
         client.close()
         closed = time.monotonic()
-        until(lambda: not waiting & set(outputs(stream)), 5,
+        until(lambda: not waiting & set(outputs()), 5,
               'the output kept running for a viewer who had left %s: %r' % (reason, waiting))
         print('PASS the output exited %.1f s after its viewer left %s' % (time.monotonic() - closed, reason), flush=True)
 
@@ -135,10 +137,10 @@ try:
         last = [line for line in media_playlist.splitlines() if line and not line.startswith('#')][-1]
         target = urllib.parse.urlsplit(urllib.parse.urljoin(urllib.parse.urljoin(master, variant), last))
         stalled.set()
-        leaves(played, target.path + ('?' + target.query if target.query else ''), 2, 'a seek')
+        leaves(target.path + ('?' + target.query if target.query else ''), 2, 'a seek')
     else:
         full_speed.clear()
-        leaves(left, '/hls/%s/index.m3u8' % left, 6, 'the index')
+        leaves('/hls/%s/index.m3u8' % left, 6, 'the index')
     success = True
 finally:
     if server:
