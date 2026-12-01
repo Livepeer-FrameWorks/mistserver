@@ -449,9 +449,10 @@ JSON::Value Util::getStreamConfig(const std::string &streamname){
   Util::DTSCShmReader rStrmConf(tmpBuf);
   DTSC::Scan stream_cfg = rStrmConf.getScan();
   if (!stream_cfg){
-    if (!Util::getGlobalConfig("defaultStream")){
+    // This only picks the message, so it does not wait for a page that no controller may create.
+    if (!Util::getGlobalConfig("defaultStream", false)) {
       WARN_MSG("Could not get stream '%s' config!", smp.c_str());
-    }else{
+    } else {
       INFO_MSG("Could not get stream '%s' config, not emitting WARN message because fallback is "
                "configured",
                smp.c_str());
