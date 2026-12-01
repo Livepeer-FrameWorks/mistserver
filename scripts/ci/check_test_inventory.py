@@ -86,6 +86,7 @@ required.update({
     'A saved empty media token gives no access',
     'The values of a viewer reach only its own session, unchanged',
     'Only allowed programs run from the configuration',
+    'A controller that waits for an input to start still stops',
     'A source from the load balancer is used exactly as it was returned',
     'A processing recording survives a stop longer than the inactivity timeout',
     'An idle buffer that keeps being stopped still ends',

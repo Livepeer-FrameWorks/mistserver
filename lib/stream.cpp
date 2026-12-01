@@ -839,7 +839,10 @@ bool Util::startInput(std::string streamname, std::string filename, bool forkFir
 
   unsigned int waiting = 0;
   bool throughBoot = overrides.count("throughboot");
+  // Not every process that starts an input is active, so only a change while waiting is a stop.
+  const bool wasActive = Util::Config::is_active;
   while (!streamAlive(streamname) && ++waiting < 240) {
+    if (wasActive && !Util::Config::is_active) { break; }
     if (!Util::Procs::isRunning(pid)){
       std::stringstream cmd;
       for (auto & a : args) { cmd << "'" << a << "' "; }
