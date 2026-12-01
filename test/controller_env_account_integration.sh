@@ -6,6 +6,10 @@
 # environment when both are given.
 set -eu
 
+# The test suite sets this one for its other fixtures. It is not part of the
+# account, and a controller keeps it in its environment, so start without it.
+unset MIST_API_TRUST_LOCAL
+
 if [ "$#" -ne 2 ]; then
   echo "usage: $0 MistController MistOutHTTP" >&2
   exit 2
