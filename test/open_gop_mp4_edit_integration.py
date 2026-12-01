@@ -51,7 +51,11 @@ try:
     assert 'K' in video[first]['flags'], ('recording did not start at a keyframe', first)
     # The keyframe presents at the start of the movie's video; leading pictures may only fall before it.
     video_shift = float(recorded_video[0]['pts_time']) - float(video[first]['pts_time'])
-    audio_index = {p['data_hash']: i for i, p in enumerate(source_audio)}[recorded_audio[0]['data_hash']]
+    # A steady tone can encode to equal packets, so one packet does not tell where the recording starts.
+    recorded, source_hashes = [[p['data_hash'] for p in packets] for packets in (recorded_audio, source_audio)]
+    matches = [i for i in range(len(source_hashes)) if source_hashes[i:i + len(recorded)] == recorded]
+    assert recorded and len(matches) == 1, ('recorded audio is not one part of the source', len(recorded), matches)
+    audio_index = matches[0]
     audio_shift = float(recorded_audio[0]['pts_time']) - float(source_audio[audio_index]['pts_time'])
     drift = video_shift - audio_shift
     assert abs(drift) < 0.012, ('%s open-GOP clip moved video %+.3f s against audio' % (codec, drift), video_shift, audio_shift)
