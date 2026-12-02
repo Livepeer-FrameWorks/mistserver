@@ -3517,7 +3517,7 @@ namespace Mist{
     }
     VERYHIGH_MSG("Writing stats: %s, %s, %" PRIu64 ", %" PRIu64, getConnectedHost().c_str(), streamName.c_str(),
                  myConn.dataUp(), myConn.dataDown());
-    statComm.setNow(now);
+    if (force || keepStatsActive()) { statComm.setNow(now); }
     connStats(now, statComm);
     statComm.setLastSecond(thisPacket ? thisPacket.getTime()/1000 : 0);
     statComm.setPid(getpid());

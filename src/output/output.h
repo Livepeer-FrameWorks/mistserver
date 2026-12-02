@@ -225,6 +225,7 @@ namespace Mist{
     virtual std::string getStatsName();
     virtual void determineExitReason() {}
 
+    virtual bool keepStatsActive() { return true; }
     virtual void connStats(uint64_t now, Comms::Connections &statComm);
 
     std::set<size_t> getSupportedTracks(const std::string &type = "") const;

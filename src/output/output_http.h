@@ -42,6 +42,11 @@ namespace Mist{
       virtual void dataCallback(const char *ptr, size_t size) { bodyData.append(ptr, size); }
 
     protected:
+      // An answered keep-alive request leaves its socket idle until the next request.
+      bool keepStatsActive() override {
+        return !myConn || parseData || isPushing() || isRecording() || webSock || requestAwaitsResponse();
+      }
+
       // WebSocket related
       bool wsCmds; ///< If true, implements all our standard websocket-based seek/play/etc commands
       bool wsCmdForce; ///< If true, forces all our standard commands regardless of websocket connection status
