@@ -910,6 +910,9 @@ if host_machine.system() != 'windows'
          args: [files('controller_access_integration.py'), mode, exec_tgts.get('MistController')],
          suite: 'Controller', timeout: 90, is_parallel: false)
   endforeach
+  test('The API WebSocket cannot create the first account', find_program('python3'),
+       args: [files('controller_websocket_account_integration.py'), exec_tgts.get('MistController')],
+       suite: 'Controller', timeout: 90, is_parallel: false)
   if exec_tgts.has_key('MistOutHTTPS')
     handoverprobe = executable('MistOutHandoverProbe',
                                ['../src/output/mist_out.cpp', '../src/output/output.cpp',

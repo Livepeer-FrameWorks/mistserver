@@ -76,6 +76,7 @@ required.update({
     'Sources that open a port do not share it',
     'The controller API needs a login from every client',
     'Only a JSON POST creates the first API account',
+    'The API WebSocket cannot create the first account',
     'A handed over HTTP request arrives whole and stays private',
     'A handed over HTTPS request arrives whole and stays private',
     'A handed over request can be larger than a pipe',

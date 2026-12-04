@@ -481,6 +481,12 @@ void Controller::handleWebSocket(APIConn *aConn) {
         std::lock_guard<std::mutex> guard(configMutex);
         JSON::Value req;
         req["authorize"] = command[1u];
+        // Only a JSON POST can create the first account (see handleAPIConnection), and a frame is
+        // not one: any web page can make a browser send it.
+        if (req["authorize"].isObject()) {
+          req["authorize"].removeMember("new_username");
+          req["authorize"].removeMember("new_password");
+        }
         aConn->authorized = authorize(req, req, aConn->C);
         aConn->W->sendFrame("[\"auth\", " + req["authorize"].toString() + "]");
       }
