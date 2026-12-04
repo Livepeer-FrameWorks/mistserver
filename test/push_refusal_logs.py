@@ -46,6 +46,22 @@ class PushRefusalLogs(unittest.TestCase):
                     leaks.append(f"{path.name}:{line}: {' '.join(call.split())[:110]}")
         self.assertEqual(leaks, [], "Push targets in logs:\n" + "\n".join(leaks))
 
+    def test_processes_and_librist_log_no_push_destination(self):
+        # Processes push too: Livepeer uploads to a gateway URL that names its stream, and libRIST
+        # is handed a target with its secrets. Only HTTP::logTarget of them is logged.
+        destination = re.compile(r"""\btarget\.getUrl\(\)|\bristURL\b|\btarget\.c_str\(\)""")
+        files = [*sorted((ROOT / "src/process").glob("*.cpp")), *sorted((ROOT / "src/process").glob("*.h")),
+                 ROOT / "src/output/output_tsrist.cpp"]
+        leaks = []
+        for path in files:
+            source = path.read_text()
+            for match in CALL.finditer(source):
+                call = match.group(1)
+                if destination.search(re.sub(r"HTTP::logTarget\((?:[^()]|\([^()]*\))*\)", "", call)):
+                    line = source.count("\n", 0, match.start()) + 1
+                    leaks.append(f"{path.name}:{line}: {' '.join(call.split())[:110]}")
+        self.assertEqual(leaks, [], "Push destinations in process logs:\n" + "\n".join(leaks))
+
 
 if __name__ == "__main__":
     unittest.main()

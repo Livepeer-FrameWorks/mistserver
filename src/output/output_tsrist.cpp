@@ -135,7 +135,7 @@ namespace Mist{
         onFail("Failed to create sender context");
         return;
       }
-      INFO_MSG("Letting libRIST parse URL: %s", ristURL.c_str());
+      INFO_MSG("Letting libRIST parse URL: %s", HTTP::logTarget(ristURL).c_str());
       struct rist_peer_config *peer_config_link = 0;
       if (rist_parse_address2(ristURL.c_str(), &peer_config_link)){
         onFail("Failed to parse target URL: %s", HTTP::logTarget(config->getString("target")).c_str());
