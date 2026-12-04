@@ -267,14 +267,21 @@ int main(int argc, char **argv) {
     close(input[0]);
     close(output[1]);
     char ack;
-    const ssize_t ready = spawned ? -1 : read(output[0], &ack, 1);
+    // The fixture exits right after its last byte, and the signal of a child's exit can interrupt
+    // the read of that byte.
+    const auto readAck = [&]() {
+      ssize_t got;
+      do { got = read(output[0], &ack, 1); } while (got < 0 && errno == EINTR);
+      return got;
+    };
+    const ssize_t ready = spawned ? -1 : readAck();
     if (spawned || ready != 1 || ack != 'R') {
       std::cerr << "FAIL admission fixture spawn=" << spawned << " stdin=" << input[0] << ',' << input[1]
                 << " stdout=" << output[0] << ',' << output[1] << " ready=" << ready << std::endl;
       std::abort();
     }
     expect("pending admission cannot serve media", request().outcome, Mist::PLAY_REWRITE_UNAVAILABLE);
-    if (write(input[1], "D", 1) != 1 || read(output[0], &ack, 1) != 1 || ack != 'D') { std::abort(); }
+    if (write(input[1], "D", 1) != 1 || readAck() != 1 || ack != 'D') { std::abort(); }
     close(input[1]);
     close(output[0]);
     int status;
