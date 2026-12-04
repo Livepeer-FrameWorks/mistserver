@@ -1,0 +1,38 @@
+#include "../src/process/source_mask.h"
+
+#include <mist/dtsc.h>
+
+#include <cstdio>
+
+namespace {
+  int failures = 0;
+
+  void expect(const char *what, uint8_t current, const JSON::Value & mask, uint8_t wanted) {
+    const uint8_t got = Mist::maskedSourceValidity(current, mask);
+    if (got != wanted) {
+      fprintf(stderr, "FAIL %s: validity %u under source_mask %s became %u, wanted %u\n", what, (unsigned)current,
+              mask.toString().c_str(), (unsigned)got, (unsigned)wanted);
+      ++failures;
+    }
+  }
+}// namespace
+
+int main() {
+  expect("an unset mask keeps the track", TRACK_VALID_ALL, JSON::Value(), TRACK_VALID_ALL);
+  expect("an empty mask keeps the track", TRACK_VALID_ALL, JSON::Value(""), TRACK_VALID_ALL);
+  expect("processing only hides the track from restreams too", TRACK_VALID_ALL, JSON::Value(TRACK_VALID_INT_PROCESS),
+         TRACK_VALID_INT_PROCESS);
+  expect("processing and pushes hide it from viewers and restreams", TRACK_VALID_ALL,
+         JSON::Value(TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_PUSH), TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_PUSH);
+  expect("processing and viewers hide it from pushes and restreams", TRACK_VALID_ALL,
+         JSON::Value(TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_HUMAN), TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_HUMAN);
+  expect("everything hides nothing", TRACK_VALID_ALL, JSON::Value(255), TRACK_VALID_ALL);
+  expect("a mask given as text applies", TRACK_VALID_ALL, JSON::Value("4"), TRACK_VALID_INT_PROCESS);
+  expect("a mask never shows what was hidden", TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_RESTREAM, JSON::Value(255),
+         TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_RESTREAM);
+  expect("a mask keeps only the consumers it names", TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_RESTREAM,
+         JSON::Value(TRACK_VALID_INT_PROCESS), TRACK_VALID_INT_PROCESS);
+  if (failures) { return 1; }
+  printf("PASS source_mask hides a source track the same way in every process\n");
+  return 0;
+}

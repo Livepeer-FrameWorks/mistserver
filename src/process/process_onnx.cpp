@@ -8,6 +8,7 @@
 #include "process_onnx_audio.h"
 #include "process_outputs.h"
 #include "reader_keepalive.h"
+#include "source_mask.h"
 
 #include <mist/defines.h>
 #include <mist/onnx.h>
@@ -270,11 +271,13 @@ namespace Mist {
   }
 
   void ProcessSource::sendHeader() {
-    if (opt["source_mask"].asBool()) {
+    if (opt.isMember("source_mask")) {
       for (std::map<size_t, Comms::Users>::iterator ti = userSelect.begin(); ti != userSelect.end(); ++ti) {
         if (ti->first == INVALID_TRACK_ID) { continue; }
-        INFO_MSG("Masking source track %zu", ti->first);
-        meta.validateTrack(ti->first, meta.trackValid(ti->first) & ~(TRACK_VALID_EXT_HUMAN | TRACK_VALID_EXT_PUSH));
+        const uint8_t valid = maskedSourceValidity(meta.trackValid(ti->first), opt["source_mask"]);
+        if (valid == meta.trackValid(ti->first)) { continue; }
+        INFO_MSG("Masking source track %zu to %u", ti->first, (unsigned)valid);
+        meta.validateTrack(ti->first, valid);
       }
     }
     realTime = 0;

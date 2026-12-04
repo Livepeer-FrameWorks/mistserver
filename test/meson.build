@@ -758,6 +758,9 @@ onnxprocstatetest = executable('onnxprocstatetest', 'onnx_proc_state_unit.cpp', 
                                dependencies: libmist_dep)
 test('ONNX processing pressure and capacity contract', onnxprocstatetest, suite: 'Processing')
 
+sourcemasktest = executable('sourcemasktest', 'source_mask_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('A source mask hides a source track from every consumer it leaves out', sourcemasktest, suite: 'Processing')
+
 onnxlifecycletest = executable('onnxlifecycletest', 'onnx_lifecycle_unit.cpp', header_tgts,
                                dependencies: libmist_dep)
 test('ONNX processing output drain lifecycle', onnxlifecycletest, suite: 'Processing')
