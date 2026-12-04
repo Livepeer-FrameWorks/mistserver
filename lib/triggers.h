@@ -1,6 +1,11 @@
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <string>
+
+namespace JSON {
+  class Value;
+}
 
 namespace Triggers {
   static const std::string empty;
@@ -36,4 +41,12 @@ namespace Triggers {
                      std::function<bool(const char *)> paramsCB = 0);
 
   bool doTrigger(const std::string & triggerType, const std::string & payload = empty, const std::string & streamName = empty);
+
+  /// The size of the shared page that holds the configured handlers of one trigger type.
+  uint64_t pageSize(const JSON::Value & handlers);
+
+  /// Writes the configured handlers of trigger type `triggerType` (each an object, or the legacy
+  /// [handler, sync, streams] array) to an empty page of `len` bytes, at least pageSize(handlers),
+  /// and marks it ready.
+  void writePage(char *page, uint64_t len, const std::string & triggerType, const JSON::Value & handlers);
 } // namespace Triggers

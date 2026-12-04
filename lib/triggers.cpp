@@ -410,4 +410,111 @@ namespace Triggers{
 
     return !dryRun && retVal;
   }
+
+  namespace {
+    /// The stream names one handler fires for, as the page stores them: each a 4-byte length and
+    /// its characters. The object form ends with a zero length.
+    std::string streamList(const JSON::Value & streams, bool terminated) {
+      std::string names;
+      jsonForEachConst (streams, it) {
+        const std::string name = it->asString();
+        const uint32_t len = name.size();
+        names.append((const char *)&len, 4);
+        names.append(name);
+      }
+      if (terminated && names.size()) { names.append("\000\000\000\000", 4); }
+      return names;
+    }
+
+    /// Field sizes of a trigger page. Readers take each size from the page itself, so a page sizes
+    /// its fields to the longest value configured, never shorter than these defaults.
+    struct PageFields {
+        uint32_t url = 128;
+        uint32_t streams = 256;
+        uint32_t params = 128;
+        uint32_t deflt = 128;
+    };
+
+    void fit(uint32_t & field, size_t len) {
+      if (len > field) { field = len; }
+    }
+
+    PageFields pageFields(const JSON::Value & handlers) {
+      PageFields f;
+      jsonForEachConst (handlers, it) {
+        if (it->isArray()) {
+          fit(f.url, (*it)[0u].asString().size() + 1);
+          if (it->size() >= 3) { fit(f.streams, streamList((*it)[2u], false).size()); }
+        }
+        if (it->isObject()) {
+          fit(f.url, (*it)["handler"].asString().size() + 1);
+          if (it->isMember("streams")) { fit(f.streams, streamList((*it)["streams"], true).size()); }
+          if (it->isMember("params") && !(*it)["params"].isNull()) {
+            fit(f.params, (*it)["params"].asString().size() + 1);
+          }
+          if (it->isMember("default") && !(*it)["default"].isNull()) {
+            fit(f.deflt, (*it)["default"].asString().size() + 1);
+          }
+        }
+      }
+      return f;
+    }
+
+    void addFields(Util::RelAccX & page, const PageFields & f) {
+      page.addField("url", RAX_STRING, f.url);
+      page.addField("sync", RAX_UINT);
+      page.addField("streams", RAX_RAW, f.streams);
+      page.addField("params", RAX_STRING, f.params);
+      page.addField("default", RAX_STRING, f.deflt);
+      page.addField("onfail", RAX_UINT);
+    }
+  } // namespace
+
+  uint64_t pageSize(const JSON::Value & handlers) {
+    // Laid out once on scratch memory: that gives the exact header and record size.
+    std::string scratch(4096, '\0');
+    Util::RelAccX layout(&scratch[0], false);
+    addFields(layout, pageFields(handlers));
+    const uint64_t needed = layout.getOffset() + layout.getRSize() * std::max<uint64_t>(handlers.size(), 1);
+    return std::max<uint64_t>(needed, 32 * 1024);
+  }
+
+  void writePage(char *mapped, uint64_t len, const std::string & triggerType, const JSON::Value & handlers) {
+    Util::RelAccX page(mapped, false);
+    addFields(page, pageFields(handlers));
+    const uint64_t max = page.recordsThatFit(len);
+    uint64_t i = 0;
+    jsonForEachConst (handlers, it) {
+      if (i >= max) {
+        ERROR_MSG("Not all %s triggers fit on the memory page!", triggerType.c_str());
+        break;
+      }
+      if (it->isArray()) {
+        page.setString("url", (*it)[0u].asStringRef(), i);
+        page.setInt("sync", (*it)[1u].asBool() ? 1 : 0, i);
+        page.setString("streams", it->size() >= 3 ? streamList((*it)[2u], false) : std::string(), i);
+      }
+      if (it->isObject()) {
+        page.setString("url", (*it)["handler"].asStringRef(), i);
+        page.setInt("sync", (*it)["sync"].asBool() ? 1 : 0, i);
+        page.setString("streams", it->isMember("streams") ? streamList((*it)["streams"], true) : std::string(), i);
+        page.setString("params", it->isMember("params") && !(*it)["params"].isNull() ? (*it)["params"].asString() : "", i);
+        page.setString("default", it->isMember("default") && !(*it)["default"].isNull() ? (*it)["default"].asString() : "", i);
+        Action onFail = ACT_LEGACY;
+        if (it->isMember("onfail") && !(*it)["onfail"].isNull()) {
+          onFail = actionFromString((*it)["onfail"].asStringRef());
+          if (onFail == ACT_VALUE || !actionAllowed(triggerType, onFail) || !(*it)["sync"].asBool()) {
+            ERROR_MSG("Ignoring invalid onfail action '%s' for %s trigger", (*it)["onfail"].asStringRef().c_str(),
+                      triggerType.c_str());
+            onFail = ACT_LEGACY;
+          }
+        }
+        page.setInt("onfail", onFail, i);
+      }
+      ++i;
+    }
+    page.setRCount(i);
+    page.setEndPos(i);
+    page.setReady();
+  }
 }// namespace Triggers
