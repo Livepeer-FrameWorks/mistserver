@@ -1368,6 +1368,106 @@ namespace {
     check(!input.M.isClaimed(track), "the disconnect of the process that claimed the track kept its claim");
   }
 
+  /// The process readers of a processing stream are part of its pipeline: the feed waits for the
+  /// slowest consequential one and the buffer keeps every key it has not read yet. An
+  /// inconsequential reader (Thumbs) and the readers of an ordinary stream do neither.
+  void testProcessReaderHold(Util::Config & config) {
+    struct Case {
+        const char *name;
+        bool inconsequential;
+        bool processControlled;
+        bool holds;
+    };
+    const Case cases[] = {
+      {"consequential", false, true, true},
+      {"inconsequential", true, true, false},
+      {"ordinary stream", false, false, false},
+    };
+    config.is_active = true;
+    size_t caseNo = 0;
+    for (const Case & c : cases) {
+      pid_t child = fork();
+      if (child == 0) {
+        sleep(30);
+        _exit(0);
+      }
+      if (child < 0) {
+        check(false, "could not fork a stand-in process");
+        return;
+      }
+      {
+        const std::string stream = "procreader" + std::to_string(++caseNo) + "x" + std::to_string(getpid());
+        const std::string name = std::string(c.name) + ": ";
+        InputBufferProbe input(&config);
+        // Shared metadata, as a buffer has: only that reports the fragment durations the hold
+        // threshold derives from.
+        input.streamName = stream;
+        input.meta.reInit(stream, true);
+        input.processControlledRealtime = c.processControlled;
+        input.bufferTime = 50000;
+        // 99 s of source, a key every 2 s, on one page that is not loaded.
+        const size_t track = input.addTrack("video", "H264", 320, 180);
+        for (uint64_t t = 500; t <= 99000; t += 500) { input.meta.update(t, 0, track, 1000, 0, t % 2000 == 0, 1000); }
+        DTSC::Keys keys(input.M.keys(track));
+        Util::RelAccX & pages = input.meta.pages(track);
+        pages.setInt("firstkey", 0, 0);
+        pages.setInt("keycount", keys.getEndValid(), 0);
+        pages.setInt("parts", DTSC::Parts(input.M.parts(track)).getEndValid(), 0);
+        pages.setInt("avail", 0, 0);
+        pages.addRecords(1);
+        const uint64_t readerKey = input.M.getKeyNumForTime(track, 54000);
+        check(keys.getTime(readerKey) == 54000, name + "the fixture has a key at 54 s");
+
+        JSON::Value proc;
+        proc["process"] = "AV";
+        if (c.inconsequential) { proc["inconsequential"] = true; }
+        input.runningProcs[input.key(proc)] = child;
+        input.users.reload(stream, true);
+        if (!input.users) {
+          check(false, name + "could not create the stream's user page");
+          kill(child, SIGKILL);
+          waitpid(child, 0, 0);
+          return;
+        }
+        // The process's reader of the source: 45 s behind the source with a 50 s buffer window.
+        input.users.setPid(child, 0);
+        input.users.setTrack(track, 0);
+        input.users.setKeyNum(readerKey, 0);
+        input.users.setStatus(COMM_STATUS_ACTIVE, 0);
+        const auto scan = [&]() {
+          input.lastReTime = Util::epoch();
+          input.firstProcTime = Util::bootMS();
+          input.lastProcTime = Util::bootMS();
+          input.lastRateUpdateMs = Util::bootMS();
+          input.userLeadIn();
+          input.userOnActive(0);
+          input.userLeadOut();
+        };
+        scan();
+        check(input.consumerLag.held() == c.holds,
+              name +
+                (c.holds ? "a process reader 45 s behind in a 50 s buffer window did not pause the feed"
+                         : "a process reader that the feed does not wait for paused it"));
+
+        // The reader has not read its key yet: eviction stops there.
+        input.users.setKeyNum(keys.getFirstValid(), 0);
+        scan();
+        const uint64_t firstKey = keys.getFirstValid();
+        const bool removed = input.removeKey(track);
+        check(removed != c.holds,
+              name + (c.holds ? "the buffer evicted a key a process reader had not read yet" : "a key no reader holds was not evicted"));
+        if (c.holds) {
+          input.users.setKeyNum(firstKey + 1, 0);
+          scan();
+          check(input.removeKey(track), name + "a key the process reader is past stayed pinned");
+        }
+        input.runningProcs.clear();
+      }
+      kill(child, SIGKILL);
+      waitpid(child, 0, 0);
+    }
+  }
+
   /// Writes the configuration page of a stream, the way the controller does.
   void writeStreamPage(IPC::sharedPage & page, const std::string & name, bool processControlled) {
     JSON::Value conf;
@@ -1452,6 +1552,7 @@ int main() {
   testUnconstrainedRamp(config);
   testSupervisor(config);
   testDisconnectKeepsReplacementClaim(config);
+  testProcessReaderHold(config);
   if (failures) {
     std::cerr << failures << " failure(s)" << std::endl;
     return 1;

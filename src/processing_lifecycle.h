@@ -195,8 +195,8 @@ namespace Mist {
   }
 
   /// Whether a process-controlled buffer that waits for its readers after source EOF counts this
-  /// tick as activity: a recorder whose read position or selection changed within the hold
-  /// tracker's stale window (BUFFER_HOLD_STALE_MS) is still making progress. Without one, the
+  /// tick as activity: a holding reader (a recorder or a consequential process) that the hold
+  /// tracker does not consider stale (BUFFER_HOLD_STALE_MS) is still making progress. Without one, the
   /// inactivity timeout runs from the last data, as for any buffer.
   inline bool processingReaderKeepsBufferAlive(bool processControlledRealtime, ProcessingSourceEofAction eofAction,
                                                bool progressingReader) {

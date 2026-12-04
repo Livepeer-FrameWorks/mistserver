@@ -37,7 +37,7 @@ namespace Mist {
       bool regularSlow = false;
       bool nodeSlow = false;
       bool nodeHold = false;
-      /// The feed already leads its slowest holding recorder by nearly the
+      /// The feed already leads its slowest holding reader by nearly the
       /// whole buffer window; going faster only widens the gap.
       bool consumerHold = false;
       bool freshVoteRound = false;

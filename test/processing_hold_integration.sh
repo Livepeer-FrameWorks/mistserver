@@ -166,7 +166,7 @@ dst, rate, log, stall, wait = sys.argv[1], int(sys.argv[2]), sys.argv[3], float(
 deadline = time.monotonic() + 120
 while wait and time.monotonic() < deadline:
     with open(log, errors='replace') as f:
-        if 'Processing feed paused: source leads the slowest recorder' in f.read():
+        if 'Processing feed paused: source leads the slowest reader' in f.read():
             break
     time.sleep(0.1)
 time.sleep(stall)
@@ -205,7 +205,7 @@ if grep -h 'data wait timeout' "$work"/*.log; then
   echo "a processing reader gave up waiting for data the paused feed withheld" >&2
   exit 1
 fi
-if ! grep -q 'Processing feed paused: source leads the slowest recorder' "$work/input.log"; then
+if ! grep -q 'Processing feed paused: source leads the slowest reader' "$work/input.log"; then
   echo "slow sink never exercised the recording buffer hold" >&2
   exit 1
 fi

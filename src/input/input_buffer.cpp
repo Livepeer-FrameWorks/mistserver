@@ -388,7 +388,7 @@ namespace Mist{
       if (fragments.getValidCount() < 5){return false;}
       // ensure we have each fragment buffered for at least the whole bufferTime
       if ((M.getLastms(tid) - M.getFirstms(tid)) < bufferTime){return false;}
-      // A process-controlled recorder still needs this key: the feed waits for it instead.
+      // A holding reader of a processing stream still needs this key: the feed waits for it instead.
       uint64_t minHeldKey = 0;
       bool held = processControlledRealtime && bufferHolds.held(tid, minHeldKey);
       if (!keyRemovalAllowed(keys.getFirstValid(), held, minHeldKey)) { return false; }
@@ -729,6 +729,7 @@ namespace Mist{
         continue;
       }
       page.master = false;
+      procStateUpdateMs[pid] = cur.lastUpdateMs;
 
       bool stale = !cur.lastUpdateMs || now < cur.lastUpdateMs || now - cur.lastUpdateMs > 5000;
       bool contractReady = cur.phase >= PRC_PHASE_STARTUP && cur.recommendedFeedQ16_16;
@@ -983,6 +984,34 @@ namespace Mist{
     for (std::map<std::string, pid_t>::iterator it = runningProcs.begin(); it != runningProcs.end(); it++){
       generatePids.insert(it->second);
     }
+    // The feed rate already waits for every process that is not inconsequential; their readers
+    // hold the buffer like a recorder does (see userOnActive).
+    consequentialProcessPids.clear();
+    for (std::map<std::string, bool>::iterator it = processInconsequential.begin(); it != processInconsequential.end();) {
+      if (!runningProcs.count(it->first)) {
+        processInconsequential.erase(it++);
+      } else {
+        ++it;
+      }
+    }
+    for (std::map<std::string, pid_t>::const_iterator it = runningProcs.begin(); it != runningProcs.end(); ++it) {
+      if (!it->second) { continue; }
+      std::map<std::string, bool>::iterator known = processInconsequential.find(it->first);
+      if (known == processInconsequential.end()) {
+        const JSON::Value args = JSON::fromString(it->first);
+        known = processInconsequential
+                  .insert(std::make_pair(it->first, args.isMember("inconsequential") && args["inconsequential"].asBool()))
+                  .first;
+      }
+      if (!known->second) { consequentialProcessPids.insert(it->second); }
+    }
+    for (std::map<pid_t, uint64_t>::iterator it = procStateUpdateMs.begin(); it != procStateUpdateMs.end();) {
+      if (!generatePids.count(it->first)) {
+        procStateUpdateMs.erase(it++);
+      } else {
+        ++it;
+      }
+    }
     hasPush = false;
   }
   void InputBuffer::userOnActive(size_t id){
@@ -1041,7 +1070,11 @@ namespace Mist{
         ++waitingReaderUsers;
       }
     }
-    if (processControlledRealtime && (users.getStatus(id) & COMM_STATUS_HOLDBUFFER) && !(users.getStatus(id) & COMM_STATUS_SOURCE)) {
+    // A consequential process is a stage of the processing pipeline, as a recorder is its end: the
+    // feed waits for its reader and the buffer keeps what it has not read yet. Left out, a process
+    // slower than real time falls behind the start of the buffer and stops at its dead point.
+    if (processControlledRealtime && !(users.getStatus(id) & COMM_STATUS_SOURCE) && users.getTrack(id) != INVALID_TRACK_ID &&
+        ((users.getStatus(id) & COMM_STATUS_HOLDBUFFER) || consequentialProcessPids.count(users.getPid(id)))) {
       bufferHolds.observe(id, users.getPid(id), users.getTrack(id), users.getKeyNum(id), Util::bootMS());
     }
   }
@@ -1286,9 +1319,39 @@ namespace Mist{
       (!processOverrideResolved || consumerLag.held() || processingAdmissionPending(processOverride));
   }
 
-  /// How far the source leads the slowest HOLDBUFFER recorder (see holdingReadersLeadMs).
+  /// How far the source leads the slowest holding reader (see holdingReadersLeadMs).
   uint64_t InputBuffer::holdingReaderLeadMs(uint64_t & targetDurationMs) const {
     return holdingReadersLeadMs(M, bufferHolds.positions(), targetDurationMs);
+  }
+
+  /// Ends the scan of the holding readers and pauses or resumes the feed of a processing stream
+  /// for the slowest of them.
+  void InputBuffer::updateBufferHolds() {
+    const uint64_t now = Util::bootMS();
+    for (const size_t track : bufferHolds.observedTracks()) {
+      if (M.trackLoaded(track)) { bufferHolds.trackData(track, M.getLastms(track), now); }
+      std::map<size_t, pid_t>::const_iterator producer = processTrackProducers.find(track);
+      if (producer != processTrackProducers.end()) { bufferHolds.trackProducer(track, producer->second); }
+    }
+    for (std::map<pid_t, uint64_t>::const_iterator it = procStateUpdateMs.begin(); it != procStateUpdateMs.end(); ++it) {
+      if (consequentialProcessPids.count(it->first)) { bufferHolds.readerAlive(it->first, it->second); }
+    }
+    bufferHolds.endScan(now);
+    if (!processControlledRealtime) {
+      consumerLag.reset();
+      return;
+    }
+    uint64_t targetDurationMs = 0;
+    uint64_t lead = holdingReaderLeadMs(targetDurationMs);
+    bool wasHeld = consumerLag.held();
+    uint64_t threshold = bufferHolds.heldTracks().size() ? consumerHoldThreshold(bufferTime, targetDurationMs) : 0;
+    if (consumerLag.update(lead, threshold) != wasHeld) {
+      INFO_MSG("Processing feed %s: source leads the slowest reader by %" PRIu64 "ms (hold at %" PRIu64 "ms)",
+               wasHeld ? "resumed" : "paused", lead, threshold);
+    }
+    // A feed paused for a holding reader brings no new data, but the stream is busy, not idle.
+    // A reader that stops progressing stops holding after BUFFER_HOLD_STALE_MS.
+    if (consumerLag.held()) { activityCounter = Util::bootSecs(); }
   }
 
   void InputBuffer::userLeadOut() {
@@ -1326,29 +1389,22 @@ namespace Mist{
     }
     if (hasPush) { everHadPush = true; }
 
-    bufferHolds.endScan(Util::bootMS());
-    if (processControlledRealtime) {
-      uint64_t targetDurationMs = 0;
-      uint64_t lead = holdingReaderLeadMs(targetDurationMs);
-      bool wasHeld = consumerLag.held();
-      uint64_t threshold = bufferHolds.heldTracks().size() ? consumerHoldThreshold(bufferTime, targetDurationMs) : 0;
-      if (consumerLag.update(lead, threshold) != wasHeld) {
-        INFO_MSG("Processing feed %s: source leads the slowest recorder by %" PRIu64 "ms (hold at %" PRIu64 "ms)",
-                 wasHeld ? "resumed" : "paused", lead, threshold);
-      }
-      // A feed paused for a holding recorder brings no new data, but the stream is busy, not idle.
-      // A recorder whose position stops moving stops holding after BUFFER_HOLD_STALE_MS.
-      if (consumerLag.held()) { activityCounter = Util::bootSecs(); }
-    } else {
-      consumerLag.reset();
-    }
+    updateBufferHolds();
     publishFeedPaused();
 
     ProcessingSourceEofAction eofAction = processingSourceEofAction(config->is_active, hasPush, everHadPush, resumeMode,
                                                                     processControlledRealtime, hasProcessDrainConsumers());
-    // After source EOF no data arrives any more, so a recorder still playing out the buffer is
-    // its only activity. A recorder that stopped progressing for the stale window no longer counts.
-    if (processingReaderKeepsBufferAlive(processControlledRealtime, eofAction, !bufferHolds.positions().empty())) {
+    // After source EOF no data arrives any more, so a holding reader still playing out the buffer
+    // is its only activity. A reader the hold tracker found stale no longer counts, and neither
+    // does a process that read everything: it is finishing up, not playing out the buffer.
+    bool progressingReader = false;
+    for (const BufferHoldTracker::Position & p : bufferHolds.positions()) {
+      if (!BufferHoldTracker::atLivePoint(p.keyNum) || !consequentialProcessPids.count((pid_t)p.reader)) {
+        progressingReader = true;
+        break;
+      }
+    }
+    if (processingReaderKeepsBufferAlive(processControlledRealtime, eofAction, progressingReader)) {
       activityCounter = Util::bootSecs();
     }
     if (eofAction != PROCESSING_EOF_NONE) {

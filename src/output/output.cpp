@@ -3383,9 +3383,13 @@ namespace Mist{
       return 1;
     }
 
+    // In a processing stream, a reader that waited at the live point marked its key that way; reading
+    // data again it has a position, which the buffer's hold needs at once: a slow reader would
+    // otherwise look caught up until its next 5 s boundary.
+    const size_t readerKey = processControlled ? userSelect[nxt.tid].getKeyNum() : 0;
     //Update keynum only when the second flips over in the timestamp
     //We do this because DTSC::Keys is pretty CPU-heavy
-    if (nxt.time / 5000 < nextTime/5000){
+    if (nxt.time / 5000 < nextTime / 5000 || readerKey == std::string::npos || readerKey == 0xFFFFFFFFull) {
       uint32_t thisKey = M.getKeyNumForTime(nxt.tid, nxt.time);
       userSelect[nxt.tid].setKeyNum(thisKey);
     }

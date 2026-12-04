@@ -107,6 +107,106 @@ int main() {
   scan(stale, 3, 1, 6, 10002 + BUFFER_HOLD_STALE_MS);
   if (!stale.held(1, minKey) || minKey != 6) { return fail("a stale reader that moves again must hold again"); }
 
+  // Progress, not only a moving key, keeps a hold fresh. A recorder gated on a slow rendition
+  // moves its source key once per produced keyframe; while that rendition grows it keeps holding.
+  {
+    const size_t sourceTrack = 0, renditionTrack = 2;
+    const uint64_t recorder = 500;
+    BufferHoldTracker gated;
+    uint64_t renditionLast = 1000;
+    const auto scanGated = [&](uint64_t now, uint64_t sourceKey) {
+      gated.beginScan();
+      gated.observe(1, recorder, sourceTrack, sourceKey, now);
+      gated.observe(2, recorder, renditionTrack, 0, now);
+      gated.trackData(sourceTrack, 120000, now);
+      gated.trackData(renditionTrack, renditionLast, now);
+      gated.endScan(now);
+    };
+    for (uint64_t now = 10000; now <= 130000; now += 1000) {
+      renditionLast += 40;
+      scanGated(now, 4);
+    }
+    if (!gated.held(sourceTrack, minKey) || minKey != 4) {
+      return fail("a recorder whose key is stuck for 120 s while a held rendition grows must keep holding");
+    }
+    // Nothing grows any more: the hold goes stale once the window passed.
+    scanGated(130000 + BUFFER_HOLD_STALE_MS, 4);
+    if (!gated.held(sourceTrack, minKey)) { return fail("a hold within the stale bound must stay"); }
+    scanGated(130000 + BUFFER_HOLD_STALE_MS + 1000, 4);
+    if (gated.held(sourceTrack, minKey) || gated.positions().size()) {
+      return fail("a recorder that saw no progress for 61 s must release the buffer");
+    }
+    // Data reaching its tracks does not restore a stale reader: a stuck recorder would otherwise
+    // pin the buffer again every time the feed resumed for the other readers.
+    renditionLast += 40;
+    scanGated(130000 + BUFFER_HOLD_STALE_MS + 2000, 4);
+    if (gated.held(sourceTrack, minKey)) { return fail("track data must not restore a stale reader"); }
+    scanGated(130000 + BUFFER_HOLD_STALE_MS + 3000, 5);
+    if (!gated.held(sourceTrack, minKey) || minKey != 5) { return fail("a stale reader that moves must hold again"); }
+  }
+
+  // A process that publishes its state is alive, also while its key does not move (a slow
+  // transcode of a long GOP). One that stops publishing goes stale like any reader.
+  {
+    BufferHoldTracker procs;
+    const auto scanProc = [&](uint64_t now, uint64_t aliveMs) {
+      procs.beginScan();
+      procs.observe(4, 700, 0, 9, now);
+      if (aliveMs) { procs.readerAlive(700, aliveMs); }
+      procs.trackData(0, 50000, now);
+      procs.endScan(now);
+    };
+    for (uint64_t now = 10000; now <= 200000; now += 1000) { scanProc(now, now - 500); }
+    if (!procs.held(0, minKey) || minKey != 9) { return fail("a process publishing its state must keep holding"); }
+    scanProc(199500 + BUFFER_HOLD_STALE_MS, 0);
+    if (!procs.held(0, minKey)) { return fail("a process hold within the stale bound must stay"); }
+    scanProc(199501 + BUFFER_HOLD_STALE_MS, 0);
+    if (procs.held(0, minKey)) { return fail("a process that stopped publishing must release the buffer"); }
+    scanProc(202000 + BUFFER_HOLD_STALE_MS, 202000 + BUFFER_HOLD_STALE_MS);
+    if (!procs.held(0, minKey)) { return fail("a process that publishes again must hold again"); }
+  }
+
+  // A producer that returns whole segments adds data less often than the stale window. While it
+  // still holds source keys it has not processed, the recorder waiting for its rendition keeps
+  // holding; once the producer caught up with the source, a stuck recorder goes stale.
+  {
+    const size_t sourceTrack = 0, renditionTrack = 2;
+    const uint64_t recorder = 500, producer = 600;
+    BufferHoldTracker segments;
+    uint64_t producerKey = 7;
+    const auto scanSegments = [&](uint64_t now) {
+      segments.beginScan();
+      segments.observe(1, recorder, sourceTrack, 3, now);
+      segments.observe(2, recorder, renditionTrack, 0, now);
+      segments.observe(3, producer, sourceTrack, producerKey, now);
+      segments.trackData(sourceTrack, 200000, now);
+      segments.trackData(renditionTrack, 6000, now);
+      segments.trackProducer(renditionTrack, producer);
+      segments.readerAlive(producer, now);
+      segments.endScan(now);
+    };
+    for (uint64_t now = 10000; now <= 200000; now += 1000) { scanSegments(now); }
+    if (!segments.held(sourceTrack, minKey) || minKey != 3) {
+      return fail("a recorder waiting 190 s on a producer that still has input must keep holding");
+    }
+    // The producer read everything there is: the recorder no longer waits on it.
+    producerKey = (uint64_t)std::string::npos;
+    scanSegments(201000);
+    scanSegments(200000 + BUFFER_HOLD_STALE_MS);
+    if (!segments.held(sourceTrack, minKey) || minKey != 3) {
+      return fail("a recorder hold within the stale bound must stay");
+    }
+    scanSegments(200001 + BUFFER_HOLD_STALE_MS);
+    if (segments.held(sourceTrack, minKey)) {
+      return fail("a recorder whose producer is idle at the live point must go stale");
+    }
+    producerKey = 9;
+    scanSegments(202000 + BUFFER_HOLD_STALE_MS);
+    if (!segments.held(sourceTrack, minKey) || minKey != 9) {
+      return fail("a working producer must not restore a stale recorder");
+    }
+  }
+
   // A recorder waiting at the live point of a rendition is waiting on its
   // producer: its lead is the smallest over its tracks, so it does not pause
   // the feed that producer needs. A recorder behind on every track does.

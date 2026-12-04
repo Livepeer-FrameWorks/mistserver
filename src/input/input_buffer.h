@@ -77,6 +77,7 @@ namespace Mist{
     void publishProcessGraph(const ProcessGraph & graph, const std::set<size_t> & readyTracks);
     void publishFeedPaused();
     uint64_t holdingReaderLeadMs(uint64_t & targetDurationMs) const;
+    void updateBufferHolds();
     // This is used for an ugly fix to prevent metadata from disappearing in some cases.
     std::map<size_t, std::string> initData;
 
@@ -160,11 +161,18 @@ namespace Mist{
     // can attach them to RECORDING_END.
     ProcessStreamState speedStats;
 
-    // Process-controlled streams only: recorders mark their reads HOLDBUFFER,
-    // eviction stops at their lowest unconsumed key, and the feed pauses while
-    // it leads them by nearly the whole buffer window.
+    // Process-controlled streams only: recorders mark their reads HOLDBUFFER and
+    // the readers of consequential processes hold the same way; eviction stops
+    // at their lowest unconsumed key, and the feed pauses while it leads them by
+    // nearly the whole buffer window.
     BufferHoldTracker bufferHolds;
     ConsumerLagHold consumerLag;
+    // The pids of the running processes that are not inconsequential, rebuilt every user scan.
+    std::set<pid_t> consequentialProcessPids;
+    // Whether each configured process (its runningProcs key) is inconsequential.
+    std::map<std::string, bool> processInconsequential;
+    // The lastUpdateMs of the latest ProcState snapshot read per process pid.
+    std::map<pid_t, uint64_t> procStateUpdateMs;
 
     std::set<size_t> generatePids;
     std::map<size_t, size_t> sourceUsers;
