@@ -66,6 +66,10 @@ namespace {
   // segment is answered without the odd/even response delays.
   uint64_t sessionSetupMs = 0;
   uint64_t sessionWorkMs = 50;
+  // With LIVEPEER_STUB_RESPONSE_DELAY_MS set, every segment is answered that long after its
+  // upload arrived instead of after the odd/even response delays: a gateway whose transcodes are
+  // slower than real time.
+  uint64_t responseDelayMs = 0;
   // With LIVEPEER_STUB_UPLOAD_FILE set, the first upload that a stub sharing that path gets is
   // saved there, so the test can check which tracks are sent.
   const char *uploadFile = 0;
@@ -320,7 +324,12 @@ namespace {
     // Return odd segments first. The processor must serialize insertion by
     // segment number even when parallel broadcaster responses complete out of
     // order. Slow even responses also exercise external backpressure.
-    if (!sessionSetupMs) { usleep(segment % 2 ? 100000 : 1800000); }
+    if (responseDelayMs) {
+      const uint64_t answerAt = monotonicMs() + responseDelayMs;
+      while (active && monotonicMs() < answerAt) { usleep(100000); }
+    } else if (!sessionSetupMs) {
+      usleep(segment % 2 ? 100000 : 1800000);
+    }
     if (fileExists(holdFile)) {
       const time_t heldFrom = time(0);
       while (fileExists(holdFile) && active) { usleep(100000); }
@@ -386,6 +395,8 @@ int main(int argc, char **argv) {
   if (sessionSetupEnv) { sessionSetupMs = strtoull(sessionSetupEnv, 0, 10); }
   const char *sessionWorkEnv = getenv("LIVEPEER_STUB_SESSION_WORK_MS");
   if (sessionWorkEnv && *sessionWorkEnv) { sessionWorkMs = strtoull(sessionWorkEnv, 0, 10); }
+  const char *responseDelayEnv = getenv("LIVEPEER_STUB_RESPONSE_DELAY_MS");
+  if (responseDelayEnv && *responseDelayEnv) { responseDelayMs = strtoull(responseDelayEnv, 0, 10); }
   const char *refuseWarmupEnv = getenv("LIVEPEER_STUB_REFUSE_WARMUP");
   refuseWarmup = refuseWarmupEnv && !strcmp(refuseWarmupEnv, "1");
   const char *altFileEnv = getenv("LIVEPEER_STUB_ALT_FILE");

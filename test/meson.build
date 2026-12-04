@@ -608,6 +608,14 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('Processing recordings whose buffer stops mid-drain report a lost buffer', processingdraintest,
            args: processingdrainargs, env: {'MIST_DRAIN_MODE': 'buffer-killed'},
            suite: 'Processing', timeout: 300, is_parallel: false)
+      processingslowargs = processingdrainargs + [exec_tgts.get('MistProcLivepeer'), livepeerstub,
+                                                  exec_tgts.get('MistProcAV')]
+      test('A processing feed waits for a Livepeer producer at 0.05x and the recording holds every track',
+           processingdraintest, args: processingslowargs, env: {'MIST_DRAIN_MODE': 'slow-producer'},
+           suite: 'Processing', timeout: 4800, is_parallel: false)
+      test('A processing feed waits for ProcAV rungs slower than real time and the recording holds every track',
+           processingdraintest, args: processingslowargs, env: {'MIST_DRAIN_MODE': 'slow-rungs'},
+           suite: 'Processing', timeout: 2400, is_parallel: false)
       test('Processing recordings of a very short source keep audio that starts after video', processingdraintest,
            args: processingdrainargs, env: {'MIST_DRAIN_MODE': 'late-audio'},
            suite: 'Processing', timeout: 120, is_parallel: false)

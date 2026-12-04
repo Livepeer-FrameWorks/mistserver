@@ -21,10 +21,23 @@
 #   after-drain     the one-frame source, recorded only once its buffer signalled
 #                   drain; the recorder reads that buffer instead of starting a new
 #                   input, and records both tracks.
+#   slow-producer   a 120 s source transcoded by Livepeer through a gateway that
+#                   answers at about 0.05x real time (MIST_DRAIN_PRODUCER_SPEED);
+#                   the feed pauses for the producer instead of evicting what it
+#                   has not read, and the recording holds every source and
+#                   rendition track end to end while the source pages in shared
+#                   memory stay within the buffer window and half of it again,
+#                   plus the one live data page eviction cannot split.
+#   slow-rungs      a 90 s 720p source transcoded by two ProcAV rungs with the
+#                   x264 placebo preset and one decode and one encode thread
+#                   each, slower than real time on any host; same expectations,
+#                   in a 20 s buffer window.
+# The last two need the optional trailing arguments MistProcLivepeer, the
+# Livepeer broadcaster stub and MistProcAV.
 set -eu
 
-if [ "$#" -ne 11 ]; then
-  echo "usage: $0 ffmpeg ffprobe MistController MistInMP4 MistInEBML MistInBuffer MistProcThumbs MistOutEBML MistUtilNuke timeout python3" >&2
+if [ "$#" -ne 11 ] && [ "$#" -ne 14 ]; then
+  echo "usage: $0 ffmpeg ffprobe MistController MistInMP4 MistInEBML MistInBuffer MistProcThumbs MistOutEBML MistUtilNuke timeout python3 [MistProcLivepeer broadcaster-stub MistProcAV]" >&2
   exit 2
 fi
 if [ "${MIST_RUN_MEDIA_TESTS:-}" != "1" ]; then
@@ -43,6 +56,9 @@ output_ebml=$8
 util_nuke=$9
 timeout_program=${10}
 python=${11}
+process_livepeer=${12:-}
+broadcaster_stub=${13:-}
+process_av=${14:-}
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 trigger_handler="$script_dir/capture_trigger.sh"
 for program in "$ffmpeg" "$ffprobe" "$controller" "$input_mp4" "$input_ebml" "$input_buffer" "$process_thumbs" \
@@ -58,15 +74,32 @@ if ! "$ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q 'libx264'; then
 fi
 
 mode=${MIST_DRAIN_MODE:-empty-original}
+# The buffer window (the stream's DVR setting) of the slow producer modes, in ms.
+buffer_window=50000
 case "$mode" in
   empty-original) source_duration=20 ;;
   slow-sink) source_duration=90 ;;
   stuck-sink) source_duration=20 ;;
   buffer-killed) source_duration=60 ;;
   late-audio | one-frame | after-drain) source_duration=2 ;;
+  slow-producer) source_duration=${MIST_DRAIN_SOURCE_DURATION:-120} ;;
+  slow-rungs)
+    source_duration=${MIST_DRAIN_SOURCE_DURATION:-90}
+    buffer_window=20000
+    ;;
   *)
     echo "unknown MIST_DRAIN_MODE $mode" >&2
     exit 2
+    ;;
+esac
+case "$mode" in
+  slow-producer | slow-rungs)
+    for program in "$process_livepeer" "$broadcaster_stub" "$process_av"; do
+      if [ -z "$program" ] || [ ! -x "$program" ]; then
+        echo "mode $mode needs MistProcLivepeer, the broadcaster stub and MistProcAV" >&2
+        exit 77
+      fi
+    done
     ;;
 esac
 
@@ -81,6 +114,8 @@ controller_pid=
 input_pid=
 sink_pid=
 reader_pid=
+stub_pid=
+sampler_pid=
 
 cleanup() {
   status=$?
@@ -90,11 +125,15 @@ cleanup() {
     for log in "$work"/*.log; do
       if [ -f "$log" ]; then
         echo "Log: $log" >&2
-        grep -E 'Recording header|Waiting for processing|exit reason|Erasing|no activity|Processing feed|signal|FAIL|WARN' \
+        grep -E 'Recording header|Waiting for processing|exit reason|Erasing|no activity|Processing feed|signal|FAIL|WARN|dead point|SHM_LOST' \
           "$log" | tail -40 >&2 || true
         tail -30 "$log" >&2
       fi
     done
+  fi
+  if [ -n "$sampler_pid" ]; then
+    kill -TERM "$sampler_pid" >/dev/null 2>&1 || true
+    wait "$sampler_pid" >/dev/null 2>&1 || true
   fi
   if [ -n "$sink_pid" ]; then kill -KILL "$sink_pid" >/dev/null 2>&1 || true; fi
   if [ -n "$reader_pid" ]; then
@@ -111,6 +150,10 @@ cleanup() {
   if [ -n "$controller_pid" ]; then
     kill -INT "$controller_pid" >/dev/null 2>&1 || true
     wait "$controller_pid" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$stub_pid" ]; then
+    kill -TERM "$stub_pid" >/dev/null 2>&1 || true
+    wait "$stub_pid" >/dev/null 2>&1 || true
   fi
   rm -rf -- "/tmp/mist_thumbs/$stream"
   if [ "${MIST_KEEP_TEST_ARTIFACTS:-}" = "1" ]; then
@@ -143,10 +186,28 @@ logged() { grep -qE -- "$2" "$1" 2>/dev/null; }
 exited() { ! kill -0 "$1" 2>/dev/null; }
 
 media="$work/media.mp4"
+# The slow producer modes use a 4 Mbit/s source: live data pages flip every 8 MiB, which then holds
+# about 16 s, fine enough to tell a bounded buffer from one that keeps the whole source.
+source_size=320x180
+source_rate="-b:v 400k"
+gop=50
+case "$mode" in
+  slow-producer)
+    # The broadcaster stub takes 320x180 segments only; filler data makes up the bitrate.
+    source_rate="-b:v 4M -minrate 4M -maxrate 4M -bufsize 4M -x264-params nal-hrd=cbr"
+    # One-second keyframes make one-second Livepeer segments.
+    gop=25
+    ;;
+  slow-rungs)
+    source_size=1280x720
+    source_rate="-b:v 4M -minrate 4M -maxrate 4M -bufsize 4M -x264-params nal-hrd=cbr"
+    ;;
+esac
+# shellcheck disable=SC2086 # source_rate holds several options.
 "$ffmpeg" -hide_banner -loglevel error -y \
-  -f lavfi -i testsrc2=size=320x180:rate=25:duration="$source_duration" \
+  -f lavfi -i testsrc2=size="$source_size":rate=25:duration="$source_duration" \
   -f lavfi -i sine=frequency=997:sample_rate=48000:duration="$source_duration" \
-  -c:v libx264 -pix_fmt yuv420p -preset veryfast -b:v 400k -g 50 -keyint_min 50 -bf 0 -sc_threshold 0 \
+  -c:v libx264 -pix_fmt yuv420p -preset veryfast $source_rate -g "$gop" -keyint_min "$gop" -bf 0 -sc_threshold 0 \
   -c:a aac -b:a 96k -movflags +faststart "$media"
 input_program=$input_mp4
 source_media=$media
@@ -200,10 +261,32 @@ source_bytes=$(wc -c <"$media" | tr -d ' ')
 source_packets=$("$ffprobe" -v error -select_streams v:0 -count_packets \
   -show_entries stream=nb_read_packets -of default=nw=1:nk=1 "$media")
 
-port=$(python3 "$(dirname "$0")/test_ports.py" 1 $$)
+port=$(python3 "$(dirname "$0")/test_ports.py" 2 $$)
+stream_options=
+processes="{\"process\":\"Thumbs\",\"track_select\":\"video=maxbps\",\"inconsequential\":true,\"thumb_width\":80,\"thumb_height\":80,\"grid_cols\":3,\"grid_rows\":2,\"jpeg_quality\":80,\"interval\":2000,\"source_mask\":4,\"target_mask\":3,\"restart_type\":\"fixed\"}"
+case "$mode" in
+  slow-producer)
+    # The gateway answers every one-second segment after this delay. Two segments are in flight
+    # at a time, so it transcodes at MIST_DRAIN_PRODUCER_SPEED times real time.
+    producer_speed=${MIST_DRAIN_PRODUCER_SPEED:-0.05}
+    LIVEPEER_STUB_RESPONSE_DELAY_MS=$(awk -v s="$producer_speed" 'BEGIN { printf "%d", 2000 / s }')
+    export LIVEPEER_STUB_RESPONSE_DELAY_MS
+    stub_port=$((port + 1))
+    "$broadcaster_stub" "$stub_port" >"$work/broadcaster.log" 2>&1 &
+    stub_pid=$!
+    wait_for 10 "the loopback Livepeer broadcaster" logged "$work/broadcaster.log" '^ready$'
+    stream_options=",\"DVR\":$buffer_window"
+    processes="{\"process\":\"Livepeer\",\"hardcoded_broadcasters\":\"http://127.0.0.1:$stub_port\",\"workload\":\"vod\",\"deadline_ms\":600000,\"target_profiles\":[{\"name\":\"audit\",\"bitrate\":4000000,\"width\":320,\"height\":180,\"fps\":25,\"gop\":\"1.0\"}],\"target_mask\":3,\"restart_type\":\"disabled\"}"
+    ;;
+  slow-rungs)
+    stream_options=",\"DVR\":$buffer_window"
+    rung="\"process\":\"AV\",\"x-LSP-kind\":\"video\",\"codec\":\"H264\",\"accel\":\"sw\",\"preset\":\"placebo\",\"gopsize\":50,\"decode_threads\":1,\"encode_threads\":1,\"track_select\":\"video=H264&audio=none\",\"target_mask\":3,\"restart_type\":\"disabled\""
+    processes="{$rung,\"resolution\":\"x720\",\"bitrate\":3000000},{$rung,\"resolution\":\"x540\",\"bitrate\":2000000}"
+    ;;
+esac
 config="$work/config.json"
 printf '%s\n' \
-  "{\"account\":{\"test\":{\"password\":\"098f6bcd4621d373cade4e832627b4f6\"}},\"auto_push\":null,\"bandwidth\":{\"exceptions\":[\"::1\",\"127.0.0.0/8\"]},\"config\":{\"accesslog\":\"LOG\",\"controller\":{\"interface\":\"127.0.0.1\",\"port\":$port,\"username\":null},\"debug\":4,\"defaultStream\":null,\"prometheus\":\"\",\"protocols\":[],\"serverid\":null,\"sessionInputMode\":15,\"sessionOutputMode\":15,\"sessionStreamInfoMode\":1,\"sessionUnspecifiedMode\":0,\"sessionViewerMode\":14,\"tknMode\":15,\"triggers\":{\"RECORDING_END\":[{\"handler\":\"$trigger_handler\",\"sync\":false,\"streams\":[\"$stream\"]}]},\"trustedproxy\":[]},\"extwriters\":null,\"jwks\":null,\"push_settings\":{\"maxspeed\":0,\"wait\":3},\"streamkeys\":null,\"streams\":{\"$stream\":{\"name\":\"$stream\",\"source\":\"$source_media\",\"process_controlled_realtime\":true,\"processes\":[{\"process\":\"Thumbs\",\"track_select\":\"video=maxbps\",\"inconsequential\":true,\"thumb_width\":80,\"thumb_height\":80,\"grid_cols\":3,\"grid_rows\":2,\"jpeg_quality\":80,\"interval\":2000,\"source_mask\":4,\"target_mask\":3,\"restart_type\":\"fixed\"}]}},\"variables\":null}" \
+  "{\"account\":{\"test\":{\"password\":\"098f6bcd4621d373cade4e832627b4f6\"}},\"auto_push\":null,\"bandwidth\":{\"exceptions\":[\"::1\",\"127.0.0.0/8\"]},\"config\":{\"accesslog\":\"LOG\",\"controller\":{\"interface\":\"127.0.0.1\",\"port\":$port,\"username\":null},\"debug\":4,\"defaultStream\":null,\"prometheus\":\"\",\"protocols\":[],\"serverid\":null,\"sessionInputMode\":15,\"sessionOutputMode\":15,\"sessionStreamInfoMode\":1,\"sessionUnspecifiedMode\":0,\"sessionViewerMode\":14,\"tknMode\":15,\"triggers\":{\"RECORDING_END\":[{\"handler\":\"$trigger_handler\",\"sync\":false,\"streams\":[\"$stream\"]}]},\"trustedproxy\":[]},\"extwriters\":null,\"jwks\":null,\"push_settings\":{\"maxspeed\":0,\"wait\":3},\"streamkeys\":null,\"streams\":{\"$stream\":{\"name\":\"$stream\",\"source\":\"$source_media\",\"process_controlled_realtime\":true$stream_options,\"processes\":[$processes]}},\"variables\":null}" \
   >"$config"
 
 TMP="$ipc_root" MIST_CONTROL=1 "$controller" -c "$config" -C r -L "$work/controller.log" &
@@ -288,6 +371,37 @@ case "$mode" in
       exit 1
     fi
     ;;
+  slow-producer | slow-rungs)
+    # Samples what the source tracks (the input's first two, video and audio) keep in shared
+    # memory, where Linux shows it; elsewhere the bound is not checked.
+    if [ -d /dev/shm ]; then
+      (
+        peak=0
+        while :; do
+          used=$(du -ck /dev/shm/MstData"$stream"@0_* /dev/shm/MstData"$stream"@1_* 2>/dev/null | awk 'END { print $1 + 0 }')
+          if [ "$used" -gt "$peak" ]; then
+            peak=$used
+            echo "$peak" >"$work/shm-peak"
+          fi
+          sleep 1
+        done
+      ) &
+      sampler_pid=$!
+    fi
+    if [ "$mode" = "slow-producer" ]; then
+      # Inserting segments in order keeps Livepeer a little below the nominal speed.
+      recording_timeout=$(awk -v d="$source_duration" -v s="$producer_speed" 'BEGIN { printf "%d", 1.5 * d / s + 600 }')
+    else
+      recording_timeout=1800
+    fi
+    "$timeout_program" "$recording_timeout" env TMP="$ipc_root" MIST_CONTROL=1 "$output_ebml" --debug 4 -s "$stream" \
+      "$recording?video=all&audio=all" >"$work/output.log" 2>&1 || true
+    if [ -n "$sampler_pid" ]; then
+      kill -TERM "$sampler_pid" >/dev/null 2>&1 || true
+      wait "$sampler_pid" >/dev/null 2>&1 || true
+      sampler_pid=
+    fi
+    ;;
 esac
 elapsed=$(($(date +%s) - start_time))
 
@@ -345,6 +459,70 @@ case "$mode" in
     if [ "$mode" = "after-drain" ] && [ "$elapsed" -ge 30 ]; then
       echo "the recording of the draining buffer took ${elapsed}s" >&2
       exit 1
+    fi
+    ;;
+  slow-producer | slow-rungs)
+    if ! grep -q 'Processing feed paused:' "$work/input.log"; then
+      echo "the feed never paused for its slow producer" >&2
+      exit 1
+    fi
+    if grep -l 'SHM_LOST' "$work"/*.log >&2; then
+      echo "a reader lost the buffer under it" >&2
+      exit 1
+    fi
+    # Every track of the recording covers the whole source, to within one keyframe interval.
+    source_video_last=$("$ffprobe" -v error -select_streams v:0 -show_entries packet=pts_time -of csv=p=0 "$media" |
+      sort -n | tail -1)
+    source_audio_last=$("$ffprobe" -v error -select_streams a:0 -show_entries packet=pts_time -of csv=p=0 "$media" |
+      sort -n | tail -1)
+    "$ffprobe" -v error -show_entries stream=index,codec_type -of csv=p=0 "$recording" >"$work/recording-streams"
+    "$ffprobe" -v error -show_entries packet=stream_index,pts_time -of csv=p=0 "$recording" >"$work/recording-packets"
+    spans=$(awk -F, -v gop="$gop" -v vlast="$source_video_last" -v alast="$source_audio_last" '
+      NR == FNR { type[$1] = $2; next }
+      $2 != "N/A" {
+        if (!($1 in first) || $2 < first[$1]) { first[$1] = $2 }
+        if (!($1 in last) || $2 > last[$1]) { last[$1] = $2 }
+      }
+      END {
+        tolerance = gop / 25
+        for (i in type) {
+          if (type[i] == "video") { videos++ } else if (type[i] == "audio") { audios++ }
+          end = type[i] == "audio" ? alast : vlast
+          if (!(i in first)) { printf "track %s (%s) has no packets\n", i, type[i]; bad = 1; continue }
+          if (first[i] > tolerance || last[i] < end - tolerance) {
+            printf "track %s (%s) spans %.3f..%.3f s of a source ending at %.3f s\n", i, type[i], first[i], last[i], end
+            bad = 1
+          }
+        }
+        printf "videos=%d audios=%d\n", videos, audios
+        exit bad
+      }' "$work/recording-streams" "$work/recording-packets") || {
+      echo "$spans" >&2
+      echo "the recording does not hold every track end to end" >&2
+      exit 1
+    }
+    expected_videos=2
+    if [ "$mode" = "slow-rungs" ]; then expected_videos=3; fi
+    case "$spans" in
+      *"videos=$expected_videos audios=1"*) ;;
+      *)
+        echo "the recording holds $spans; expected $expected_videos video tracks (source and renditions) and the audio" >&2
+        exit 1
+        ;;
+    esac
+    if [ -s "$work/shm-peak" ]; then
+      peak_kb=$(cat "$work/shm-peak")
+      # The buffer window, half of it again for the pause hysteresis and the readers' lag behind the
+      # producer, and one 8 MiB live data page: eviction frees a page only once all its keys left.
+      # A buffer that keeps the whole source without pausing its feed holds more.
+      bound_kb=$(awk -v b="$source_bytes" -v d="$source_duration" -v w="$buffer_window" \
+        'BEGIN { printf "%d", 1.5 * w / 1000 * b / d / 1024 + 8192 }')
+      whole_kb=$((source_bytes / 1024))
+      echo "$mode: the source pages peaked at ${peak_kb} KiB of shared memory (bound ${bound_kb} KiB, whole source ${whole_kb} KiB)"
+      if [ "$peak_kb" -gt "$bound_kb" ]; then
+        echo "the source pages held more than the buffer window allows" >&2
+        exit 1
+      fi
     fi
     ;;
 esac
