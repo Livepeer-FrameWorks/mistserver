@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from controller_capacity_lifecycle_integration import Fixture, until
+from test_ports import free_port
 
 build = Path(sys.argv[1]).resolve()
 f = Fixture(build / 'MistController', None)
@@ -24,14 +25,15 @@ def log():
     return path.read_text(errors='replace') if path.exists() else ''
 
 
-def runs(binary, option, allowed, command='touch'):
+def runs(binary, option, allowed, command='touch', target=None, env=None):
     """Runs one Mist binary with a command in its source or target. Returns whether that ran."""
     marker = f.root / 'marker'
     marker.unlink(missing_ok=True)
-    env = dict(f.env)
+    env = dict(env or f.env)
     if allowed is not None:
         env['MIST_ALLOWED_COMMANDS'] = allowed
-    child = subprocess.Popen([str(build / binary), '-s', f.stream, '%s%s %s' % (option, command, marker)], env=env,
+    target = target or '%s%s %s' % (option, command, marker)
+    child = subprocess.Popen([str(build / binary), '-s', f.stream, target], env=env,
                              cwd=f.root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     f.children.append(child)
     deadline = time.monotonic() + 4
@@ -83,6 +85,22 @@ try:
         for allowed, command in ((None, 'touch'), ('', 'touch'), ('ffmpeg', 'touch'), ('touch2', 'touch'),
                                  ('touch', '/usr/bin/touch'), ('touch', '/bin/sh -c touch'), ('touch', './touch')):
             assert not runs(binary, option, allowed, command), (binary, allowed, command, 'ran')
+
+    # MistOutHTTPTS sends an SRT target through srt-live-transmit, a command it builds itself, so
+    # that runs whatever is allowed. Configuring that same command as a target still needs it listed.
+    helpers = f.root / 'helpers'
+    helpers.mkdir()
+    helper = helpers / 'srt-live-transmit'
+    helper.write_text('#!/bin/sh\ntouch %s\nexec cat >/dev/null\n' % (f.root / 'marker'))
+    helper.chmod(0o700)
+    with_helper = dict(f.env, PATH='%s:%s' % (helpers, f.env.get('PATH', '')))
+    srt = 'srt://127.0.0.1:%d?streamid=made-up' % free_port()
+    for allowed in (None, '', 'ffmpeg'):
+        assert runs('MistOutHTTPTS', '', allowed, target=srt, env=with_helper), (allowed, 'the SRT helper did not run')
+        assert not runs('MistOutHTTPTS', '', allowed, target='ts-exec:srt-live-transmit file://con ' + srt,
+                        env=with_helper), (allowed, 'a configured srt-live-transmit ran')
+    assert runs('MistOutHTTPTS', '', 'srt-live-transmit', target='ts-exec:srt-live-transmit file://con ' + srt,
+                env=with_helper), 'a listed srt-live-transmit did not run'
 
     for name, allowed, expected in (('none', None, False), ('all', 'HANDLER,touch', True)):
         created = start(name, allowed)

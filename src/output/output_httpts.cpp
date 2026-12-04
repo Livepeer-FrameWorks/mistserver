@@ -28,20 +28,25 @@ namespace Mist{
       targetParams["nounlink"] = "";
       INFO_MSG("Youtube-style HLS push -> setting appropriate segmenting options");
     }
+    // An SRT target is sent through srt-live-transmit. That command is built here from the parsed
+    // target, not from configured text, so it is not a configured command and needs no permission;
+    // a ts-exec: target that names srt-live-transmit itself still does.
+    std::deque<std::string> args;
     if (target.protocol == "srt"){
+      args = {"srt-live-transmit", "file://con", target.getUrl()};
       std::string newTarget = "ts-exec:srt-live-transmit file://con " + target.getUrl();
       INFO_MSG("Rewriting SRT target '%s' to '%s'", HTTP::logTarget(config->getString("target")).c_str(),
                HTTP::logTarget(newTarget).c_str());
       config->getOption("target", true).append(newTarget);
-    }
-    if (config->getString("target").substr(0, 8) == "ts-exec:"){
-      std::deque<std::string> args;
+    } else if (config->getString("target").substr(0, 8) == "ts-exec:") {
       Util::shellSplit(config->getString("target").substr(8), args);
       if (!Util::Procs::mayRunConfigured(args)) {
         Util::logExitReason(ER_EXEC_FAILURE, "this command is not allowed as a target");
         onFail("This command is not allowed as a target", true);
         return;
       }
+    }
+    if (args.size()) {
 
       int fin = -1;
       pid_t outProc = Util::Procs::StartPiped(args, &fin, 0, 0);
