@@ -6,7 +6,9 @@
 #include <mist/defines.h>
 #include <mist/orientation.h>
 #include <mist/stream.h>
+#include <mist/urireader.h>
 
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -19,9 +21,112 @@ extern "C" {
 #include <libavutil/display.h>
 }
 
+namespace {
+  /// libav reads a network source only through HTTP::URIReader, which applies the rules of
+  /// HTTP::restrictToSource to every address it connects to, redirects included. libav's own
+  /// network protocols resolve and connect without those rules.
+  struct SourceIO {
+    HTTP::URIReader reader;
+    int64_t pos = 0;
+  };
+
+  int sourceRead(void *opaque, uint8_t *buf, int size) {
+    SourceIO & io = *(SourceIO *)opaque;
+    char *data = 0;
+    size_t len = 0;
+    io.reader.readSome(data, len, size);
+    if (!len) { return AVERROR_EOF; }
+    memcpy(buf, data, len);
+    io.pos += len;
+    return len;
+  }
+
+  int64_t sourceSeek(void *opaque, int64_t offset, int whence) {
+    SourceIO & io = *(SourceIO *)opaque;
+    const size_t size = io.reader.getSize();
+    whence &= ~AVSEEK_FORCE;
+    if (whence == AVSEEK_SIZE) { return size == std::string::npos ? -1 : (int64_t)size; }
+    int64_t target = offset;
+    if (whence == SEEK_CUR) {
+      target += io.pos;
+    } else if (whence == SEEK_END) {
+      if (size == std::string::npos) { return -1; }
+      target += size;
+    } else if (whence != SEEK_SET) {
+      return -1;
+    }
+    if (target < 0 || !io.reader.seek(target)) { return -1; }
+    io.pos = target;
+    return target;
+  }
+
+  /// Opens a URL through HTTP::URIReader, as an AVIOContext for libav.
+  int openSource(const std::string & url, SourceIO *& io, AVIOContext *& pb) {
+    io = new SourceIO;
+    if (!io->reader.open(HTTP::URL(url))) {
+      delete io;
+      io = 0;
+      return AVERROR(EACCES);
+    }
+    const int bufferSize = 32768;
+    unsigned char *buffer = (unsigned char *)av_malloc(bufferSize);
+    pb = buffer ? avio_alloc_context(buffer, bufferSize, 0, io, sourceRead, 0, sourceSeek) : 0;
+    if (!pb) {
+      av_free(buffer);
+      delete io;
+      io = 0;
+      return AVERROR(ENOMEM);
+    }
+    pb->seekable = io->reader.isSeekable() ? AVIO_SEEKABLE_NORMAL : 0;
+    return 0;
+  }
+
+  void closeSource(SourceIO *& io, AVIOContext *& pb) {
+    if (pb) {
+      av_freep(&pb->buffer);
+      avio_context_free(&pb);
+    }
+    delete io;
+    io = 0;
+  }
+
+  /// What a demuxer opens besides the source itself (such as HLS playlists and segments) is read
+  /// the same way, so the same rules apply to it.
+  int nestedOpen(AVFormatContext *, AVIOContext **pb, const char *url, int flags, AVDictionary **) {
+    if (flags & AVIO_FLAG_WRITE) { return AVERROR(EACCES); }
+    SourceIO *io = 0;
+    *pb = 0;
+    return openSource(url, io, *pb);
+  }
+
+  int nestedClose(AVFormatContext *, AVIOContext *pb) {
+    if (!pb) { return 0; }
+    SourceIO *io = (SourceIO *)pb->opaque;
+    closeSource(io, pb);
+    return 0;
+  }
+
+#if LIBAVFORMAT_VERSION_INT < AV_VERSION_INT(59, 10, 100)
+  void nestedCloseVoid(AVFormatContext *s, AVIOContext *pb) { nestedClose(s, pb); }
+#endif
+
+  /// The scheme of a source, or an empty string for a local path.
+  std::string sourceScheme(const std::string & source) {
+    const size_t colon = source.find(':');
+    if (colon == std::string::npos || !colon) { return ""; }
+    for (size_t i = 0; i < colon; ++i) {
+      const char c = source[i];
+      if (!isalnum((unsigned char)c) && c != '+' && c != '-' && c != '.') { return ""; }
+    }
+    return source.substr(0, colon);
+  }
+}// namespace
+
 namespace Mist{
   InputAV::InputAV(Util::Config *cfg) : Input(cfg){
     pFormatCtx = 0;
+    sourceIO = 0;
+    sourcePB = 0;
     capa["name"] = "AV";
     capa["desc"] =
         "This input uses libavformat to read any type of file. Unfortunately this input cannot be "
@@ -51,6 +156,13 @@ namespace Mist{
 
   InputAV::~InputAV(){
     if (pFormatCtx){avformat_close_input(&pFormatCtx);}
+    closeSource();
+  }
+
+  void InputAV::closeSource(){
+    SourceIO *io = (SourceIO *)sourceIO;
+    ::closeSource(io, sourcePB);
+    sourceIO = 0;
   }
 
   bool InputAV::checkArguments(){
@@ -85,9 +197,49 @@ namespace Mist{
       avformat_close_input(&pFormatCtx);
       pFormatCtx = 0;
     }
+    closeSource();
+
+    // A local path is opened by libav itself. An HTTP(S) source, and everything its demuxer opens
+    // besides it, is read through HTTP::URIReader. libav would open any other scheme with its own
+    // protocols, which the source rules cannot check, so those are refused.
+    const std::string source = config->getString("input");
+    const std::string scheme = sourceScheme(source);
+    AVDictionary *options = 0;
+    if (scheme.size()) {
+      if (scheme != "http" && scheme != "https") {
+        Util::logExitReason(ER_READ_START_FAILURE, "This input only reads local files and HTTP(S) sources");
+        return false;
+      }
+      pFormatCtx = avformat_alloc_context();
+      if (!pFormatCtx) {
+        Util::logExitReason(ER_READ_START_FAILURE, "Could not allocate a format context");
+        return false;
+      }
+      SourceIO *io = 0;
+      if (openSource(source, io, sourcePB)) {
+        avformat_free_context(pFormatCtx);
+        pFormatCtx = 0;
+        Util::logExitReason(ER_READ_START_FAILURE, "Could not open %s", HTTP::logTarget(source).c_str());
+        return false;
+      }
+      sourceIO = io;
+      pFormatCtx->pb = sourcePB;
+      pFormatCtx->io_open = nestedOpen;
+#if LIBAVFORMAT_VERSION_INT < AV_VERSION_INT(59, 10, 100)
+      pFormatCtx->io_close = nestedCloseVoid;
+#else
+      pFormatCtx->io_close2 = nestedClose;
+#endif
+      // Nothing may open a network or local resource around these callbacks (such as the RTP
+      // streams of an SDP description): no protocol matches this list.
+      av_dict_set(&options, "protocol_whitelist", "none", 0);
+      // The HLS demuxer reuses a connection only through libav's own HTTP protocol.
+      av_dict_set(&options, "http_persistent", "0", 0);
+    }
 
     // Open video file
-    int ret = avformat_open_input(&pFormatCtx, config->getString("input").c_str(), NULL, NULL);
+    int ret = avformat_open_input(&pFormatCtx, source.c_str(), NULL, &options);
+    av_dict_free(&options);
     if (ret != 0){
       char errstr[300];
       av_strerror(ret, errstr, 300);

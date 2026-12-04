@@ -54,6 +54,7 @@ required.update({
     'Live tracks with oversized data pages leave shared memory for other tracks',
     'Sources reach public hosts and their own host only',
     'A source cannot lead its input to local services or files',
+    'An AV source cannot lead its input to local services',
     'Push targets are logged without keys',
     'A live HLS pull survives a stream that gets no track',
     'Header-only replies are complete after their headers',

@@ -28,6 +28,10 @@ namespace Mist{
 
   private:
     AVFormatContext *pFormatCtx;
+    /// For a network source: the reader that libav reads it through, and the AVIOContext around it.
+    void *sourceIO;
+    AVIOContext *sourcePB;
+    void closeSource();
   };
 }// namespace Mist
 
