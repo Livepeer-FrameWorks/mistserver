@@ -66,5 +66,7 @@ namespace Controller{
   void handleAPICommands(JSON::Value &Request, JSON::Value &Response);
   void handleUDPCommands(JSON::Value & Request, JSON::Value & Response);
   bool trustsLocalClients();
+  void writeCertbotToken();
+  void removeCertbotToken();
   void handleWebSocket(APIConn *aConn);
 }// namespace Controller

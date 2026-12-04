@@ -798,6 +798,7 @@ int main_loop(int argc, char **argv){
     if (!aConn->C) { delete aConn; }
   }, 0);
 
+  Controller::writeCertbotToken();
   // Set up UDP API socket
   Socket::UDPConnection uSock(true);
   Util::Procs::socketList.insert(uSock.getSock());
@@ -847,8 +848,14 @@ int main_loop(int argc, char **argv){
     Util::Procs::socketList.insert(uSock.getSock());
     Controller::E.addSocket(uSock.getSock(), [&](void *) {
       while (uSock.Receive()) {
-        MEDIUM_MSG("UDP API: %.*s", (int)uSock.data.size(), (const char *)uSock.data);
         JSON::Value Request(PARSEJSON, uSock.data, uSock.data.size());
+        if (Request.isMember("certbot_token")) {
+          JSON::Value shown = Request;
+          shown["certbot_token"] = "(hidden)";
+          MEDIUM_MSG("UDP API: %s", shown.toString().c_str());
+        } else {
+          MEDIUM_MSG("UDP API: %.*s", (int)uSock.data.size(), (const char *)uSock.data);
+        }
         Request["minimal"] = true;
         JSON::Value Response;
         if (Request.isObject()) {
@@ -913,6 +920,7 @@ int main_loop(int argc, char **argv){
     Controller::prepareActiveConnectorsForShutdown();
   }
 
+  Controller::removeCertbotToken();
   // write config
   Controller::writeConfigToDisk(true);
   // stop all child processes

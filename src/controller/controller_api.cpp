@@ -29,7 +29,10 @@
 #include <mist/triggers.h>
 #include <mist/url.h>
 
+#include <cerrno>
+#include <cstring>
 #include <dirent.h>
+#include <fcntl.h>
 #include <fstream>
 #include <signal.h>
 #include <sstream>
@@ -1027,16 +1030,120 @@ bool Controller::trustsLocalClients() {
   return trusted;
 }
 
+/// The token that MistUtilCertbot reads from Util::certbotTokenPath, or empty if there is none.
+static std::string certbotToken;
+
+/// Writes a new certbot token to a file that only the user this controller runs as can read, so
+/// that reading it proves to be that user or root: the same that may change the configuration file.
+void Controller::writeCertbotToken() {
+  const std::string path = Util::certbotTokenPath();
+  unlink(path.c_str());
+  const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR);
+  if (fd < 0) {
+    WARN_MSG("Could not create %s, so MistUtilCertbot cannot install certificates: %s", path.c_str(), strerror(errno));
+    return;
+  }
+  const std::string token = Util::getRandomAlphanumeric(32);
+  const bool written = write(fd, token.data(), token.size()) == (ssize_t)token.size();
+  close(fd);
+  if (!written) {
+    unlink(path.c_str());
+    WARN_MSG("Could not write %s, so MistUtilCertbot cannot install certificates", path.c_str());
+    return;
+  }
+  certbotToken = token;
+}
+
+/// Removes the certbot token file, unless another controller has replaced it since.
+void Controller::removeCertbotToken() {
+  if (certbotToken.size() && Util::readCertbotToken() == certbotToken) { unlink(Util::certbotTokenPath().c_str()); }
+  certbotToken.clear();
+}
+
+static bool certbotTokenMatches(const JSON::Value & offered) {
+  if (!certbotToken.size() || !offered.isString() || offered.asStringRef().size() != certbotToken.size()) {
+    return false;
+  }
+  const std::string & given = offered.asStringRef();
+  unsigned char difference = 0;
+  for (size_t i = 0; i < given.size(); ++i) { difference |= given[i] ^ certbotToken[i]; }
+  return !difference;
+}
+
+/// The fields of a protocol that MistUtilCertbot sets: the ACME challenge that HTTP answers, or the
+/// certificate and key of HTTPS. Returns false for any other connector.
+static bool certbotFields(const JSON::Value & protocol, std::set<std::string> & fields, int64_t & port) {
+  if (!protocol.isObject()) { return false; }
+  const std::string connector = protocol.isMember("connector") ? protocol["connector"].asString() : "";
+  if (connector == "HTTP") {
+    fields = {"certbot"};
+    port = 80;
+    return true;
+  }
+  if (connector == "HTTPS") {
+    fields = {"cert", "key"};
+    port = 443;
+    return true;
+  }
+  return false;
+}
+
+/// Whether a request changes nothing but what MistUtilCertbot sets: an update of one protocol that
+/// differs only in those fields, or a new HTTP connector on port 80 or HTTPS connector on port 443
+/// that has nothing but those fields.
+static bool certbotChangeOnly(const JSON::Value & request) {
+  if (!request.isMember("updateprotocol") && !request.isMember("addprotocol")) { return false; }
+  std::set<std::string> fields;
+  int64_t port = 0;
+  if (request.isMember("updateprotocol")) {
+    const JSON::Value & update = request["updateprotocol"];
+    if (!update.isArray() || update.size() != 2 || !certbotFields(update[0u], fields, port) ||
+        !update[1u].isObject() || update[1u]["connector"] != update[0u]["connector"]) {
+      return false;
+    }
+    JSON::Value before = update[0u];
+    JSON::Value after = update[1u];
+    for (const std::string & field : fields) {
+      if (after.isMember(field) && !after[field].isString()) { return false; }
+      before.removeMember(field);
+      after.removeMember(field);
+    }
+    if (before != after) { return false; }
+  }
+  if (request.isMember("addprotocol")) {
+    const JSON::Value & add = request["addprotocol"];
+    if (!certbotFields(add, fields, port) || add.size() != fields.size() + 2 || !add.isMember("port") ||
+        !add["port"].isInt() || add["port"].asInt() != port) {
+      return false;
+    }
+    for (const std::string & field : fields) {
+      if (!add.isMember(field) || !add[field].isString()) { return false; }
+    }
+  }
+  return true;
+}
+
 /// Handles a request received over the UDP API, which has no login. It takes the updates that
-/// Mist's own processes send and the questions MistUtilHealth asks, and ignores anything else.
+/// Mist's own processes send, the questions MistUtilHealth asks and the certificate updates of
+/// MistUtilCertbot that carry its token, and ignores anything else.
 void Controller::handleUDPCommands(JSON::Value & Request, JSON::Value & Response) {
   if (Controller::trustsLocalClients()) {
+    Request.removeMember("certbot_token");
     Response["authorize"]["local"] = true;
     Controller::handleAPICommands(Request, Response);
     Response.removeMember("authorize");
     return;
   }
   JSON::Value known;
+  if (Request.isMember("certbot_token")) {
+    if (!certbotTokenMatches(Request["certbot_token"]) || !certbotChangeOnly(Request)) {
+      WARN_MSG("Ignoring a certificate update received over UDP: its token is not valid or it changes more");
+      return;
+    }
+    for (const char *name : {"updateprotocol", "addprotocol"}) {
+      if (Request.isMember(name)) { known[name] = Request[name]; }
+    }
+  }
   for (const char *name : {"trigger_stat", "push_status_update", "proc_status_update", "tag_sessid", "tag_stream",
                            "untag_stream", "version", "load"}) {
     if (Request.isMember(name)) { known[name] = Request[name]; }

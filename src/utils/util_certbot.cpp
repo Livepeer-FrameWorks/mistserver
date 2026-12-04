@@ -50,10 +50,28 @@ int checkPort80(JSON::Value &currConf){
   return -1;
 }
 
+/// The controller's token, which lets this utility change certificates over the UDP API.
+static std::string token;
+
+/// Sends a command to the controller with the token that allows it.
+static void sendCommand(JSON::Value cmd){
+  cmd["certbot_token"] = token;
+  Util::sendUDPApi(cmd);
+}
+
 int main(int argc, char **argv){
   Util::redirectLogsIfNeeded();
   Util::Config conf(argv[0]);
   conf.parseArgs(argc, argv);
+
+  if (getenv("RENEWED_LINEAGE") || (getenv("CERTBOT_VALIDATION") && getenv("CERTBOT_TOKEN"))){
+    token = Util::readCertbotToken();
+    if (!token.size()){
+      FAIL_MSG("Could not read %s. Is " APPNAME " running, and is certbot being ran as root or under the same "
+               "system user " APPNAME " is running under?", Util::certbotTokenPath().c_str());
+      return 1;
+    }
+  }
 
   // Handle --deploy-hook
   if (getenv("RENEWED_LINEAGE")){
@@ -76,11 +94,11 @@ int main(int argc, char **argv){
         cmd["updateprotocol"][1u]["cert"] = cbCert;
         cmd["updateprotocol"][1u]["key"] = cbKey;
         INFO_MSG("Executing: %s", cmd.toString().c_str());
-        Util::sendUDPApi(cmd);
+        sendCommand(cmd);
         Util::wait(500);
-        Util::sendUDPApi(cmd);
+        sendCommand(cmd);
         Util::wait(500);
-        Util::sendUDPApi(cmd);
+        sendCommand(cmd);
       }
     }
     if (!found){
@@ -91,11 +109,11 @@ int main(int argc, char **argv){
       cmd["addprotocol"]["cert"] = cbCert;
       cmd["addprotocol"]["key"] = cbKey;
       INFO_MSG("Executing: %s", cmd.toString().c_str());
-      Util::sendUDPApi(cmd);
+      sendCommand(cmd);
       Util::wait(500);
-      Util::sendUDPApi(cmd);
+      sendCommand(cmd);
       Util::wait(500);
-      Util::sendUDPApi(cmd);
+      sendCommand(cmd);
     }
     Util::wait(5000);
     return 0;
@@ -119,13 +137,13 @@ int main(int argc, char **argv){
       cmd["addprotocol"]["connector"] = "HTTP";
       cmd["addprotocol"]["port"] = 80;
       cmd["addprotocol"]["certbot"] = cbCombo;
-      Util::sendUDPApi(cmd);
+      sendCommand(cmd);
       Util::wait(1000);
       int counter = 10;
       while (--counter && ((foundHTTP80 = checkPort80(currConf)) == -1 ||
                            currConf["certbot"].asStringRef() != cbCombo)){
         INFO_MSG("Waiting for Controller to pick up new config...");
-        Util::sendUDPApi(cmd);
+        sendCommand(cmd);
         Util::wait(1000);
       }
       if (!counter){
@@ -144,13 +162,13 @@ int main(int argc, char **argv){
       cmd["updateprotocol"].append(currConf);
       cmd["updateprotocol"].append(currConf);
       cmd["updateprotocol"][1u]["certbot"] = cbCombo;
-      Util::sendUDPApi(cmd);
+      sendCommand(cmd);
       Util::wait(1000);
       int counter = 10;
       while (--counter && ((foundHTTP80 = checkPort80(currConf)) == -1 ||
                            currConf["certbot"].asStringRef() != cbCombo)){
         INFO_MSG("Waiting for Controller to pick up new config...");
-        Util::sendUDPApi(cmd);
+        sendCommand(cmd);
         Util::wait(1000);
       }
       if (!counter){

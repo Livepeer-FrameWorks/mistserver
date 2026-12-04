@@ -24,6 +24,11 @@ namespace Util{
   size_t streamCustomVariables(std::string &str);
   size_t streamVariables(std::string &str, const std::string &streamname, const std::string &source = "", uint8_t depth = 0);
   std::string getTmpFolder();
+  /// The file in which the controller keeps the token that MistUtilCertbot sends with a
+  /// certificate update over the UDP API. Only the controller's user (and root) can read it.
+  std::string certbotTokenPath();
+  /// The token in certbotTokenPath, or an empty string if it cannot be read or is malformed.
+  std::string readCertbotToken();
   void sanitizeName(std::string &streamname);
   bool streamAlive(std::string &streamname);
   bool streamPullAlive(const std::string & streamname);

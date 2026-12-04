@@ -21,6 +21,7 @@
 #include "url.h"
 
 #include <algorithm>
+#include <cctype>
 #include <fcntl.h>
 #include <semaphore.h>
 #include <stdlib.h>
@@ -246,6 +247,27 @@ std::string Util::getTmpFolder(){
           S_IRWXU | S_IRWXG | S_IRWXO); // attempt to create mist folder - ignore failures
   }
   return dir + "/";
+}
+
+std::string Util::certbotTokenPath() {
+  return getTmpFolder() + "certbot.token";
+}
+
+std::string Util::readCertbotToken() {
+  // The folder is writable by everyone, so a link or another kind of file there is not the token.
+  const int fd = open(certbotTokenPath().c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) { return ""; }
+  char buffer[65];
+  ssize_t got = -1;
+  struct stat st;
+  if (!fstat(fd, &st) && S_ISREG(st.st_mode)) { got = read(fd, buffer, sizeof(buffer)); }
+  close(fd);
+  if (got <= 0 || got >= (ssize_t)sizeof(buffer)) { return ""; }
+  const std::string token(buffer, got);
+  for (const char c : token) {
+    if (!isalnum((unsigned char)c)) { return ""; }
+  }
+  return token;
 }
 
 /// Filters the streamname, removing invalid characters and converting all

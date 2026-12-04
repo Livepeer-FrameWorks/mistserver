@@ -77,6 +77,7 @@ required.update({
     'The controller API needs a login from every client',
     'Only a JSON POST creates the first API account',
     'The API WebSocket cannot create the first account',
+    'MistUtilCertbot installs a certificate and its token allows nothing more',
     'A handed over HTTP request arrives whole and stays private',
     'A handed over HTTPS request arrives whole and stays private',
     'A handed over request can be larger than a pipe',
