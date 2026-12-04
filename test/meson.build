@@ -2124,8 +2124,13 @@ if host_machine.system() == 'linux'
 endif
 
 if get_option('WITH_AV')
-  thumbshardwareselectiontest = executable('thumbshardwareselectiontest', ['process_thumbs_hardware_selection.cpp', '../src/process/thumbnail_artifacts.cpp', input_cpp, output_cpp, io_cpp], header_tgts, dependencies: [libmist_dep, av_libs, av_codec_map_dep])
+  thumbshardwareselectiontest = executable('thumbshardwareselectiontest', ['process_thumbs_hardware_selection.cpp', '../src/process/thumbnail_artifacts.cpp', '../src/process/thumbnail_pixels.cpp', input_cpp, output_cpp, io_cpp], header_tgts, dependencies: [libmist_dep, av_libs, av_codec_map_dep])
   test('Actual thumbnail hardware fallback is scoped to image geometry', thumbshardwareselectiontest, suite: 'AV')
+
+  thumbnailpixelstest = executable('thumbnailpixelstest',
+                                   files('thumbnail_pixels_unit.cpp', '../src/process/thumbnail_pixels.cpp'),
+                                   dependencies: [av_libs])
+  test('Thumbnail pixel conversion reads only the image', thumbnailpixelstest, suite: 'Processing')
 endif
 
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()

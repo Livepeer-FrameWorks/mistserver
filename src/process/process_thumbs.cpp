@@ -8,6 +8,7 @@
 #include "process_av_rotation.h"
 #include "process_outputs.h"
 #include "thumbnail_artifacts.h"
+#include "thumbnail_pixels.h"
 #include "thumbs_cache.h"
 
 #include <mist/proc_stats.h>
@@ -324,7 +325,6 @@ namespace Mist {
         AVCodecContext *context = codec ? avcodec_alloc_context3(codec) : NULL;
         AVFrame *frame = NULL;
         AVPacket *packet = NULL;
-        SwsContext *converter = NULL;
         bool success = false;
         AVFrame *upload = NULL;
         AVBufferRef *device = NULL;
@@ -382,15 +382,7 @@ namespace Mist {
             break;
           }
 
-          converter = sws_getContext(width, height, AV_PIX_FMT_RGB24, width, height, pixels, SWS_BILINEAR, NULL, NULL, NULL);
-          if (!converter) {
-            ERROR_MSG("Could not create MJPEG pixel converter");
-            break;
-          }
-          // sws_scale reads all four plane slots; packed RGB uses only the first.
-          const uint8_t *source[4] = {rgb.data(), nullptr, nullptr, nullptr};
-          int sourceStride[4] = {(int)(width * 3), 0, 0, 0};
-          if (sws_scale(converter, source, sourceStride, 0, height, frame->data, frame->linesize) <= 0) {
+          if (rgb.size() < (size_t)width * height * 3 || !ThumbnailPixels::fromRgb(rgb.data(), width, height, frame)) {
             ERROR_MSG("Could not convert MJPEG frame pixels");
             break;
           }
@@ -426,7 +418,6 @@ namespace Mist {
         } while (false);
 
         if (packet) { av_packet_free(&packet); }
-        if (converter) { sws_freeContext(converter); }
         if (frame) { av_frame_free(&frame); }
         av_frame_free(&upload);
         if (context) { avcodec_free_context(&context); }

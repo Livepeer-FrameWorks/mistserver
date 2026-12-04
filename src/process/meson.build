@@ -75,7 +75,7 @@ if get_option('WITH_AV')
     executables += {
         'name' : 'MistProcThumbs',
         'sources' : [
-            files('process.hpp', 'process_thumbs.cpp', 'thumbnail_artifacts.cpp'),
+            files('process.hpp', 'process_thumbs.cpp', 'thumbnail_artifacts.cpp', 'thumbnail_pixels.cpp'),
             header_tgts,
             io_cpp,
             input_cpp,
