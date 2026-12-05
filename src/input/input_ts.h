@@ -6,6 +6,7 @@
 #include <mist/ts_stream.h>
 #include <mist/urireader.h>
 
+#include <deque>
 #include <string>
 
 namespace Mist{
@@ -46,6 +47,8 @@ namespace Mist{
     HTTP::URIReader reader;
     TS::Packet tsBuf;
     pid_t inputProcess;
+    /// For an srt:// source: the srt-live-transmit command this input runs to read it.
+    std::deque<std::string> srtCommand;
     bool isFinished;
 
     bool udpMode;

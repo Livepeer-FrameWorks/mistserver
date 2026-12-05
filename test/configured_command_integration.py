@@ -86,8 +86,9 @@ try:
                                  ('touch', '/usr/bin/touch'), ('touch', '/bin/sh -c touch'), ('touch', './touch')):
             assert not runs(binary, option, allowed, command), (binary, allowed, command, 'ran')
 
-    # MistOutHTTPTS sends an SRT target through srt-live-transmit, a command it builds itself, so
-    # that runs whatever is allowed. Configuring that same command as a target still needs it listed.
+    # MistOutHTTPTS sends an SRT target, and MistInTS reads an SRT source, through srt-live-transmit,
+    # a command each builds itself, so that runs whatever is allowed. Configuring that same command as
+    # a target or source still needs it listed.
     helpers = f.root / 'helpers'
     helpers.mkdir()
     helper = helpers / 'srt-live-transmit'
@@ -95,12 +96,14 @@ try:
     helper.chmod(0o700)
     with_helper = dict(f.env, PATH='%s:%s' % (helpers, f.env.get('PATH', '')))
     srt = 'srt://127.0.0.1:%d?streamid=made-up' % free_port()
-    for allowed in (None, '', 'ffmpeg'):
-        assert runs('MistOutHTTPTS', '', allowed, target=srt, env=with_helper), (allowed, 'the SRT helper did not run')
-        assert not runs('MistOutHTTPTS', '', allowed, target='ts-exec:srt-live-transmit file://con ' + srt,
-                        env=with_helper), (allowed, 'a configured srt-live-transmit ran')
-    assert runs('MistOutHTTPTS', '', 'srt-live-transmit', target='ts-exec:srt-live-transmit file://con ' + srt,
-                env=with_helper), 'a listed srt-live-transmit did not run'
+    for binary, configured in (('MistOutHTTPTS', 'ts-exec:srt-live-transmit file://con ' + srt),
+                               ('MistInTS', 'ts-exec:srt-live-transmit %s file://con' % srt)):
+        for allowed in (None, '', 'ffmpeg'):
+            assert runs(binary, '', allowed, target=srt, env=with_helper), (binary, allowed, 'the SRT helper did not run')
+            assert not runs(binary, '', allowed, target=configured, env=with_helper), \
+                (binary, allowed, 'a configured srt-live-transmit ran')
+        assert runs(binary, '', 'srt-live-transmit', target=configured, env=with_helper), \
+            (binary, 'a listed srt-live-transmit did not run')
 
     for name, allowed, expected in (('none', None, False), ('all', 'HANDLER,touch', True)):
         created = start(name, allowed)

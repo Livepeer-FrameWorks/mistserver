@@ -342,11 +342,14 @@ namespace Mist{
   bool skipPipes = false;
 
   bool InputTS::checkArguments(){
+    // An srt:// source is read through srt-live-transmit. That command is built here from the parsed
+    // source, not from configured text, so it is not a configured command and needs no permission;
+    // a ts-exec: source that names srt-live-transmit itself still does.
+    srtCommand.clear();
     if (config->getString("input").substr(0, 6) == "srt://"){
-      std::string source = config->getString("input");
-      HTTP::URL srtUrl(source);
-      config->getOption("input", true).append("ts-exec:srt-live-transmit " + srtUrl.getUrl() + " file://con");
-      INFO_MSG("Rewriting SRT source '%s' to '%s'", source.c_str(), config->getString("input").c_str());
+      const std::string source = HTTP::URL(config->getString("input")).getUrl();
+      srtCommand = {"srt-live-transmit", source, "file://con"};
+      INFO_MSG("Reading SRT source %s through srt-live-transmit", HTTP::logTarget(source).c_str());
     }
     if (config->getString("datatrack") == "json"){
       liveStream.setRawDataParser(TS::JSON);
@@ -393,20 +396,22 @@ namespace Mist{
       reader.open(fd);
       return reader;
     }
-    //ts-exec: input
-    if (inCfg.substr(0, 8) == "ts-exec:"){
+    // ts-exec: input, and an srt:// source read through srt-live-transmit
+    if (inCfg.substr(0, 8) == "ts-exec:" || srtCommand.size()) {
       standAlone = false;
       if (skipPipes){return true;}
-      std::deque<std::string> args;
-      Util::shellSplit(inCfg.substr(8), args);
-      if (!Util::Procs::mayRunConfigured(args)) {
-        Util::logExitReason(ER_EXEC_FAILURE, "this command is not allowed as a source");
-        return false;
+      std::deque<std::string> args = srtCommand;
+      if (!args.size()) {
+        Util::shellSplit(inCfg.substr(8), args);
+        if (!Util::Procs::mayRunConfigured(args)) {
+          Util::logExitReason(ER_EXEC_FAILURE, "this command is not allowed as a source");
+          return false;
+        }
       }
 
       int fin = -1, fout = -1;
       inputProcess = Util::Procs::StartPiped(args, &fin, &fout, 0);
-      INFO_MSG("Reading from process %d: %s", inputProcess, inCfg.substr(8).c_str());
+      INFO_MSG("Reading from process %d: %s", inputProcess, srtCommand.size() ? "srt-live-transmit" : inCfg.substr(8).c_str());
       reader.open(fout);
       return reader;
     }
