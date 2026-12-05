@@ -31,7 +31,9 @@ namespace {
 
   std::set<pid_t> trackOwners;
 
-  /// A process attached to the stream that runs the steps it is sent, one at a time.
+  /// A process attached to the stream that runs the steps it is sent, one at a time. The
+  /// constructor returns once the worker has attached: a process that opens the stream page while
+  /// another one replaces it (growing the list) without waiting for it finds no page.
   class Worker {
     public:
       Worker(const std::string & streamName, const std::function<void(DTSC::Meta &, char)> & steps) {
@@ -42,6 +44,7 @@ namespace {
           close(cmd[1]);
           close(ack[0]);
           DTSC::Meta M(streamName, false, false);
+          if (!M || write(ack[1], "a", 1) != 1) { _exit(2); }
           char step;
           while (read(cmd[0], &step, 1) == 1) {
             if (step == 'q') { _exit(0); }
@@ -56,6 +59,8 @@ namespace {
         cmdFd = cmd[1];
         ackFd = ack[0];
         trackOwners.insert(pid);
+        char attached;
+        if (read(ackFd, &attached, 1) != 1) { expect(false, "a worker attaches to the stream"); }
       }
       ~Worker() {
         char quit = 'q';
@@ -194,7 +199,8 @@ namespace {
   }
 
   // Two producers register three outputs each at the same time, adding then describing every
-  // track while the other one grows the list. Every track ends up valid and described.
+  // track while the other one grows the list. Every track ends up valid and described. Both
+  // producers attach before either starts (see Worker).
   void concurrentRegistration() {
     int incomplete = 0;
     for (int round = 0; round < 20; ++round) {
@@ -204,14 +210,16 @@ namespace {
         buffer.setLive(true);
         addDescribed(buffer, "video", "H264");
         addDescribed(buffer, "audio", "AAC");
-        int go[2];
-        if (pipe(go)) { exit(2); }
+        int go[2], attached[2];
+        if (pipe(go) || pipe(attached)) { exit(2); }
         pid_t producers[2];
         for (pid_t & producer : producers) {
           producer = fork();
           if (!producer) {
             srand(getpid());
             DTSC::Meta M(streamName, false, false);
+            if (!M || write(attached[1], "a", 1) != 1) { _exit(2); }
+            close(attached[1]); // a producer that dies before attaching is noticed instead of waited for
             char start;
             if (read(go[0], &start, 1) != 1) { _exit(2); }
             for (int k = 0; k < 3; ++k) {
@@ -226,6 +234,12 @@ namespace {
           }
           trackOwners.insert(producer);
         }
+        close(attached[1]);
+        char acks[2];
+        if (read(attached[0], acks, 1) != 1 || read(attached[0], acks + 1, 1) != 1) {
+          expect(false, "both producers attach to the stream");
+        }
+        close(attached[0]);
         if (write(go[1], "gg", 2) != 2) { exit(2); }
         for (pid_t producer : producers) { waitpid(producer, 0, 0); }
         close(go[0]);
