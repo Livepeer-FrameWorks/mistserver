@@ -5,7 +5,8 @@ The UDP API has no login, so the controller ignores configuration changes sent o
 MistUtilCertbot runs from certbot, outside the controller, and proves that it may set a
 certificate with the token that the controller keeps in a file only its own user can read. A
 request without that token, with another token, or one that changes more than a certificate or
-an ACME challenge, changes nothing.
+an ACME challenge, changes nothing. When MistUtilCertbot cannot read the token, it still sends its
+request, and a controller that trusts local clients takes it.
 """
 import hashlib
 import json
@@ -50,7 +51,10 @@ def call(command):
 
 
 def protocols():
-    challenge = call({'authorize': {'username': USER, 'password': ''}})['authorize']['challenge']
+    first = call({'authorize': {'username': USER, 'password': ''}, 'config': True})
+    if first['authorize'].get('local'):
+        return first['config']['protocols']
+    challenge = first['authorize']['challenge']
     reply = call({'authorize': {'username': USER, 'password': md5(md5(PASSWORD) + challenge)}, 'config': True})
     assert reply['authorize']['status'] == 'OK', reply
     return reply['config']['protocols']
@@ -148,7 +152,27 @@ try:
     f.process.terminate()
     f.process.wait(timeout=20)
     assert not token_file.exists(), 'the token outlived its controller'
-    print('PASS MistUtilCertbot installed its certificate and its token allowed nothing more')
+    print('PASS MistUtilCertbot installed its certificate and its token allowed nothing more', flush=True)
+
+    # A controller that trusts local clients takes a certificate update without the token, so
+    # MistUtilCertbot still sends one when it cannot read the token.
+    (f.root / 'mist.log').unlink()
+    trusted = dict(f.env, MIST_API_TRUST_LOCAL='1')
+    f.process = subprocess.Popen([f.controller, '-c', str(config), '-L', str(f.root / 'mist.log')], env=trusted,
+                                 stdout=f.log, stderr=subprocess.STDOUT, start_new_session=True)
+    f.group = os.getpgid(f.process.pid)
+    until(lambda: 'Controller started' in log() and 'Local UDP API bound' in log() and token_file.exists(), 30,
+          'the trusting controller did not start')
+    token_file.unlink()
+    third = certificate('third')
+    hook = subprocess.run([str(build / 'MistUtilCertbot')], env=dict(trusted, RENEWED_LINEAGE=str(third)),
+                          capture_output=True, text=True, timeout=60)
+    installed = find('HTTPS')
+    assert installed.get('cert') == str(third / 'fullchain.pem') and installed.get('key') == str(third / 'privkey.pem'), \
+        ('MistUtilCertbot sent nothing without its token', hook.returncode, hook.stderr[-3000:], installed)
+    f.process.terminate()
+    f.process.wait(timeout=20)
+    print('PASS MistUtilCertbot installed its certificate without its token on a controller that trusts local clients')
     success = True
 finally:
     f.close(failed=not success)
