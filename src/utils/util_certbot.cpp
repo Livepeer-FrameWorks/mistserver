@@ -17,6 +17,7 @@
 #include <mist/stream.h>
 #include <mist/timing.h>
 
+#include <deque>
 #include <string>
 
 /// Checks if port 80 is HTTP, returns the indice number (>= 0) if it is.
@@ -61,6 +62,21 @@ static void sendCommand(JSON::Value cmd){
   Util::sendUDPApi(cmd);
 }
 
+/// Whether every HTTPS connector the controller runs uses this certificate and key, read from the
+/// protocol configuration the controller publishes. False if there is no HTTPS connector.
+static bool certificateInstalled(const std::string & cert, const std::string & key) {
+  Util::DTSCShmReader rProto(SHM_PROTO);
+  DTSC::Scan prtcls = rProto.getScan();
+  size_t https = 0;
+  for (unsigned int i = 0; i < prtcls.getSize(); ++i) {
+    DTSC::Scan protocol = prtcls.getIndice(i);
+    if (protocol.getMember("connector").asString() != "HTTPS") { continue; }
+    if (protocol.getMember("cert").asString() != cert || protocol.getMember("key").asString() != key) { return false; }
+    ++https;
+  }
+  return https;
+}
+
 int main(int argc, char **argv){
   Util::redirectLogsIfNeeded();
   Util::Config conf(argv[0]);
@@ -81,44 +97,49 @@ int main(int argc, char **argv){
     std::string cbPath = getenv("RENEWED_LINEAGE");
     std::string cbCert = cbPath + "/fullchain.pem";
     std::string cbKey = cbPath + "/privkey.pem";
-    Util::DTSCShmReader rProto(SHM_PROTO);
-    DTSC::Scan prtcls = rProto.getScan();
-    unsigned int pro_cnt = prtcls.getSize();
-    bool found = false;
-    for (unsigned int i = 0; i < pro_cnt; ++i){
-      std::string ctor = prtcls.getIndice(i).getMember("connector").asString();
-      if (ctor == "HTTPS"){
-        found = true;
-        JSON::Value currConf = prtcls.getIndice(i).asJSON();
-        JSON::Value cmd;
-        cmd["updateprotocol"].append(currConf);
-        cmd["updateprotocol"].append(currConf);
-        cmd["updateprotocol"][1u]["cert"] = cbCert;
-        cmd["updateprotocol"][1u]["key"] = cbKey;
-        INFO_MSG("Executing: %s", cmd.toString().c_str());
-        sendCommand(cmd);
-        Util::wait(500);
-        sendCommand(cmd);
-        Util::wait(500);
-        sendCommand(cmd);
+    std::deque<JSON::Value> cmds;
+    {
+      Util::DTSCShmReader rProto(SHM_PROTO);
+      DTSC::Scan prtcls = rProto.getScan();
+      unsigned int pro_cnt = prtcls.getSize();
+      for (unsigned int i = 0; i < pro_cnt; ++i){
+        std::string ctor = prtcls.getIndice(i).getMember("connector").asString();
+        if (ctor == "HTTPS"){
+          JSON::Value currConf = prtcls.getIndice(i).asJSON();
+          JSON::Value cmd;
+          cmd["updateprotocol"].append(currConf);
+          cmd["updateprotocol"].append(currConf);
+          cmd["updateprotocol"][1u]["cert"] = cbCert;
+          cmd["updateprotocol"][1u]["key"] = cbKey;
+          cmds.push_back(cmd);
+        }
       }
     }
-    if (!found){
+    if (!cmds.size()) {
       INFO_MSG("No HTTPS active; enabling on port 443");
       JSON::Value cmd;
       cmd["addprotocol"]["connector"] = "HTTPS";
       cmd["addprotocol"]["port"] = 443;
       cmd["addprotocol"]["cert"] = cbCert;
       cmd["addprotocol"]["key"] = cbKey;
-      INFO_MSG("Executing: %s", cmd.toString().c_str());
-      sendCommand(cmd);
-      Util::wait(500);
-      sendCommand(cmd);
-      Util::wait(500);
-      sendCommand(cmd);
+      cmds.push_back(cmd);
     }
-    Util::wait(5000);
-    return 0;
+    for (const JSON::Value & cmd : cmds) { INFO_MSG("Executing: %s", cmd.toString().c_str()); }
+    // The UDP API sends no answer, so the published protocol configuration shows whether the
+    // controller applied the update.
+    int counter = 10;
+    while (counter--) {
+      for (const JSON::Value & cmd : cmds) { sendCommand(cmd); }
+      Util::wait(1000);
+      if (certificateInstalled(cbCert, cbKey)) {
+        INFO_MSG("Success!");
+        Util::wait(5000);
+        return 0;
+      }
+    }
+    FAIL_MSG("The controller did not apply the certificate update. Is " APPNAME " running, and is certbot being ran "
+             "as root or under the same system user " APPNAME " is running under?");
+    return 1;
   }
 
   // Handle --manual-auth-hook

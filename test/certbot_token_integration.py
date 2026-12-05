@@ -6,7 +6,8 @@ MistUtilCertbot runs from certbot, outside the controller, and proves that it ma
 certificate with the token that the controller keeps in a file only its own user can read. A
 request without that token, with another token, or one that changes more than a certificate or
 an ACME challenge, changes nothing. When MistUtilCertbot cannot read the token, it still sends its
-request, and a controller that trusts local clients takes it.
+request, and a controller that trusts local clients takes it. The deploy hook fails when the
+controller did not apply its certificate.
 """
 import hashlib
 import json
@@ -116,6 +117,7 @@ try:
     installed = find('HTTPS')
     assert installed.get('cert') == str(new / 'fullchain.pem') and installed.get('key') == str(new / 'privkey.pem'), \
         ('MistUtilCertbot did not install its certificate', hook.returncode, hook.stderr[-3000:], installed)
+    assert hook.returncode == 0, ('the deploy hook failed although it installed its certificate', hook.stderr[-3000:])
 
     mode = token_file.stat().st_mode
     assert stat.S_ISREG(mode) and not mode & (stat.S_IRWXG | stat.S_IRWXO), ('others can read the token', oct(mode))
@@ -149,6 +151,17 @@ try:
     until(lambda: find('HTTP').get('certbot') == 'made-up:challenge', 10, 'the ACME challenge was not set')
     assert find('HTTPS') == replaced, 'setting a challenge changed another connector'
 
+    # Without the token, this controller ignores the deploy hook, and the hook says so.
+    hidden = token_file.with_name('certbot.token.hidden')
+    token_file.rename(hidden)
+    ignored = certificate('ignored')
+    hook = subprocess.run([str(build / 'MistUtilCertbot')], env=dict(f.env, RENEWED_LINEAGE=str(ignored)),
+                          capture_output=True, text=True, timeout=60)
+    hidden.rename(token_file)
+    assert find('HTTPS') == replaced, 'a deploy hook without the token changed the certificate'
+    assert hook.returncode != 0 and 'did not apply the certificate update' in hook.stderr, \
+        ('the deploy hook did not report that its certificate was not installed', hook.returncode, hook.stderr[-3000:])
+
     f.process.terminate()
     f.process.wait(timeout=20)
     assert not token_file.exists(), 'the token outlived its controller'
@@ -170,6 +183,7 @@ try:
     installed = find('HTTPS')
     assert installed.get('cert') == str(third / 'fullchain.pem') and installed.get('key') == str(third / 'privkey.pem'), \
         ('MistUtilCertbot sent nothing without its token', hook.returncode, hook.stderr[-3000:], installed)
+    assert hook.returncode == 0, ('the deploy hook failed although it installed its certificate', hook.stderr[-3000:])
     f.process.terminate()
     f.process.wait(timeout=20)
     print('PASS MistUtilCertbot installed its certificate without its token on a controller that trusts local clients')
