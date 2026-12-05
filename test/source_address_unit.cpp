@@ -44,6 +44,17 @@ static int resolveToPublic(const char *, const char *service, const struct addri
   return ::getaddrinfo("1.2.3.4", service, hints, res);
 }
 
+/// The resolver of a host with no IPv6 address, such as a container on a default Docker bridge:
+/// AI_ADDRCONFIG leaves out every IPv6 result, IPv6 literals included.
+static int resolveWithoutIPv6(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
+  if (!hints || !(hints->ai_flags & AI_ADDRCONFIG)) { return ::getaddrinfo(node, service, hints, res); }
+  if (hints->ai_family == AF_INET6) { return EAI_NONAME; }
+  struct addrinfo v4 = *hints;
+  v4.ai_flags &= ~AI_ADDRCONFIG;
+  if (v4.ai_family == AF_UNSPEC) { v4.ai_family = AF_INET; }
+  return ::getaddrinfo(node, service, &v4, res);
+}
+
 /// Checks what librist gets for an address it parsed from a source; nothing if it may not connect.
 static void checkRist(const std::string & source, const std::string & parsed, const std::string & expected) {
   HTTP::restrictToSource(source, true);
@@ -197,9 +208,27 @@ int main() {
   Socket::setAddrInfoResolver(resolveToLoopback);
   checkRist("rist://origin.example.com:8000", "rist://origin.example.com:8000", "");
   checkRist("rist://1.2.3.4:8000/origin.example.com:5000", "rist://1.2.3.4:8000/origin.example.com:5000", "");
+  // A numeric address is pinned as it is, whether or not this host has an address of its family:
+  // reaching it is up to the network, as it is for librist with the address unpinned.
+  for (Socket::AddrInfoResolver resolver : {(Socket::AddrInfoResolver)resolveWithoutIPv6, (Socket::AddrInfoResolver)0}) {
+    Socket::setAddrInfoResolver(resolver);
+    const std::string host = resolver ? " on a host without IPv6" : "";
+    checkRist("rist://192.168.1.20:8000", "rist://192.168.1.20:8000", "192.168.1.20:8000");
+    checkRist("rist://[2606:4700::1111]:8000", "rist://[2606:4700::1111]:8000", "[2606:4700::1111]:8000");
+    check(Socket::getAddrs("2606:4700::1111", 8000, AF_UNSPEC, false).size() == 1, "an IPv6 literal resolves to itself" + host);
+    check(Socket::getAddrs("1.2.3.4", 8000, AF_UNSPEC, false).size() == 1, "an IPv4 literal resolves to itself" + host);
+    Socket::UDPConnection udp;
+    check(udp.bind(0, "::ffff:127.0.0.1"), "a UDP socket binds to an IPv4-mapped IPv6 literal" + host);
+    udp.close();
+  }
+  // A name still only resolves to the families this host has.
+  Socket::setAddrInfoResolver(resolveWithoutIPv6);
+  bool namedIPv6 = false;
+  for (const Socket::Address & addr : Socket::getAddrs("localhost", 8000, AF_UNSPEC, false)) {
+    namedIPv6 |= addr.family() == AF_INET6;
+  }
+  check(!namedIPv6, "a name is not resolved to IPv6 on a host without it");
   Socket::setAddrInfoResolver(nullptr);
-  checkRist("rist://192.168.1.20:8000", "rist://192.168.1.20:8000", "192.168.1.20:8000");
-  checkRist("rist://[2606:4700::1111]:8000", "rist://[2606:4700::1111]:8000", "[2606:4700::1111]:8000");
   checkRist("rist://1.2.3.4:8000/127.0.0.1:5000", "rist://1.2.3.4:8000/127.0.0.1:5000", "");
   checkRist("rist://1.2.3.4:8000/:5000", "rist://1.2.3.4:8000/:5000", "");
   checkRist("rist://1.2.3.4:8000", "rist://[1.2.3.4:8000", "");
