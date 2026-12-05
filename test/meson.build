@@ -50,6 +50,9 @@ test('Header-only replies are complete after their headers', httpheadresponsetes
 socketpeerclosedtest = executable('socketpeerclosedtest', 'socket_peer_closed_unit.cpp', header_tgts,
                                   dependencies: libmist_dep)
 test('A closed connection is noticed without reading from it', socketpeerclosedtest, suite: 'Sockets')
+socketfailedsendtest = executable('socketfailedsendtest', 'socket_failed_send_unit.cpp', header_tgts,
+                                  dependencies: libmist_dep)
+test('A write to a peer that is gone closes the connection and queues nothing', socketfailedsendtest, suite: 'Sockets')
 
 udpsendsockettest = executable('udpsendsockettest', 'udp_send_socket_unit.cpp', header_tgts,
                                dependencies: libmist_dep)

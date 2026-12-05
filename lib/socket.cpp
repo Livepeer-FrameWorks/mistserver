@@ -1824,9 +1824,11 @@ void Socket::Connection::send(const char *data, size_t len) {
   size_t i = 0;
   do {
     size_t written = iwrite(data + i, std::min(len - i, (size_t)SOCKETSIZE));
+    // A write that failed closed the connection: the rest has nowhere to go.
+    if (!connected()) { break; }
     if (i + written < len && !blocking) {
       // Socket full? Buffer the rest, if non-blocking
-      INFO_MSG("Socket full - buffering %zu bytes", len - i);
+      INFO_MSG("Socket full - buffering %zu bytes", len - i - written);
       upBuffer.append(data + i + written, len - i - written);
       break;
     }
