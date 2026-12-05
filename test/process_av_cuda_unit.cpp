@@ -80,6 +80,34 @@ int main() {
     puts("PASS CUDA encoder transfers differing pools on device and reuses a shared pool directly");
     avcodec_free_context(&encoder);
   }
+  {
+    // A VideoToolbox decode of a 10-bit or 4:2:2 source holds frames the 8-bit 4:2:0 upload pool
+    // of the encoder cannot take: those are converted in system memory, at any size.
+    AVCodecContext *encoder = avcodec_alloc_context3(0);
+    assert(encoder);
+    encoder->pix_fmt = AV_PIX_FMT_VIDEOTOOLBOX;
+    encoder->hw_frames_ctx = av_buffer_allocz(sizeof(AVHWFramesContext));
+    assert(encoder->hw_frames_ctx);
+    ((AVHWFramesContext *)encoder->hw_frames_ctx->data)->sw_format = AV_PIX_FMT_NV12;
+    frame->format = AV_PIX_FMT_VIDEOTOOLBOX;
+    for (const auto format : {AV_PIX_FMT_P010LE, AV_PIX_FMT_P210LE, AV_PIX_FMT_NV16, AV_PIX_FMT_YUV420P10LE}) {
+      pool->sw_format = format;
+      for (bool unchanged : {true, false}) {
+        if (Mist::keepVideoOnDevice(frame, encoder, unchanged)) {
+          fprintf(stderr, "a VideoToolbox %s frame reaches an NV12 encoder pool without conversion\n", av_get_pix_fmt_name(format));
+          return 1;
+        }
+      }
+    }
+    pool->sw_format = AV_PIX_FMT_NV12;
+    assert(Mist::keepVideoOnDevice(frame, encoder, true));
+    assert(Mist::keepVideoOnDevice(frame, encoder, false));
+    av_buffer_unref(&encoder->hw_frames_ctx);
+    assert(!Mist::keepVideoOnDevice(frame, encoder, true));
+    puts("PASS VideoToolbox frames stay on the device only in the encoder pool's own format");
+    avcodec_free_context(&encoder);
+    frame->format = AV_PIX_FMT_CUDA;
+  }
   pool->sw_format = AV_PIX_FMT_NONE;
   assert(!Mist::cudaDownloadFilters(frame, filters));
   av_frame_free(&frame);

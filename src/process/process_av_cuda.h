@@ -10,12 +10,14 @@ extern "C" {
 }
 
 namespace Mist {
+  /// Whether a decoded device frame goes to the encoder without passing through system memory.
+  /// The encoder's upload pool holds one software format, such as 8-bit 4:2:0, so a frame with
+  /// another one (10-bit, 4:2:2) is converted in system memory first. VideoToolbox scales on the
+  /// device, CUDA frames stay only at their decoded size.
   inline bool keepVideoOnDevice(const AVFrame *input, const AVCodecContext *encoder, bool unchanged) {
     if (!input || !encoder || input->format != encoder->pix_fmt) { return false; }
-    if (input->format == AV_PIX_FMT_VIDEOTOOLBOX) { return true; }
-    if (input->format != AV_PIX_FMT_CUDA || !unchanged || !input->hw_frames_ctx || !encoder->hw_frames_ctx) {
-      return false;
-    }
+    if (input->format != AV_PIX_FMT_VIDEOTOOLBOX && (input->format != AV_PIX_FMT_CUDA || !unchanged)) { return false; }
+    if (!input->hw_frames_ctx || !encoder->hw_frames_ctx) { return false; }
     const AVHWFramesContext *source = (const AVHWFramesContext *)input->hw_frames_ctx->data;
     const AVHWFramesContext *target = (const AVHWFramesContext *)encoder->hw_frames_ctx->data;
     return source->sw_format != AV_PIX_FMT_NONE && source->sw_format == target->sw_format;

@@ -1507,6 +1507,18 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('All eight orientations produce upright ladder and thumbnail pixels', find_program('python3'),
        args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
        env: ['MIST_ORIENTATION_ALL=1'], depends: media_test_deps, suite: 'Processing', timeout: 240, is_parallel: false)
+  highdepthbackends = [['sw', 'in software']]
+  if host_machine.system() == 'darwin'
+    highdepthbackends += [['hw', 'with VideoToolbox']]
+  endif
+  foreach source : [['main10', 'An HEVC Main 10 source'], ['422', 'An HEVC 10-bit 422 source']]
+    foreach backend : highdepthbackends
+      test(source[1] + ' becomes 8-bit 420 H.264 at its own size and scaled ' + backend[1], find_program('python3'),
+           args: [files('process_av_high_depth_integration.py'), meson.project_build_root(), ffmpeg_program,
+                  ffprobe_program, source[0], backend[0]],
+           depends: media_test_deps, suite: 'Processing', timeout: 300, is_parallel: false)
+    endforeach
+  endforeach
   if host_machine.system() == 'darwin'
     test('Automatic macOS processing tries hardware before software', find_program('python3'),
          args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
