@@ -2667,12 +2667,26 @@ namespace Mist{
             if (span == writtenSpans.end()) {
               writtenSpans[thisIdx] = std::make_pair(thisTime, thisTime);
               const size_t src = M.getSourceTrack(thisIdx);
+              if (src != INVALID_TRACK_ID) { writtenSourceTracks[thisIdx] = src; }
               if (src != INVALID_TRACK_ID && M.trackLoaded(src)) {
                 writtenSources[thisIdx] = M.getTrackIdentifier(src);
               }
             } else {
               if (thisTime < span->second.first) { span->second.first = thisTime; }
               if (thisTime > span->second.second) { span->second.second = thisTime; }
+            }
+            if (thisPacket.getFlag("keyframe")) {
+              std::map<size_t, std::pair<uint64_t, uint64_t>>::iterator key = writtenKeyIntervals.find(thisIdx);
+              if (key == writtenKeyIntervals.end()) {
+                writtenKeyIntervals[thisIdx] = std::make_pair(thisTime, 0);
+              } else if (thisTime > key->second.first) {
+                if (thisTime - key->second.first > key->second.second) { key->second.second = thisTime - key->second.first; }
+                key->second.first = thisTime;
+              }
+            }
+            if (thisBootMs >= writtenSourceEndsCheckedMs + 500) {
+              writtenSourceEndsCheckedMs = thisBootMs;
+              noteWrittenSourceEnds();
             }
           }
           sendNext();
@@ -2694,8 +2708,8 @@ namespace Mist{
         outputFailed = true;
         Util::logExitReason(ER_SHM_LOST, "%s ended %s before it played out its tracks",
                             bufferEnded ? "stream buffer" : "the session of this recording", bufferEnded ? "the recording" : "it");
-      } else {
-        failForRefusedFrame();
+      } else if (!failForRefusedFrame() && processing && reachedEnd && cleanReason) {
+        failForTrackCutShort();
       }
     }
     if (!Util::Config::is_active) { Util::logExitReason(ER_UNKNOWN, "set inactive"); }
@@ -4053,6 +4067,60 @@ namespace Mist{
       default: Util::logExitReason(ER_INTERNAL_ERROR, "a frame of the stream did not fit its data page");
     }
     return true;
+  }
+
+  /// Remembers how far the source of every derived track this recording wrote has reached.
+  void Output::noteWrittenSourceEnds() {
+    if (!M) { return; }
+    for (const auto & it : writtenSourceTracks) {
+      if (!M.trackLoaded(it.second)) { continue; }
+      const uint64_t sourceEnd = M.getLastms(it.second);
+      if (sourceEnd > writtenSourceEnds[it.first]) { writtenSourceEnds[it.first] = sourceEnd; }
+    }
+  }
+
+  /// Fails a processing recording that played out to its end but misses the end of a process
+  /// output track it wrote (processingRecordingTrackCutShort): the producer of that track stopped
+  /// before its source did, so the file is incomplete although the recording reached its end.
+  /// The end it is held to is its source's end, or the end of the recording when that came
+  /// first (a planned stop). The reason names the first such track.
+  bool Output::failForTrackCutShort() {
+    noteWrittenSourceEnds();
+    const bool endOfStream = !strcmp(Util::mRExitReason, ER_CLEAN_EOF);
+    for (const auto & it : writtenSourceTracks) {
+      const size_t trackIdx = it.first;
+      const auto span = writtenSpans.find(trackIdx);
+      const auto sourceEnd = writtenSourceEnds.find(trackIdx);
+      if (span == writtenSpans.end() || sourceEnd == writtenSourceEnds.end()) { continue; }
+      uint64_t end = sourceEnd->second;
+      if (!endOfStream && lastPacketTime < end) { end = lastPacketTime; }
+      JSON::Value track;
+      if (recordedTrackDetails.count(trackIdx)) {
+        track = recordedTrackDetails[trackIdx];
+      } else if (M && recordedTrackDescribable(M, trackIdx)) {
+        describeRecordedTrack(M, trackIdx, track);
+      }
+      const std::string type = track["type"].asString();
+      const std::string codec = track["codec"].asString();
+      const uint64_t keyInterval = writtenKeyIntervals.count(trackIdx) ? writtenKeyIntervals[trackIdx].second : 0;
+      if (!processingRecordingTrackCutShort(true, type, codec, span->second.second, end,
+                                            processingTrackEndToleranceMs(keyInterval))) {
+        continue;
+      }
+      std::string name = type + " track " + std::to_string(trackIdx) + " (" + codec;
+      if (track["width"].asInt() && track["height"].asInt()) {
+        name += " " + track["width"].asString() + "x" + track["height"].asString();
+      }
+      if (writtenSources.count(trackIdx)) { name += " from " + writtenSources[trackIdx]; }
+      name += ")";
+      Util::exitReason[0] = 0;
+      outputFailed = true;
+      Util::logExitReason(ER_TRACK_CUT_SHORT,
+                          "%s ends at %" PRIu64 "ms, %" PRIu64 "ms before its source ends at %" PRIu64 "ms: its process stopped early",
+                          name.c_str(), span->second.second, end - span->second.second, end);
+      return true;
+    }
+    return false;
   }
 
   void Output::refreshProcessStreamState() {

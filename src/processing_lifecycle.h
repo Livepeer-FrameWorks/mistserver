@@ -213,6 +213,28 @@ namespace Mist {
     return processingRecording && !reachedEnd && nodeEndedIt && cleanReason;
   }
 
+  /// The shortest shortfall at which a processing recording counts a process output track as cut short.
+  static const uint64_t PROCESSING_TRACK_END_TOLERANCE_MS = 2000;
+
+  /// How far a process output track may end before its source in a processing recording that
+  /// played out to its end: one key interval of what the recording wrote on that track (its
+  /// producer may leave a last, incomplete one out), and at least PROCESSING_TRACK_END_TOLERANCE_MS.
+  inline uint64_t processingTrackEndToleranceMs(uint64_t writtenKeyIntervalMs) {
+    return writtenKeyIntervalMs > PROCESSING_TRACK_END_TOLERANCE_MS ? writtenKeyIntervalMs : PROCESSING_TRACK_END_TOLERANCE_MS;
+  }
+
+  /// Whether a processing recording that played out to its end misses the end of a track it wrote:
+  /// a process output (derived) audio or video track whose last written frame lies more than the
+  /// tolerance before the end of its source track. Its producer stopped early (it crashed, failed
+  /// or exited and was not restarted) while the source went on, so the file holds only part of that
+  /// rendition. Original tracks are the source itself, JPEG tracks are thumbnails taken at an
+  /// interval, and metadata and subtitle tracks may end anywhere; none of them are judged.
+  inline bool processingRecordingTrackCutShort(bool derived, const std::string & type, const std::string & codec,
+                                               uint64_t writtenLastMs, uint64_t sourceLastMs, uint64_t toleranceMs) {
+    if (!derived || (type != "video" && type != "audio") || codec == "JPEG") { return false; }
+    return sourceLastMs > writtenLastMs + toleranceMs;
+  }
+
   /// Whether a live read waits for a track to reach the seek position: while it has a producer,
   /// or the buffer keeps it for a producer or publisher that is coming back (heldForResume). An
   /// unclaimed track nobody comes back for gets nothing more, so there is nothing to wait for.

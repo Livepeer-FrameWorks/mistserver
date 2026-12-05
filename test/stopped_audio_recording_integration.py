@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""An exhausted, stopped audio rendition must not be reselected by a bounded recording."""
+"""An exhausted, stopped audio rendition must not be reselected by a bounded recording.
+
+The recording misses the end of that rendition, so it fails (TRACK_CUT_SHORT) and removes its file.
+A hard link to the file, taken while it is written, keeps what the recording wrote for the checks.
+"""
 import json
 import os
 from pathlib import Path
@@ -42,10 +46,16 @@ try:
                     return int(pid)
             return None
         pid = until(produced_audio, 15, 'the audio encoder never produced its first second')
+        written = f.root / 'written.mkv'
+        os.link(recording, written)
         os.kill(pid, signal.SIGTERM)
-        assert child.wait(timeout=35) == 0, 'bounded recording failed after its audio producer stopped'
+        assert child.wait(timeout=35) == 1, 'a bounded recording that misses the end of its audio rendition must fail'
+    output_log = (f.root / 'output.log').read_text(errors='replace')
+    assert 'Logging unclean exit reason: audio track' in output_log and 'its process stopped early' in output_log, (
+        'the recording must fail on the audio rendition it misses the end of')
+    assert not recording.exists(), 'the incomplete recording was kept'
     probe = json.loads(subprocess.check_output([ffprobe, '-v', 'error', '-show_streams', '-show_packets', '-of', 'json',
-                                               str(recording)], env=f.tool_env, timeout=15))
+                                               str(written)], env=f.tool_env, timeout=15))
     audio = [track for track in probe['streams'] if track['codec_name'] == 'aac']
     assert len(audio) == 1, audio
     packets = [packet for packet in probe['packets'] if packet['stream_index'] == audio[0]['index']]
@@ -56,7 +66,7 @@ try:
     video = [packet for packet in probe['packets'] if packet['codec_type'] == 'video']
     assert len(video) >= 59, ('stopped audio truncated the continuing video', len(video))
     success = True
-    print('PASS stopped AAC rendition retained %d unique packets; continuing video retained %d frames' %
+    print('PASS stopped AAC rendition failed the recording, which wrote %d unique packets of it and %d video frames' %
           (len(packets), len(video)), flush=True)
 finally:
     if not success:

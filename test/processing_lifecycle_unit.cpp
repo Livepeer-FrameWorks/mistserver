@@ -250,6 +250,32 @@ int main() {
     return fail("recordings of ordinary streams keep their reason");
   }
 
+  if (processingTrackEndToleranceMs(0) != PROCESSING_TRACK_END_TOLERANCE_MS ||
+      processingTrackEndToleranceMs(1000) != PROCESSING_TRACK_END_TOLERANCE_MS || processingTrackEndToleranceMs(6000) != 6000) {
+    return fail("a process output track may end one written key interval before its source, and at least the floor");
+  }
+  if (!processingRecordingTrackCutShort(true, "video", "H264", 3687, 11979, 2000)) {
+    return fail("a rendition that ends seconds before its source cuts the processing recording short");
+  }
+  if (!processingRecordingTrackCutShort(true, "audio", "AAC", 3000, 12010, 2000)) {
+    return fail("a transcoded audio track that ends seconds before its source cuts the processing recording short");
+  }
+  if (processingRecordingTrackCutShort(true, "video", "H264", 11937, 11979, 2000) ||
+      processingRecordingTrackCutShort(true, "video", "H264", 9979, 11979, 2000)) {
+    return fail("a rendition that ends within the tolerance of its source is complete");
+  }
+  if (processingRecordingTrackCutShort(false, "video", "H264", 3687, 11979, 2000)) {
+    return fail("an original track is the source itself and is not judged against it");
+  }
+  if (processingRecordingTrackCutShort(true, "video", "JPEG", 3000, 11979, 2000) ||
+      processingRecordingTrackCutShort(true, "meta", "JSON", 3000, 11979, 2000) ||
+      processingRecordingTrackCutShort(true, "subtitle", "subtitle", 3000, 11979, 2000)) {
+    return fail("thumbnail, metadata and subtitle outputs may end anywhere");
+  }
+  if (processingRecordingTrackCutShort(true, "video", "H264", 12000, 11979, 2000)) {
+    return fail("a rendition that ends after its source is complete");
+  }
+
   if (!seekWaitsForTrack(true, true, false, 1000, 2000)) {
     return fail("a live seek waits for a claimed track to reach the position");
   }

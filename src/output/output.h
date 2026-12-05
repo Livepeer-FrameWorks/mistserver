@@ -201,9 +201,18 @@ namespace Mist{
     /// Source identifier of each derived track, taken when its first packet
     /// was written: by exit the buffer may have torn the source down.
     std::map<size_t, std::string> writtenSources;
+    /// Source track index of each derived track this recording wrote, and the furthest its source
+    /// was seen to reach while recording: by exit the source may no longer be readable here.
+    std::map<size_t, size_t> writtenSourceTracks;
+    std::map<size_t, uint64_t> writtenSourceEnds;
+    uint64_t writtenSourceEndsCheckedMs = 0;
+    /// Last written keyframe time and the longest interval between written keyframes per track.
+    std::map<size_t, std::pair<uint64_t, uint64_t>> writtenKeyIntervals;
+    void noteWrittenSourceEnds();
     void rememberRecordedTrack(size_t trackIdx);
     void refreshProcessStreamState();
     bool failForRefusedFrame();
+    bool failForTrackCutShort();
     bool reachedEnd = false; ///< playback stopped at the end of the stream or at its planned stop point
     bool bufferEndedOutput();
     bool sessionGaveUp = false; ///< the session ended without being told to stop, and ended this output

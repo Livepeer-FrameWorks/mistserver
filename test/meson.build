@@ -2217,6 +2217,17 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('A processing recording fails with a reason for every refused frame', find_program('python3'),
        args: [files('processing_refused_frame_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+  foreach name, mode : {
+    'A complete processing recording ends cleanly': 'complete',
+    'A processing recording whose rendition was killed fails': 'killed',
+    'A processing recording whose rendition was stopped fails': 'stopped',
+    'A processing recording whose rendition masks the source and was killed fails': 'masked',
+  }
+    test(name, find_program('python3'),
+         args: [files('processing_track_cut_short_integration.py'), mode, meson.project_build_root(), ffmpeg_program,
+                ffprobe_program],
+         depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+  endforeach
 endif
 
 if host_machine.system() != 'windows'
