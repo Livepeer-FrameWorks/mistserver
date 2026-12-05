@@ -178,7 +178,7 @@ namespace Controller {
         }
       }
       if (!found) {
-        INFO_MSG("Adding new stream: %s", newStream.uri.c_str());
+        INFO_MSG("Adding new stream: %s", HTTP::logTarget(newStream.uri).c_str());
         device.streams.push_back(newStream);
       }
     }

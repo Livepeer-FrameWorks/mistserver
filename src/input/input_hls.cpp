@@ -204,7 +204,9 @@ namespace Mist{
     }else{
       uriSrc = uriSource;
     }
-    if (uriSrc.size()){INFO_MSG("Adding variant playlist: %s -> %s", relurl.c_str(), uriSrc.c_str());}
+    if (uriSrc.size()) {
+      INFO_MSG("Adding variant playlist: %s -> %s", HTTP::logTarget(relurl).c_str(), HTTP::logTarget(uriSrc).c_str());
+    }
     lastSegment = 0;
     waitTime = 2;
     noChangeCount = 0;
@@ -260,7 +262,7 @@ namespace Mist{
     size_t dataLen;
     plsDL.readAll(dataPtr, dataLen);
     if (!dataLen){
-      FAIL_MSG("Could not download playlist '%s', aborting.", uri.c_str());
+      FAIL_MSG("Could not download playlist '%s', aborting.", HTTP::logTarget(uri).c_str());
       reloadNext = Util::bootSecs() + waitTime;
       return false;
     }
@@ -272,9 +274,9 @@ namespace Mist{
     {// Mutex scope
       // Block the main thread from reading listEntries and firstIndex
       std::lock_guard<std::mutex> guard(entryMutex);
-      DONTEVEN_MSG("Reloading playlist '%s'", uri.c_str());
+      DONTEVEN_MSG("Reloading playlist '%s'", HTTP::logTarget(uri).c_str());
       while (std::getline(input, line)){
-        DONTEVEN_MSG("Parsing line '%s'", line.c_str());
+        DONTEVEN_MSG("Parsing line '%s'", HTTP::logTarget(line).c_str());
         cleanLine(line);
         if (line.empty()){continue;}// skip empty lines
 
@@ -303,14 +305,14 @@ namespace Mist{
             if (!keys.count(keyUri)){
               HTTP::URIReader keyDL;
               if (!keyDL.open(root.link(keyUri)) || !keyDL){
-                FAIL_MSG("Could not retrieve decryption key from '%s'", root.link(keyUri).getUrl().c_str());
+                FAIL_MSG("Could not retrieve decryption key from '%s'", HTTP::logTarget(root.link(keyUri).getUrl()).c_str());
                 continue;
               }
               char *keyPtr;
               size_t keyLen;
               keyDL.readAll(keyPtr, keyLen);
               if (!keyLen){
-                FAIL_MSG("Could not retrieve decryption key from '%s'", root.link(keyUri).getUrl().c_str());
+                FAIL_MSG("Could not retrieve decryption key from '%s'", HTTP::logTarget(root.link(keyUri).getUrl()).c_str());
                 continue;
               }
               keys.insert(std::pair<std::string, std::string>(keyUri, std::string(keyPtr, keyLen)));
@@ -378,7 +380,7 @@ namespace Mist{
             if (!maps.count(mapUri+mapRange)){
               HTTP::URIReader mapDL;
               if (!mapDL.open(root.link(mapUri)) || !mapDL){
-                FAIL_MSG("Could not retrieve map from '%s'", root.link(mapUri).getUrl().c_str());
+                FAIL_MSG("Could not retrieve map from '%s'", HTTP::logTarget(root.link(mapUri).getUrl()).c_str());
                 continue;
               }
               char *mapPtr;
@@ -395,7 +397,7 @@ namespace Mist{
               if (!mapLen){mapLen = mapPLen;}
               if (mapLen < mapPLen){mapPLen = mapLen;}
               if (!mapPLen){
-                FAIL_MSG("Could not retrieve map from '%s'", root.link(mapUri).getUrl().c_str());
+                FAIL_MSG("Could not retrieve map from '%s'", HTTP::logTarget(root.link(mapUri).getUrl()).c_str());
                 continue;
               }
               maps.insert(std::pair<std::string, std::string>(mapUri+mapRange, std::string(mapPtr, mapPLen)));
@@ -424,11 +426,11 @@ namespace Mist{
             streamIsVOD = true;
             continue;
           }
-          VERYHIGH_MSG("ignoring line: %s.", line.c_str());
+          VERYHIGH_MSG("ignoring line: %s.", HTTP::logTarget(line).c_str());
           continue;
         }
         if (line[0] == '#'){
-          VERYHIGH_MSG("ignoring line: %s.", line.c_str());
+          VERYHIGH_MSG("ignoring line: %s.", HTTP::logTarget(line).c_str());
           continue;
         }
 
@@ -496,7 +498,7 @@ namespace Mist{
       if (startByte == std::string::npos && lenByte){startByte = 0;}
     }
     if ((lenByte && startByte == std::string::npos) || (!lenByte && startByte != std::string::npos)){
-      WARN_MSG("Invalid byte range entry for segment: %s", filename.c_str());
+      WARN_MSG("Invalid byte range entry for segment: %s", HTTP::logTarget(filename).c_str());
       lenByte = 0;
       startByte = std::string::npos;
     }
@@ -531,9 +533,10 @@ namespace Mist{
     // The mutex assures we have a unique count/number.
     if (!id){id = listEntries.size() + 1;}
     if (entry.startAtByte){
-      HIGH_MSG("Adding entry '%s' (%" PRIu64 "-%" PRIu64 ") to ID %u", filename.c_str(), entry.startAtByte, entry.stopAtByte, id);
+      HIGH_MSG("Adding entry '%s' (%" PRIu64 "-%" PRIu64 ") to ID %u", HTTP::logTarget(filename).c_str(),
+               entry.startAtByte, entry.stopAtByte, id);
     }else{
-      HIGH_MSG("Adding entry '%s' to ID %u", filename.c_str(), id);
+      HIGH_MSG("Adding entry '%s' to ID %u", HTTP::logTarget(filename).c_str(), id);
     }
     playlist_urls[JSON::Value(id).asString()] = relurl;
     listEntries[id].push_back(entry);
@@ -1358,7 +1361,7 @@ namespace Mist{
 
     bool isUrl = (playlistLocation.find("://") != std::string::npos);
     if (isUrl){
-      INFO_MSG("Downloading main playlist file from '%s'", uri.c_str());
+      INFO_MSG("Downloading main playlist file from '%s'", HTTP::logTarget(uri).c_str());
       HTTP::URIReader plsDL;
       if (!plsDL.open(playlistRootPath) || !plsDL){
         Util::logExitReason(ER_READ_START_FAILURE, "Could not open main playlist, aborting");
@@ -1383,7 +1386,8 @@ namespace Mist{
       }
       fileSource.open(playlistLocation.c_str());
       if (!fileSource.good()){
-        Util::logExitReason(ER_READ_START_FAILURE, "Could not open playlist (%s): %s", strerror(errno), playlistLocation.c_str());
+        Util::logExitReason(ER_READ_START_FAILURE, "Could not open playlist (%s): %s", strerror(errno),
+                            HTTP::logTarget(playlistLocation).c_str());
       }
     }
 
@@ -1448,7 +1452,7 @@ namespace Mist{
           ret |= readPlaylist(playlistRootPath.link(line), line, fullInit);
         }else{
           INFO_MSG("skipping variant playlist %s, none of the codecs are supported",
-                   playlistRootPath.link(line).getUrl().c_str());
+                   HTTP::logTarget(playlistRootPath.link(line).getUrl()).c_str());
         }
 
       }else if (line.compare(0, 12, "#EXT-X-MEDIA") == 0){
@@ -1483,7 +1487,7 @@ namespace Mist{
         if (M.getLive()){meta.setBootMsOffset(streamOffset);}
       }else{
         // ignore wrong lines
-        VERYHIGH_MSG("ignore wrong line: %s", line.c_str());
+        VERYHIGH_MSG("ignore wrong line: %s", HTTP::logTarget(line).c_str());
       }
     }
 
@@ -1520,7 +1524,7 @@ namespace Mist{
     }else{
       urlBuffer = uri.getUrl() + "\n" + relurl;
     }
-    VERYHIGH_MSG("Adding playlist(s): %s", urlBuffer.c_str());
+    VERYHIGH_MSG("Adding playlist(s): %s", HTTP::logTarget(urlBuffer).c_str());
     bool inited = false;
     std::thread runList([urlBuffer, fullInit, &inited](){
       if (!urlBuffer.size()){return;}// abort if we received a null pointer - something is seriously wrong
@@ -1540,7 +1544,7 @@ namespace Mist{
       inited = true;
       plsInitCount++;
       if (!fullInit){
-        INFO_MSG("Thread for %s exiting", pls->uri.c_str());
+        INFO_MSG("Thread for %s exiting", HTTP::logTarget(pls->uri).c_str());
         return;
       }// Exit because init-only mode
 
@@ -1551,12 +1555,12 @@ namespace Mist{
           pls->reload();
         }
       }
-      INFO_MSG("Downloader thread for '%s' exiting", pls->uri.c_str());
+      INFO_MSG("Downloader thread for '%s' exiting", HTTP::logTarget(pls->uri).c_str());
     });
     runList.detach(); // Abandon the thread, it's now running independently
     uint32_t timeout = 0;
     while (!inited && ++timeout < 100){Util::sleep(100);}
-    if (timeout >= 100){WARN_MSG("Thread start timed out for: %s", urlBuffer.c_str());}
+    if (timeout >= 100) { WARN_MSG("Thread start timed out for: %s", HTTP::logTarget(urlBuffer).c_str()); }
     return true;
   }
 
@@ -1581,7 +1585,7 @@ namespace Mist{
         segDowner.setInit(playlistMapping[currentPlaylist]->maps[ntry.mapName]);
       }
       if (!loadSegment(segDowner, ntry)){
-        ERROR_MSG("Could not download segment: %s", ntry.filename.c_str());
+        ERROR_MSG("Could not download segment: %s", HTTP::logTarget(ntry.filename).c_str());
         return false;
       }
       // If we have an offset, load it

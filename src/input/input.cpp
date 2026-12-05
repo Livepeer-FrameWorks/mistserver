@@ -775,7 +775,8 @@ namespace Mist{
       headerFromDisk = false;
       uint64_t timer = Util::getMicros();
       if (!readHeader() || (!M && needsLock())){
-        Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed", config->getString("input").c_str());
+        Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed",
+                            HTTP::logTarget(config->getString("input")).c_str());
         return exitAndLogReason();
       }
       timer = Util::getMicros(timer);
@@ -787,7 +788,7 @@ namespace Mist{
         M.toFile(config->getString("input") + ".dtsh");
       } else {
         // A cached header without tracks would be read back by the next input instead of the source.
-        WARN_MSG("Not caching a header without tracks for %s", config->getString("input").c_str());
+        WARN_MSG("Not caching a header without tracks for %s", HTTP::logTarget(config->getString("input")).c_str());
       }
     }
     postHeader();

@@ -102,7 +102,9 @@ namespace Mist{
       return false;
     }
     if (!inFile.isSeekable()){
-      Util::logExitReason(ER_READ_START_FAILURE, "MP4 input only supports seekable data sources, for now, and this source is not seekable: %s", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE,
+                          "MP4 input only supports seekable data sources, for now, and this source is not seekable: %s",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     return true;
@@ -127,7 +129,8 @@ namespace Mist{
 
   bool InputMP4::readHeader(){
     if (!inFile){
-      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     bool hasMoov = false;
@@ -193,9 +196,11 @@ namespace Mist{
 
     if (!hasMoov){
       if (!inFile){
-        Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: URIReader for source file was disconnected!", config->getString("input").c_str());
+        Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: URIReader for source file was disconnected!",
+                            HTTP::logTarget(config->getString("input")).c_str());
       }else{
-        Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: No MOOV box found in source file; aborting!", config->getString("input").c_str());
+        Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: No MOOV box found in source file; aborting!",
+                            HTTP::logTarget(config->getString("input")).c_str());
       }
       return false;
     }

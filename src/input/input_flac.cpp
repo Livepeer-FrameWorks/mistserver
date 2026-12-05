@@ -67,7 +67,8 @@ namespace Mist{
   bool InputFLAC::preRun(){
     inFile = fopen(config->getString("input").c_str(), "r");
     if (!inFile){
-      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     return true;
@@ -106,7 +107,8 @@ namespace Mist{
 
   bool InputFLAC::readHeader(){
     if (!inFile){
-      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
 

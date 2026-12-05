@@ -140,13 +140,13 @@ namespace Mist{
       pid_t inProc = Util::Procs::StartPiped(args, &fin, &fout, 0);
       if (fout == -1){
         Util::logExitReason(ER_EXEC_FAILURE, "Unable to start mkv-exec process `%s`",
-                            config->getString("input").substr(9).c_str());
+                            HTTP::logTarget(config->getString("input")).c_str());
         return false;
       }
       dup2(fout, 0);
       inFile.open(0);
       inFile.binaryMode();
-      INFO_MSG("Reading from process %d: %s", inProc, config->getString("input").substr(9).c_str());
+      INFO_MSG("Reading from process %d: %s", inProc, HTTP::logTarget(config->getString("input")).c_str());
       return true;
     }
     if (config->getString("input") == "-"){
@@ -156,7 +156,8 @@ namespace Mist{
       // open File
       inFile.open(config->getString("input"));
       if (!inFile){
-        Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", config->getString("input").c_str());
+        Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed",
+                            HTTP::logTarget(config->getString("input")).c_str());
         return false;
       }
       standAlone = inFile.isSeekable();
@@ -299,7 +300,8 @@ namespace Mist{
 
   bool InputEBML::readHeader(){
     if (!inFile){
-      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     if (!meta || (needsLock() && isSingular())){

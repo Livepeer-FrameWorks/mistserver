@@ -32,7 +32,7 @@ namespace Mist{
 
       int fin = -1, fout = -1;
       inputProcess = Util::Procs::StartPiped(args, &fin, &fout, 0);
-      INFO_MSG("Reading from process %d: %s", inputProcess, config->getString("input").substr(10).c_str());
+      INFO_MSG("Reading from process %d: %s", inputProcess, HTTP::logTarget(config->getString("input")).c_str());
       myConn.open(-1, fout);
     }else{
       myConn.open(fileno(stdout), fileno(stdin));
@@ -55,7 +55,7 @@ namespace Mist{
   bool InputH264::checkArguments(){
     std::string input = config->getString("input");
     if (input != "-" && input.substr(0, 10) != "h264-exec:"){
-      Util::logExitReason(ER_FORMAT_SPECIFIC, "Unsupported input type: %s", input.c_str());
+      Util::logExitReason(ER_FORMAT_SPECIFIC, "Unsupported input type: %s", HTTP::logTarget(input).c_str());
       return false;
     }
     return true;

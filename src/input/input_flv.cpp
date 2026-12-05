@@ -60,7 +60,8 @@ namespace Mist{
     // open File
     inFile = fopen(config->getString("input").c_str(), "r");
     if (!inFile){
-      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     struct stat statData;
@@ -89,7 +90,8 @@ namespace Mist{
 
   bool InputFLV::readHeader(){
     if (!inFile){
-      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     meta.reInit(isSingular() ? streamName : "");

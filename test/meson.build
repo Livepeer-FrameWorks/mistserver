@@ -2254,4 +2254,6 @@ test('Buffer publishes live metadata before accepting readers', bufferreadytest,
 if python_program.found()
   test('All output connectors omit publishing URLs from refusal logs', python_program,
        args: [meson.project_source_root() / 'test/push_refusal_logs.py'], suite: 'HTTP')
+  test('Inputs and libraries log source URLs without credentials or tokens', python_program,
+       args: [meson.project_source_root() / 'test/source_url_logs.py'], suite: 'HTTP')
 endif

@@ -146,12 +146,13 @@ namespace Mist{
       srtConn = new Socket::SRTConnection(s);
       streamName = baseStreamName;
       std::string streamid = srtConn->getStreamName();
-      if (streamid.size()) { INFO_MSG("Received SRT streamid '%s'", streamid.c_str()); }
+      // A stream ID can be the key of the push, so it is not logged.
+      if (streamid.size()) { INFO_MSG("Received an SRT stream ID"); }
       if (accMode == 0){
         if (streamid.size()) { streamName += "+" + streamid; }
       }else if(accMode == 2){
         if (streamName != streamid){
-          FAIL_MSG("Stream ID '%s' does not match stream name, push blocked", streamid.c_str());
+          FAIL_MSG("Stream ID does not match stream name, push blocked");
           srtConn->close();
           srtConn = 0;
         }
@@ -183,7 +184,7 @@ namespace Mist{
     std::string source = config->getString("input");
     standAlone = false;
     HTTP::URL u(source);
-    INFO_MSG("Parsed url: %s", u.getUrl().c_str());
+    INFO_MSG("Parsed url: %s", HTTP::logTarget(u.getUrl()).c_str());
     if (Socket::interpretSRTMode(u) == "listener"){
       std::map<std::string, std::string> arguments;
       HTTP::parseVars(u.args, arguments);
@@ -251,7 +252,7 @@ namespace Mist{
           ++connectCnt;
         } while (!*srtConn && connectCnt < 10);
       }
-      if (!*srtConn){WARN_MSG("Connecting to %s timed out", u.getUrl().c_str());}
+      if (!*srtConn) { WARN_MSG("Connecting to %s timed out", HTTP::logTarget(u.getUrl()).c_str()); }
     }
     return true;
   }

@@ -84,7 +84,7 @@ namespace Mist{
   bool InputSDP::checkArguments(){
     const std::string &inpt = config->getString("input");
     if (inpt.substr(inpt.length() - 4) != ".sdp"){
-      Util::logExitReason(ER_FORMAT_SPECIFIC, "Expected a SDP file but received: '%s'", inpt.c_str());
+      Util::logExitReason(ER_FORMAT_SPECIFIC, "Expected a SDP file but received: '%s'", HTTP::logTarget(inpt).c_str());
       return false;
     }
     return true;
@@ -96,7 +96,8 @@ namespace Mist{
     reader.open(inpt);
     // Will return false if it cant open file or it is EOF
     if (!reader){
-      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     return true;

@@ -153,7 +153,8 @@ HTTP::URL::URL(const std::string &url){
     port = host;
     host = "";
   }
-  EXTREME_MSG("URL: %s", getUrl().c_str());
+  // Only what logTarget keeps: the credentials, path and arguments can hold a secret.
+  EXTREME_MSG("URL: %s://%s:%s", protocol.c_str(), host.c_str(), port.c_str());
 }
 
 /// Returns the port in numeric format

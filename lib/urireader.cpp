@@ -147,7 +147,7 @@ namespace HTTP{
         endPos = std::string::npos;
         totalSize = std::string::npos;
         if (!downer.getSocket()){
-          FAIL_MSG("Could not open '%s': %s", myURI.getUrl().c_str(), downer.getSocket().getError().c_str());
+          FAIL_MSG("Could not open '%s': %s", HTTP::logTarget(myURI.getUrl()).c_str(), downer.getSocket().getError().c_str());
           stateType = HTTP::Closed;
           return false;
         }
@@ -227,7 +227,7 @@ namespace HTTP{
         if (downer.optionalResource) {
           // An optional resource the server does not answer for is treated as absent, instead of
           // reading whatever a GET returns (an error page) as its content.
-          MEDIUM_MSG("Optional resource '%s' is not available: %" PRIu32 " %s", myURI.getUrl().c_str(),
+          MEDIUM_MSG("Optional resource '%s' is not available: %" PRIu32 " %s", HTTP::logTarget(myURI.getUrl()).c_str(),
                      downer.getStatusCode(), downer.getStatusText().c_str());
           downer.getSocket().close();
           downer.getSocket().Received().clear();
@@ -235,7 +235,8 @@ namespace HTTP{
           stateType = HTTP::Closed;
           return false;
         } else {
-          FAIL_MSG("Error getting URI info for '%s': %" PRIu32 " %s", myURI.getUrl().c_str(), downer.getStatusCode(),
+          FAIL_MSG("Error getting URI info for '%s': %" PRIu32 " %s", HTTP::logTarget(myURI.getUrl()).c_str(),
+                   downer.getStatusCode(),
                    downer.getStatusText().c_str());
         }
         // Close the socket, and clean up the buffer
@@ -269,24 +270,24 @@ namespace HTTP{
       injectHeaders(originalUrl, "GET", downer);
       // streaming mode when size is unknown
       if (!supportRangeRequest){
-        MEDIUM_MSG("URI get without range request: %s, totalsize: %zu", myURI.getUrl().c_str(), totalSize);
+        MEDIUM_MSG("URI get without range request: %s, totalsize: %zu", HTTP::logTarget(myURI.getUrl()).c_str(), totalSize);
         downer.getNonBlocking(myURI);
       }else{
-        MEDIUM_MSG("URI get with range request: %s, totalsize: %zu", myURI.getUrl().c_str(), totalSize);
+        MEDIUM_MSG("URI get with range request: %s, totalsize: %zu", HTTP::logTarget(myURI.getUrl()).c_str(), totalSize);
         if (!downer.getRangeNonBlocking(myURI, curPos, 0)){
-          FAIL_MSG("error loading url: %s", myURI.getUrl().c_str());
+          FAIL_MSG("error loading url: %s", HTTP::logTarget(myURI.getUrl()).c_str());
         }
       }
 
       if (!downer.getSocket()){
-        FAIL_MSG("Could not open '%s': %s", myURI.getUrl().c_str(), downer.getStatusText().c_str());
+        FAIL_MSG("Could not open '%s': %s", HTTP::logTarget(myURI.getUrl()).c_str(), downer.getStatusText().c_str());
         stateType = HTTP::Closed;
         return false;
       }
       return true;
     }
 
-    FAIL_MSG("URI type not implemented: %s", myURI.getUrl().c_str());
+    FAIL_MSG("URI type not implemented: %s", HTTP::logTarget(myURI.getUrl()).c_str());
     return false;
   }
 

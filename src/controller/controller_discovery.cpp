@@ -1563,7 +1563,8 @@ namespace Controller {
       }
       std::string streamName = "cam_" + baseName;
       INFO_MSG("autoCreateCameraStreams: device='%s' streamName='%s' defIdx=%d uri='%s' exists=%s",
-               key.c_str(), streamName.c_str(), defIdx, uri.c_str(),
+               key.c_str(),
+               streamName.c_str(), defIdx, HTTP::logTarget(uri).c_str(),
                existingStreams.isMember(streamName) ? "yes" : "no");
 
       if (existingStreams.isMember(streamName)){
@@ -1574,7 +1575,8 @@ namespace Controller {
         bool sourceChanged = (currentSource != uri);
         if (sourceChanged){
           updated["source"] = uri;
-          INFO_MSG("Updating stream '%s' source: %s -> %s", streamName.c_str(), currentSource.c_str(), uri.c_str());
+          INFO_MSG("Updating stream '%s' source: %s -> %s", streamName.c_str(), HTTP::logTarget(currentSource).c_str(),
+                   HTTP::logTarget(uri).c_str());
         }
 
         // Sync thumbnailing process
@@ -1629,7 +1631,8 @@ namespace Controller {
 
       if (existingStreams.isMember(streamName)){
         INFO_MSG("Auto-created stream '%s' for device '%s' (source: %s)", streamName.c_str(),
-                 info.id.c_str(), uri.c_str());
+                 info.id.c_str(),
+                 HTTP::logTarget(uri).c_str());
       }else{
         WARN_MSG("Failed to auto-create stream '%s' for device '%s'", streamName.c_str(),
                  info.id.c_str());

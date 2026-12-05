@@ -56,6 +56,7 @@ required.update({
     'A source cannot lead its input to local services or files',
     'An AV source cannot lead its input to local services',
     'Every process applies source_mask through the shared helper',
+    'Inputs and libraries log source URLs without credentials or tokens',
     'Push targets are logged without keys',
     'A live HLS pull survives a stream that gets no track',
     'Header-only replies are complete after their headers',

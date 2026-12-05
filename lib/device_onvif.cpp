@@ -903,10 +903,10 @@ namespace ONVIF {
         auto it = services.find(service);
         if (it != services.end()) {
           serviceUrl = it->second;
-          INSANE_MSG("ONVIF: Using service URL from map: %s", serviceUrl.c_str());
+          INSANE_MSG("ONVIF: Using service URL from map: %s", HTTP::logTarget(serviceUrl).c_str());
         } else if (service == "device" && !connected) {
           serviceUrl = scheme + "://" + urlHost(host) + ":" + std::to_string(port) + path;
-          INSANE_MSG("ONVIF: Using default device service URL for initial connection: %s", serviceUrl.c_str());
+          INSANE_MSG("ONVIF: Using default device service URL for initial connection: %s", HTTP::logTarget(serviceUrl).c_str());
         } else {
           std::string error = "Service '" + service + "' endpoint not found in service map. ";
           error += "Available services: ";
@@ -916,7 +916,7 @@ namespace ONVIF {
         }
       }
 
-      INSANE_MSG("ONVIF: Sending request to %s - Action: %s", serviceUrl.c_str(), action.c_str());
+      INSANE_MSG("ONVIF: Sending request to %s - Action: %s", HTTP::logTarget(serviceUrl).c_str(), action.c_str());
 
       INSANE_MSG("ONVIF: Request body:");
       std::istringstream requestStream(redactPasswords(request));
@@ -926,7 +926,7 @@ namespace ONVIF {
       // Parse URL and create connection
       HTTP::URL url(serviceUrl);
       if (url.host.empty()) {
-        WARN_MSG("ONVIF: Invalid service URL: %s", serviceUrl.c_str());
+        WARN_MSG("ONVIF: Invalid service URL: %s", HTTP::logTarget(serviceUrl).c_str());
         return Result<std::string>{false, Error{Error::Type::Validation, "Invalid service URL"}};
       }
 
@@ -2100,7 +2100,7 @@ namespace ONVIF {
         WARN_MSG("ONVIF: No media service endpoint found");
         return Result<StreamingCapabilities>{false, Error{Error::Type::Validation, "No media service endpoint"}};
       }
-      INSANE_MSG("ONVIF: Using media service endpoint: %s", mediaXAddr.c_str());
+      INSANE_MSG("ONVIF: Using media service endpoint: %s", HTTP::logTarget(mediaXAddr).c_str());
 
       // Get media profiles first
       auto request = buildRequest("GetProfiles", [](XML::Document & doc, XML::Node & root) {
@@ -2322,7 +2322,7 @@ namespace ONVIF {
           return Result<std::string>(false, Error(Error::Type::Validation, "Missing Uri in response"));
         }
         std::string uri = uriNode.getTextContent();
-        INSANE_MSG("ONVIF: Got stream URI: %s", uri.c_str());
+        INSANE_MSG("ONVIF: Got stream URI: %s", HTTP::logTarget(uri).c_str());
         return Result<std::string>(true, uri);
       });
     } catch (const std::exception & e) {
@@ -2460,7 +2460,7 @@ namespace ONVIF {
         }
       }
 
-      WARN_MSG("ONVIF: Failed to parse device URL from XAddrs: %s", xaddrs.c_str());
+      WARN_MSG("ONVIF: Failed to parse device URL from XAddrs: %s", HTTP::logTarget(xaddrs).c_str());
       return false;
     } catch (const std::exception & e) {
       WARN_MSG("ONVIF: Failed to parse probe match: %s", e.what());
@@ -2487,7 +2487,7 @@ namespace ONVIF {
       INFO_MSG("ONVIF: Found device:");
       if (!types.empty()) { VERYHIGH_MSG("  Types: %s", types.c_str()); }
       if (!scopes.empty()) { VERYHIGH_MSG("  Scopes: %s", scopes.c_str()); }
-      if (!xaddrs.empty()) { VERYHIGH_MSG("  XAddrs: %s", xaddrs.c_str()); }
+      if (!xaddrs.empty()) { VERYHIGH_MSG("  XAddrs: %s", HTTP::logTarget(xaddrs).c_str()); }
       if (!version.empty()) { VERYHIGH_MSG("  Version: %s", version.c_str()); }
     } catch (const std::exception & e) { WARN_MSG("ONVIF: Failed to parse probe match: %s", e.what()); }
   }
@@ -3378,7 +3378,7 @@ namespace ONVIF {
 
                   info.streams.push_back(stream);
                 } catch (const std::exception & e) {
-                  WARN_MSG("ONVIF: Failed to parse stream URI %s: %s", stream.uri.c_str(), e.what());
+                  WARN_MSG("ONVIF: Failed to parse stream URI %s: %s", HTTP::logTarget(stream.uri).c_str(), e.what());
                 }
               } else {
                 WARN_MSG("ONVIF: Failed to get stream URI for profile %s with transport %s/%s: %s", profile.token.c_str(),

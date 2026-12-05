@@ -378,7 +378,7 @@ namespace Triggers{
       if (isHandled && paramsCB) { isHandled = paramsCB(trigs.getPointer("params", i)); }
 
       if (isHandled){
-        VERYHIGH_MSG("%s trigger handled by %s", type.c_str(), uri.c_str());
+        VERYHIGH_MSG("%s trigger handled by %s", type.c_str(), HTTP::logTarget(uri).c_str());
         if (dryRun) { return true; }
         std::string defaultResponse = trigs.getPointer("default", i);
         if (!defaultResponse.size()) { defaultResponse = "true"; }

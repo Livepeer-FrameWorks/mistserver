@@ -62,7 +62,8 @@ namespace Mist{
     // open File
     inFile = fopen(config->getString("input").c_str(), "r");
     if (!inFile){
-      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     return true;
@@ -152,7 +153,8 @@ namespace Mist{
           size_t len = myPage.getSegmentLen(i);
           theora::header tmpHead((char *)myPage.getSegment(i), len);
           if (!tmpHead.isHeader()){// not copying the header anymore, should this check isHeader?
-            Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: Theora header read failed", config->getString("input").c_str());
+            Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: Theora header read failed",
+                                HTTP::logTarget(config->getString("input")).c_str());
             return false;
           }
           switch (tmpHead.getHeaderType()){
@@ -184,7 +186,8 @@ namespace Mist{
           size_t len = myPage.getSegmentLen(i);
           vorbis::header tmpHead((char *)myPage.getSegment(i), len);
           if (!tmpHead.isHeader()){
-            Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: Header read failed", config->getString("input").c_str());
+            Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: Header read failed",
+                                HTTP::logTarget(config->getString("input")).c_str());
             return false;
           }
           switch (tmpHead.getHeaderType()){

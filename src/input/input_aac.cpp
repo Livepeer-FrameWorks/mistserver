@@ -102,7 +102,8 @@ namespace Mist{
   bool InputAAC::preRun(){
     inFile.open(config->getString("input"));
     if (!inFile || inFile.isEOF()){
-      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     
@@ -141,7 +142,8 @@ namespace Mist{
     size_t bytesRead = 0;
 
     if (!inFile || inFile.isEOF()){
-      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     
@@ -150,12 +152,14 @@ namespace Mist{
     // Read fixed + variable header
     inFile.readSome(aacData, bytesRead, 6);
     if (bytesRead < 6){
-      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Not enough bytes left in buffer", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Not enough bytes left in buffer",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     // Confirm syncword (= FFF)
     if (aacData[0] != 0xFF || (aacData[1] & 0xF0) != 0xF0){
-      Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: Invalid sync word at start of header", config->getString("input").c_str());
+      Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: Invalid sync word at start of header",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     // Calculate the starting position of the next frame
@@ -179,7 +183,8 @@ namespace Mist{
     // Create ADTS object of complete frame info
     aac::adts adtsPack(aacFrame, frameSize);
     if (!adtsPack){
-      Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: Could not parse ADTS package", config->getString("input").c_str());
+      Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: Could not parse ADTS package",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     

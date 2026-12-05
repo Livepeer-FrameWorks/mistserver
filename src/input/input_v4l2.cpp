@@ -176,10 +176,10 @@ namespace Mist{
     std::string input = getInput(config->getString("input"));
 
     // Open file descriptor to the requested device
-    INFO_MSG("Opening video device %s", input.c_str());
+    INFO_MSG("Opening video device %s", HTTP::logTarget(input).c_str());
     fd = open(input.c_str() ,O_RDWR);
     if(fd < 0){
-      FAIL_MSG("Failed to open device %s, aborting", config->getString("input").c_str());
+      FAIL_MSG("Failed to open device %s, aborting", HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
 

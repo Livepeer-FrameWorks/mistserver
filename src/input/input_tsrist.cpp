@@ -263,7 +263,7 @@ namespace Mist{
     }
     struct rist_peer_config *peer_config_link = 0;
     if (rist_parse_address2(config->getString("input").c_str(), &peer_config_link)){
-      onFail("Failed to parse input URL: "+config->getString("input"));
+      onFail("Failed to parse input URL: " + HTTP::logTarget(config->getString("input")));
       return false;
     }
     std::string address = peer_config_link->address;

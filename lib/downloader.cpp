@@ -93,7 +93,7 @@ namespace HTTP{
     if (p){
       proxyUrl = HTTP::URL(p);
       proxied = true;
-      MEDIUM_MSG("Proxying through %s", proxyUrl.getUrl().c_str());
+      MEDIUM_MSG("Proxying through %s", HTTP::logTarget(proxyUrl.getUrl()).c_str());
     }
   }
 
@@ -271,7 +271,7 @@ namespace HTTP{
     if (!canRequest(link)){return false;}
     size_t loop = 0;
     while (++loop <= retryCount){// loop while we are unsuccessful
-      MEDIUM_MSG("Retrieving %s (%zu/%" PRIu32 ")", link.getUrl().c_str(), loop, retryCount);
+      MEDIUM_MSG("Retrieving %s (%zu/%" PRIu32 ")", HTTP::logTarget(link.getUrl()).c_str(), loop, retryCount);
       char attemptNo[11];
       snprintf(attemptNo, 11, "%zu", loop);
       setHeader("X-Attempt", attemptNo);
@@ -345,9 +345,9 @@ namespace HTTP{
         RETRIEVE_FAIL_MSG("Timeout while retrieving %s (%zu/%" PRIu32 ")", link.getUrl().c_str(), loop, retryCount);
       }else{
         if (loop > 1){
-          INFO_MSG("Lost connection while retrieving %s (%zu/%" PRIu32 ")", link.getUrl().c_str(), loop, retryCount);
+          INFO_MSG("Lost connection while retrieving %s (%zu/%" PRIu32 ")", HTTP::logTarget(link.getUrl()).c_str(), loop, retryCount);
         }else{
-          MEDIUM_MSG("Lost connection while retrieving %s (%zu/%" PRIu32 ")", link.getUrl().c_str(), loop, retryCount);
+          MEDIUM_MSG("Lost connection while retrieving %s (%zu/%" PRIu32 ")", HTTP::logTarget(link.getUrl()).c_str(), loop, retryCount);
         }
       }
       clean();
@@ -511,15 +511,16 @@ namespace HTTP{
         }
         nbLoop--;
         if (nbLoop == retryCount){
-          MEDIUM_MSG("Retrieving %s (%zu/%" PRIu32 ")", nbLink.getUrl().c_str(),
+          MEDIUM_MSG("Retrieving %s (%zu/%" PRIu32 ")", HTTP::logTarget(nbLink.getUrl()).c_str(),
                      retryCount - nbLoop + 1, retryCount);
         }else{
           if (retryCount - nbLoop + 1 > 2){
             INFO_MSG("Lost connection while retrieving %s (%zu/%" PRIu32 ")",
-                     nbLink.getUrl().c_str(), retryCount - nbLoop + 1, retryCount);
+                     HTTP::logTarget(nbLink.getUrl()).c_str(),
+                     retryCount - nbLoop + 1, retryCount);
           }else{
             MEDIUM_MSG("Lost connection while retrieving %s (%zu/%" PRIu32 ")",
-                       nbLink.getUrl().c_str(), retryCount - nbLoop + 1, retryCount);
+                       HTTP::logTarget(nbLink.getUrl()).c_str(), retryCount - nbLoop + 1, retryCount);
           }
         }
 
@@ -599,7 +600,7 @@ namespace HTTP{
     size_t loop = 0;
     while (++loop <= retryCount){// loop while we are unsuccessful
       reqSent = false;
-      MEDIUM_MSG("Posting to %s (%zu/%" PRIu32 ")", link.getUrl().c_str(), loop, retryCount);
+      MEDIUM_MSG("Posting to %s (%zu/%" PRIu32 ")", HTTP::logTarget(link.getUrl()).c_str(), loop, retryCount);
       uint64_t prerequest = Util::getMicros();
       char attemptNo[11];
       snprintf(attemptNo, 11, "%zu", loop);
@@ -642,7 +643,7 @@ namespace HTTP{
       uint64_t preresponse = 0;
       // Not synced? Ignore the response and immediately return true.
       if (!sync){
-        VERYHIGH_MSG("Post to %s completed in %.2f ms", link.getUrl().c_str(), (postrequest-prerequest)/1000.0);
+        VERYHIGH_MSG("Post to %s completed in %.2f ms", HTTP::logTarget(link.getUrl()).c_str(), (postrequest - prerequest) / 1000.0);
         return true;
       }
       uint64_t reqTime = Util::bootMS();
@@ -662,7 +663,9 @@ namespace HTTP{
         // Data! Check if we can parse it...
         if (H.Read(s)){
           uint64_t postresponse = Util::getMicros();
-          HIGH_MSG("Post to %s completed in %.2f ms (%.2f ms upload, %.2f ms wait, %.2f ms download)", link.getUrl().c_str(), (postresponse-prerequest)/1000.0, (postrequest-prerequest)/1000.0, (preresponse-postrequest)/1000.0, (postresponse-preresponse)/1000.0);
+          HIGH_MSG("Post to %s completed in %.2f ms (%.2f ms upload, %.2f ms wait, %.2f ms download)",
+                   HTTP::logTarget(link.getUrl()).c_str(), (postresponse - prerequest) / 1000.0, (postrequest - prerequest) / 1000.0,
+                   (preresponse - postrequest) / 1000.0, (postresponse - preresponse) / 1000.0);
           if (shouldContinue()){
             if (maxRecursiveDepth == 0){
               FAIL_MSG("Maximum recursion depth reached");
@@ -686,7 +689,8 @@ namespace HTTP{
           if (progressCallback && !progressCallback()) {
             uint64_t postresponse = Util::getMicros();
             WARN_MSG("Post to %s aborted by callback after %.2f ms (%.2f ms upload, %.2f ms wait, %.2f ms download)",
-                     link.getUrl().c_str(), (postresponse - prerequest) / 1000.0, (postrequest - prerequest) / 1000.0,
+                     HTTP::logTarget(link.getUrl()).c_str(), (postresponse - prerequest) / 1000.0,
+                     (postrequest - prerequest) / 1000.0,
                      (preresponse - postrequest) / 1000.0, (postresponse - preresponse) / 1000.0);
             s.close();
             return false;
@@ -700,12 +704,16 @@ namespace HTTP{
       if (!preresponse){preresponse = Util::getMicros();}
       if (s){
         uint64_t postresponse = Util::getMicros();
-        FAIL_MSG("Post to %s timed out after %.2f ms (%.2f ms upload, %.2f ms wait, %.2f ms download)", link.getUrl().c_str(), (postresponse-prerequest)/1000.0, (postrequest-prerequest)/1000.0, (preresponse-postrequest)/1000.0, (postresponse-preresponse)/1000.0);
+        FAIL_MSG("Post to %s timed out after %.2f ms (%.2f ms upload, %.2f ms wait, %.2f ms download)",
+                 HTTP::logTarget(link.getUrl()).c_str(), (postresponse - prerequest) / 1000.0, (postrequest - prerequest) / 1000.0,
+                 (preresponse - postrequest) / 1000.0, (postresponse - preresponse) / 1000.0);
         s.close();
         continue;
       }
       uint64_t postresponse = Util::getMicros();
-      WARN_MSG("Post to %s failed after %.2f ms (%.2f ms upload, %.2f ms wait, %.2f ms download)", link.getUrl().c_str(), (postresponse-prerequest)/1000.0, (postrequest-prerequest)/1000.0, (preresponse-postrequest)/1000.0, (postresponse-preresponse)/1000.0);
+      WARN_MSG("Post to %s failed after %.2f ms (%.2f ms upload, %.2f ms wait, %.2f ms download)",
+               HTTP::logTarget(link.getUrl()).c_str(), (postresponse - prerequest) / 1000.0, (postrequest - prerequest) / 1000.0,
+               (preresponse - postrequest) / 1000.0, (postresponse - preresponse) / 1000.0);
       Util::sleep(100); // wait a bit before retrying
     }
     return false;
@@ -716,7 +724,7 @@ namespace HTTP{
     nbBlocking = true;
     size_t loop = 0;
     while (++loop <= retryCount) { // loop while we are unsuccessful
-      MEDIUM_MSG("PUTting to %s (%zu/%" PRIu32 ")", link.getUrl().c_str(), loop, retryCount);
+      MEDIUM_MSG("PUTting to %s (%zu/%" PRIu32 ")", HTTP::logTarget(link.getUrl()).c_str(), loop, retryCount);
       setHeader("X-Attempt", std::to_string(loop));
       prepareRequest(link, "PUT", conn);
       if (!conn) { continue; } // No connection? Retry up to retryCount times.
@@ -750,18 +758,18 @@ namespace HTTP{
             size_t sp1 = line.find(' ');
             size_t sp2 = line.find(' ', sp1 + 1);
             if (sp1 != std::string::npos && sp2 != std::string::npos && line.substr(sp1 + 1, sp2 - sp1 - 1) == "100") {
-              INFO_MSG("Server approved PUT request for %s: %s", link.getUrl().c_str(), line.c_str() + sp2 + 1);
+              INFO_MSG("Server approved PUT request for %s: %s", HTTP::logTarget(link.getUrl()).c_str(), line.c_str() + sp2 + 1);
               conn.Received().clear();
               return true;
             }
-            INFO_MSG("Server denied PUT request for %s: %s", link.getUrl().c_str(), line.c_str());
+            INFO_MSG("Server denied PUT request for %s: %s", HTTP::logTarget(link.getUrl()).c_str(), line.c_str());
             conn.close();
             return false;
           }
         }
         now = Util::bootMS();
         if (now >= deadLine || !conn) {
-          WARN_MSG("No response to PUT request from server for %s", link.getUrl().c_str());
+          WARN_MSG("No response to PUT request from server for %s", HTTP::logTarget(link.getUrl()).c_str());
           conn.close();
           return false;
         }
@@ -835,7 +843,7 @@ namespace HTTP{
       // follow redirect
       std::string location = getHeader("Location");
       if (!location.size()){return false;}
-      INFO_MSG("Following redirect to %s", location.c_str());
+      INFO_MSG("Following redirect to %s", HTTP::logTarget(location).c_str());
       return true;
     }
     return false;

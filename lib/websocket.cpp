@@ -51,7 +51,7 @@ namespace HTTP{
       }
     }
     if (!d.get(url) || d.getStatusCode() != 101 || !d.getHeader("Sec-WebSocket-Accept").size()){
-      FAIL_MSG("Could not connect websocket to %s", url.getUrl().c_str());
+      FAIL_MSG("Could not connect websocket to %s", HTTP::logTarget(url.getUrl()).c_str());
       d.getSocket().close();
       C = d.getSocket();
       return;
@@ -67,7 +67,7 @@ namespace HTTP{
     }
 #endif
    
-    MEDIUM_MSG("Connected to websocket %s", url.getUrl().c_str());
+    MEDIUM_MSG("Connected to websocket %s", HTTP::logTarget(url.getUrl()).c_str());
     maskOut = true;
   }
 

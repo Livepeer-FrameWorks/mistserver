@@ -165,13 +165,14 @@ namespace Mist{
       classifyBalancerSource(isProv, bootableInContext, !isProv && Util::getInputBySource(source, true));
     if (sourceKind != BALANCER_SOURCE_BOOTABLE) {
       if (sourceKind == BALANCER_SOURCE_PROVIDER_ONLY) {
-        INFO_MSG("Source %s only bootable as provider; marking %s offline for non-provider context", source.c_str(),
+        INFO_MSG("Source %s only bootable as provider; marking %s offline for non-provider context",
+                 HTTP::logTarget(source).c_str(),
                  streamName.c_str());
         Util::setStreamOffline(streamName);
         Util::reportAttemptOffline();
         return 0;
       }
-      FAIL_MSG("No compatible input for source %s - falling back", source.c_str());
+      FAIL_MSG("No compatible input for source %s - falling back", HTTP::logTarget(source).c_str());
       return 1;
     }
 

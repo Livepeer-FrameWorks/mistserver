@@ -44,9 +44,10 @@ namespace Mist{
         keyAES[i] = 0;
       }
     }
+    /// The segment as it may be logged: its URL as HTTP::logTarget shows it, with its byte range.
     std::string shortName() const{
-      if (!startAtByte && !stopAtByte){return filename;}
-      std::string ret = filename;
+      if (!startAtByte && !stopAtByte) { return HTTP::logTarget(filename); }
+      std::string ret = HTTP::logTarget(filename);
       ret += " (";
       ret += JSON::Value(startAtByte).asString();
       ret += "-";

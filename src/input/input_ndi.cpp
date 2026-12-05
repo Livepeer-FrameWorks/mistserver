@@ -173,7 +173,7 @@ namespace Mist {
     if (newUrl != webControlUrl) {
       webControlUrl = newUrl;
       if (!webControlUrl.empty()) {
-        INFO_MSG("NDI source web control URL: %s", webControlUrl.c_str());
+        INFO_MSG("NDI source web control URL: %s", HTTP::logTarget(webControlUrl).c_str());
         // Update capabilities to include web control URL
         capa["webcontrol"] = webControlUrl;
       } else {

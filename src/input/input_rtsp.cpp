@@ -133,7 +133,7 @@ namespace Mist{
   bool InputRTSP::checkArguments(){
     const std::string &inpt = config->getString("input");
     if (inpt.substr(0, 7) != "rtsp://"){
-      Util::logExitReason(ER_FORMAT_SPECIFIC, "Unsupported RTSP URL: '%s'", inpt.c_str());
+      Util::logExitReason(ER_FORMAT_SPECIFIC, "Unsupported RTSP URL: '%s'", HTTP::logTarget(inpt).c_str());
       return false;
     }
     const std::string &transport = config->getString("transport");
@@ -189,7 +189,8 @@ namespace Mist{
         } else {
           std::string newUrl = baseUrl + it->second.control;
           if (lastRequestedSetup != newUrl) {
-            INFO_MSG("Trying alternate URL behaviour: %s -> %s", lastRequestedSetup.c_str(), newUrl.c_str());
+            INFO_MSG("Trying alternate URL behaviour: %s -> %s", HTTP::logTarget(lastRequestedSetup).c_str(),
+                     HTTP::logTarget(newUrl).c_str());
             lastRequestedSetup = newUrl;
             sendCommand("SETUP", lastRequestedSetup, "", &extraHeaders);
             if (tcpCon && transportSet) {
@@ -291,8 +292,8 @@ namespace Mist{
           if (recH.hasHeader("Content-Location")) { url = baseUrl = recH.GetHeader("Content-Location"); }
           if (recH.hasHeader("Content-Base") && recH.GetHeader("Content-Base") != "" &&
               recH.GetHeader("Content-Base") != url.getUrl()){
-            INFO_MSG("Changing base URL from %s to %s", url.getUrl().c_str(),
-                     recH.GetHeader("Content-Base").c_str());
+            INFO_MSG("Changing base URL from %s to %s", HTTP::logTarget(url.getUrl()).c_str(),
+                     HTTP::logTarget(recH.GetHeader("Content-Base")).c_str());
             url = baseUrl = recH.GetHeader("Content-Base");
           }
           if (recH.hasHeader("Session")){

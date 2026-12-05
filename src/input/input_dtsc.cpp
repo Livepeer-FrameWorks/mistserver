@@ -192,7 +192,7 @@ namespace Mist{
     // open File
     F = fopen(config->getString("input").c_str(), "r+b");
     if (!F){
-      Util::logExitReason(ER_READ_START_FAILURE, "Could not open file %s", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Could not open file %s", HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     fseek(F, 0, SEEK_SET);
@@ -206,7 +206,8 @@ namespace Mist{
 
   bool InputDTSC::readHeader(){
     if (!F){
-      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     size_t moreHeader = 0;
@@ -214,11 +215,13 @@ namespace Mist{
       char hdr[8];
       fseek(F, moreHeader, SEEK_SET);
       if (fread(hdr, 8, 1, F) != 1){
-        Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not read header @ bpos %zu", config->getString("input").c_str(), moreHeader);
+        Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not read header @ bpos %zu",
+                            HTTP::logTarget(config->getString("input")).c_str(), moreHeader);
         return false;
       }
       if (memcmp(hdr, DTSC::Magic_Header, 4)){
-        Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: File does not have a DTSC header @ bpos %zu", config->getString("input").c_str(), moreHeader);
+        Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: File does not have a DTSC header @ bpos %zu",
+                            HTTP::logTarget(config->getString("input")).c_str(), moreHeader);
         return false;
       }
       size_t pktLen = Bit::btohl(hdr + 4);

@@ -672,6 +672,14 @@ bool Util::privateNamesApproved(const std::string & streamname) {
   return approved && streamname.size() && streamname == approved;
 }
 
+/// The arguments of an input command as they may be logged: the source among them as
+/// HTTP::logTarget shows it.
+static std::string shownArguments(const std::deque<std::string> & args, const std::string & source) {
+  std::string shown;
+  for (const std::string & a : args) { shown += "'" + (a == source ? HTTP::logTarget(a) : a) + "' "; }
+  return shown;
+}
+
 /// Assures the input for the given stream name is active.
 /// Does stream name sanitation first, followed by a stream name length check (<= 100 chars).
 /// Then, checks if an input is already active by running streamAlive(). If yes, return true.
@@ -809,10 +817,10 @@ bool Util::startInput(std::string streamname, std::string filename, bool forkFir
   args.push_back(filename);
 
   if (Util::printDebugLevel >= DLVL_MEDIUM) {
-    std::stringstream cmdline;
-    for (std::string & s : args) { cmdline << s << " "; }
-    MEDIUM_MSG("Options: %s", stream_cfg.toString().c_str());
-    MEDIUM_MSG("Starting process: %s", cmdline.str().c_str());
+    JSON::Value shownCfg = stream_cfg;
+    if (shownCfg.isMember("source")) { shownCfg["source"] = HTTP::logTarget(shownCfg["source"].asString()); }
+    MEDIUM_MSG("Options: %s", shownCfg.toString().c_str());
+    MEDIUM_MSG("Starting process: %s", shownArguments(args, filename).c_str());
   }
 
   // Set environment variable so we can know if we have a provider when re-exec'ing.
@@ -866,9 +874,8 @@ bool Util::startInput(std::string streamname, std::string filename, bool forkFir
   while (!streamAlive(streamname) && ++waiting < 240) {
     if (wasActive && !Util::Config::is_active) { break; }
     if (!Util::Procs::isRunning(pid)){
-      std::stringstream cmd;
-      for (auto & a : args) { cmd << "'" << a << "' "; }
-      FAIL_MSG("Input process (PID %d, command: %s) shut down before stream coming online, aborting.", pid, cmd.str().c_str());
+      FAIL_MSG("Input process (PID %d, command: %s) shut down before stream coming online, aborting.", pid,
+               shownArguments(args, filename).c_str());
       break;
     } else if (throughBoot) {
       streamStat = getStreamStatus(streamname);
@@ -962,12 +969,12 @@ JSON::Value Util::getInputBySource(const std::string &filename, bool isProvider)
   }
   if (!selected){
     if (noProviderNoPick){
-      INFO_MSG("Not a media provider for input: %s", tmpFn.c_str());
+      INFO_MSG("Not a media provider for input: %s", HTTP::logTarget(tmpFn).c_str());
     }else{
-      FAIL_MSG("No compatible input found for: %s", tmpFn.c_str());
+      FAIL_MSG("No compatible input found for: %s", HTTP::logTarget(tmpFn).c_str());
     }
   }else{
-    MEDIUM_MSG("Matched input: %s (%s)", input.getMember("name").asString().c_str(), tmpFn.c_str());
+    MEDIUM_MSG("Matched input: %s (%s)", input.getMember("name").asString().c_str(), HTTP::logTarget(tmpFn).c_str());
     ret = input.asJSON();
   }
   return ret;
@@ -1039,7 +1046,7 @@ void Util::sendUDPApi(JSON::Value & cmd){
   }
   std::unique_ptr<Socket::UDPConnection> uSock = openUDPApiSocket(UDPAddr);
   if (!uSock) {
-    FAIL_MSG("Could not open a socket to the local UDP API at %s", UDPAddr.getUrl().c_str());
+    FAIL_MSG("Could not open a socket to the local UDP API at %s", HTTP::logTarget(UDPAddr.getUrl()).c_str());
     return;
   }
   uSock->SendNow(cmd.toString());

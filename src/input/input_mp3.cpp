@@ -52,7 +52,8 @@ namespace Mist{
     // open File
     inFile = fopen(config->getString("input").c_str(), "r");
     if (!inFile){
-      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     return true;
@@ -60,7 +61,8 @@ namespace Mist{
 
   bool InputMP3::readHeader(){
     if (!inFile){
-      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     meta.reInit(isSingular() ? streamName : "");

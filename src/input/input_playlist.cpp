@@ -103,17 +103,17 @@ namespace Mist{
 
       struct stat statRes;
       if (stat(srcPath.c_str(), &statRes)){
-        FAIL_MSG("%s does not exist on the system, skipping it.", srcPath.c_str());
+        FAIL_MSG("%s does not exist on the system, skipping it.", HTTP::logTarget(srcPath).c_str());
         continue;
       }
       if ((statRes.st_mode & S_IFMT) != S_IFREG){
-        FAIL_MSG("%s is not a valid file, skipping it.", srcPath.c_str());
+        FAIL_MSG("%s is not a valid file, skipping it.", HTTP::logTarget(srcPath).c_str());
         continue;
       }
       pid_t spawn_pid = 0;
       // manually override stream url to start the correct input
       if (!Util::startInput(streamName, srcPath, true, true, overrides, &spawn_pid)){
-        FAIL_MSG("Could not start input for source %s", srcPath.c_str());
+        FAIL_MSG("Could not start input for source %s", HTTP::logTarget(srcPath).c_str());
         continue;
       }
       seenValidEntry = true;
@@ -151,11 +151,11 @@ namespace Mist{
     }else{
       playlistFile = config->getString("input");
     }
-    MEDIUM_MSG("Reloading playlist '%s'", playlistFile.c_str());
+    MEDIUM_MSG("Reloading playlist '%s'", HTTP::logTarget(playlistFile).c_str());
     Util::streamVariables(playlistFile, streamName, playlistFile);
     std::ifstream inFile(playlistFile.c_str());
     if (!inFile.good()){
-      WARN_MSG("Unable to open playlist '%s', aborting reload!", playlistFile.c_str());
+      WARN_MSG("Unable to open playlist '%s', aborting reload!", HTTP::logTarget(playlistFile).c_str());
       return;
     }
     std::string line;

@@ -392,7 +392,7 @@ namespace Mist{
       standAlone = false;
       if (skipPipes){return true;}
       int fd = atoi(inCfg.c_str() + 5);
-      INFO_MSG("Opening file descriptor %s (%d)", inCfg.c_str(), fd);
+      INFO_MSG("Opening file descriptor %s (%d)", HTTP::logTarget(inCfg).c_str(), fd);
       reader.open(fd);
       return reader;
     }
@@ -422,7 +422,7 @@ namespace Mist{
       reader.open(fileno(inFile));
       standAlone = false;
       if (!inFile){
-        Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", inCfg.c_str());
+        Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", HTTP::logTarget(inCfg).c_str());
         return false;
       }
       return true;
@@ -434,7 +434,7 @@ namespace Mist{
     reader.open(url);
     standAlone = reader.isSeekable();
     if (!reader){
-      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", inCfg.c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", HTTP::logTarget(inCfg).c_str());
       return false;
     }
     return true;
@@ -465,7 +465,8 @@ namespace Mist{
   /// it writes the remaining metadata.
   bool InputTS::readHeader(){
     if (!reader){
-      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     meta.reInit(isSingular() ? streamName : "");

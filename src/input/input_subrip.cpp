@@ -23,7 +23,8 @@ namespace Mist{
     fileSource.close();
     fileSource.open(config->getString("input").c_str());
     if (!fileSource.is_open()){
-      Util::logExitReason(ER_READ_START_FAILURE, "Could not open file %s: %s", config->getString("input").c_str(), strerror(errno));
+      Util::logExitReason(ER_READ_START_FAILURE, "Could not open file %s: %s",
+                          HTTP::logTarget(config->getString("input")).c_str(), strerror(errno));
       return false;
     }
     return true;
@@ -53,7 +54,8 @@ namespace Mist{
 
   bool InputSubRip::readHeader(){
     if (!fileSource.good()){
-      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream", config->getString("input").c_str());
+      Util::logExitReason(ER_READ_START_FAILURE, "Reading header for '%s' failed: Could not open input stream",
+                          HTTP::logTarget(config->getString("input")).c_str());
       return false;
     }
     size_t idx = meta.addTrack();
