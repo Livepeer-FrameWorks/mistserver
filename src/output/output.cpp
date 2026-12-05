@@ -2096,8 +2096,10 @@ namespace Mist{
         tmpTarget = origTarget;
       }
       if (tmpTarget.find("$currentMediaTime") == std::string::npos && tmpTarget.find("$segmentCounter") == std::string::npos){
-        FAIL_MSG("Target segmented output does not contain a currentMediaTime or segmentCounter: %s", tmpTarget.c_str());
-        Util::logExitReason("Target segmented output does not contain a currentMediaTime or segmentCounter: %s", tmpTarget.c_str());
+        FAIL_MSG("Target segmented output does not contain a currentMediaTime or segmentCounter: %s",
+                 HTTP::logTarget(tmpTarget).c_str());
+        Util::logExitReason("Target segmented output does not contain a currentMediaTime or segmentCounter: %s",
+                            HTTP::logTarget(tmpTarget).c_str());
         return 1;
       }
     }
@@ -2126,7 +2128,7 @@ namespace Mist{
         playlistLocation = HTTP::localURIResolver().link(config->getString("target")).link(plsRel);
         if (playlistLocation.isLocalPath()){
           playlistLocationString = playlistLocation.getFilePath();
-          INFO_MSG("Segmenting to local playlist '%s'", playlistLocationString.c_str());
+          INFO_MSG("Segmenting to local playlist '%s'", HTTP::logTarget(playlistLocationString).c_str());
           // Check if we already have a playlist at the target location
           std::ifstream inFile(playlistLocationString.c_str());
           if (inFile.good()){
@@ -2143,7 +2145,7 @@ namespace Mist{
                 playlistBuffer += line + '\n';
               }
               playlistBuffer += "#EXT-X-DISCONTINUITY\n";
-              INFO_MSG("Appending to existing local playlist file '%s'", playlistLocationString.c_str());
+              INFO_MSG("Appending to existing local playlist file '%s'", HTTP::logTarget(playlistLocationString).c_str());
               INFO_MSG("Found %" PRIu64 " prior segments", segmentCount);
             }else{
               // Remove all segments referenced in the playlist
@@ -2159,11 +2161,11 @@ namespace Mist{
                   }
                 }
               }
-              INFO_MSG("Overwriting existing local playlist file '%s'", playlistLocationString.c_str());
+              INFO_MSG("Overwriting existing local playlist file '%s'", HTTP::logTarget(playlistLocationString).c_str());
               reInitPlaylist = true;
             }
           }else{
-            INFO_MSG("Creating new local playlist file '%s'", playlistLocationString.c_str());
+            INFO_MSG("Creating new local playlist file '%s'", HTTP::logTarget(playlistLocationString).c_str());
             reInitPlaylist = true;
           }
           config->getOption("target", true).append(playlistLocationString);
@@ -2190,13 +2192,13 @@ namespace Mist{
               }
               playlistBuffer += "#EXT-X-DISCONTINUITY\n";
               INFO_MSG("Found %" PRIu64 " prior segments", segmentCount);
-              INFO_MSG("Appending to existing remote playlist file '%s'", playlistLocationString.c_str());
+              INFO_MSG("Appending to existing remote playlist file '%s'", HTTP::logTarget(playlistLocationString).c_str());
             } else {
-              WARN_MSG("Overwriting existing remote playlist file '%s'", playlistLocationString.c_str());
+              WARN_MSG("Overwriting existing remote playlist file '%s'", HTTP::logTarget(playlistLocationString).c_str());
               reInitPlaylist = true;
             }
           } else {
-            INFO_MSG("Creating new remote playlist file '%s'", playlistLocationString.c_str());
+            INFO_MSG("Creating new remote playlist file '%s'", HTTP::logTarget(playlistLocationString).c_str());
             reInitPlaylist = true;
           }
         }
@@ -2237,8 +2239,10 @@ namespace Mist{
           Util::externalWriter(playlistLocationString, plsConn);
           // Write initial contents to the playlist file
           if (!plsConn){
-            FAIL_MSG("Failed to open a connection to playlist file `%s` for segmenting", playlistLocationString.c_str());
-            Util::logExitReason("Failed to open a connection to playlist file `%s`  for segmenting", playlistLocationString.c_str());
+            FAIL_MSG("Failed to open a connection to playlist file `%s` for segmenting",
+                     HTTP::logTarget(playlistLocationString).c_str());
+            Util::logExitReason("Failed to open a connection to playlist file `%s`  for segmenting",
+                                HTTP::logTarget(playlistLocationString).c_str());
             return 1;
           }else if (playlistBuffer.size()){
             // Do not write to the playlist intermediately if we are outputting a VOD playlist
@@ -2553,8 +2557,10 @@ namespace Mist{
               // We require an active connection to the playlist
               // except for VOD, where we connect and write at the end of segmenting
               if (!plsConn && M.getLive()){
-                FAIL_MSG("Lost connection to playlist file `%s` during segmenting", playlistLocationString.c_str());
-                Util::logExitReason("Lost connection to playlist file `%s` during segmenting", playlistLocationString.c_str());
+                FAIL_MSG("Lost connection to playlist file `%s` during segmenting",
+                         HTTP::logTarget(playlistLocationString).c_str());
+                Util::logExitReason("Lost connection to playlist file `%s` during segmenting",
+                                    HTTP::logTarget(playlistLocationString).c_str());
                 break;
               }
               std::string segment = HTTP::localURIResolver().link(currentTarget).getLinkFrom(playlistLocation);
@@ -2566,7 +2572,8 @@ namespace Mist{
                   playlistBuffer += "#EXT-X-PROGRAM-DATE-TIME:" + Util::getUTCStringMillis(unixMs) + "\n";
                 }
               }
-              INFO_MSG("Adding new segment `%s` of %" PRIu64 "ms to playlist '%s'", segment.c_str(), lastPacketTime - currentStartTime, playlistLocationString.c_str());
+              INFO_MSG("Adding new segment `%s` of %" PRIu64 "ms to playlist '%s'", HTTP::logTarget(segment).c_str(),
+                       lastPacketTime - currentStartTime, HTTP::logTarget(playlistLocationString).c_str());
               // Append duration & TS filename to playlist file
               std::stringstream tmp;
               double segmentDuration = (lastPacketTime - currentStartTime) / 1000.0;
@@ -2642,9 +2649,9 @@ namespace Mist{
             Util::replace(newTarget, "$segmentCounter", JSON::Value(segmentCount).asString());
             Util::streamVariables(newTarget, streamName);
             currentTarget = newTarget;
-            INFO_MSG("Switching to next push target filename: %s", newTarget.c_str());
+            INFO_MSG("Switching to next push target filename: %s", HTTP::logTarget(newTarget).c_str());
             if (!Util::externalWriter(newTarget, myConn)) {
-              FAIL_MSG("Failed to open file, aborting: %s", newTarget.c_str());
+              FAIL_MSG("Failed to open file, aborting: %s", HTTP::logTarget(newTarget).c_str());
               Util::logExitReason(ER_WRITE_FAILURE, "failed to open file, aborting: %s", HTTP::logTarget(newTarget).c_str());
               onFinish();
               break;
@@ -2707,7 +2714,8 @@ namespace Mist{
 
         if (lastPacketTime - currentStartTime > 0){
           std::string segment = HTTP::localURIResolver().link(currentTarget).getLinkFrom(playlistLocation);
-          INFO_MSG("Adding final segment `%s` of %" PRIu64 "ms to playlist '%s'", segment.c_str(), lastPacketTime - currentStartTime, playlistLocationString.c_str());
+          INFO_MSG("Adding final segment `%s` of %" PRIu64 "ms to playlist '%s'", HTTP::logTarget(segment).c_str(),
+                   lastPacketTime - currentStartTime, HTTP::logTarget(playlistLocationString).c_str());
           {
             uint64_t unixMs =
               segmentClock.stamp(M.packetTimeToUnixMs(currentStartTime, systemBoot), lastPacketTime - currentStartTime);
@@ -2736,8 +2744,9 @@ namespace Mist{
         if (plsConn.isChunkedMode()) { plsConn.SendNow(0, 0); }
         playlistBuffer.clear();
       }else{
-        FAIL_MSG("Lost connection to the playlist file `%s` during segmenting", playlistLocationString.c_str());
-        Util::logExitReason("Lost connection to the playlist file `%s` during segmenting", playlistLocationString.c_str());
+        FAIL_MSG("Lost connection to the playlist file `%s` during segmenting", HTTP::logTarget(playlistLocationString).c_str());
+        Util::logExitReason("Lost connection to the playlist file `%s` during segmenting",
+                            HTTP::logTarget(playlistLocationString).c_str());
       }
     }
     if (myConn && myConn.isChunkedMode()) { myConn.SendNow(0, 0); }

@@ -2,6 +2,7 @@
 #include <mist/ev.h>
 #include <mist/http_parser.h>
 #include <mist/socket.h>
+#include <mist/url.h>
 #include <mist/util.h>
 
 int main(int argc, char **argv) {
@@ -14,7 +15,7 @@ int main(int argc, char **argv) {
   std::string url = config.getString("url");
   Socket::Connection C;
   if (!Util::externalWriter(url, C, false)) {
-    FAIL_MSG("Could not open %s for writing", argv[1]);
+    FAIL_MSG("Could not open %s for writing", HTTP::logTarget(url).c_str());
     return 1;
   }
 

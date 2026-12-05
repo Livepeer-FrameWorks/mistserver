@@ -432,7 +432,7 @@ namespace Util{
     }
     ERROR_MSG("Could not connect to '%s', since we do not have a configured external writer to "
               "handle '%s' protocols",
-              uri.c_str(), target.protocol.c_str());
+              HTTP::logTarget(uri).c_str(), target.protocol.c_str());
     return false;
   }
 
@@ -444,7 +444,8 @@ namespace Util{
       Event::Loop ev;
       auto attemptFinish = [&]() {
         if (response.Read(conn)) {
-          INFO_MSG("Server response to upload (before %s): %s %s", uri.c_str(), response.url.c_str(), response.method.c_str());
+          INFO_MSG("Server response to upload (before %s): %s %s", HTTP::logTarget(uri).c_str(), response.url.c_str(),
+                   response.method.c_str());
           gotResponse = true;
         }
       };
