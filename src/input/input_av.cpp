@@ -8,6 +8,7 @@
 #include <mist/stream.h>
 #include <mist/urireader.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -18,6 +19,7 @@
 #include <iostream>
 #include <string>
 extern "C" {
+#include <libavutil/aes.h>
 #include <libavutil/display.h>
 }
 
@@ -27,22 +29,78 @@ namespace {
   /// network protocols resolve and connect without those rules.
   struct SourceIO {
     HTTP::URIReader reader;
+    /// The position in the resource of the next byte libav reads.
     int64_t pos = 0;
+    /// Where the part of the resource that was asked for ends, or -1 when it runs to the end.
+    int64_t end = -1;
+    /// For an AES-128 encrypted resource (an HLS segment): the cipher, the IV for the next block,
+    /// the encrypted bytes that are not decrypted yet and the decrypted bytes libav has not read.
+    AVAES *aes = 0;
+    uint8_t iv[16];
+    std::string encrypted;
+    std::string decrypted;
+    bool encryptedEnded = false;
+    ~SourceIO() { av_free(aes); }
   };
 
-  int sourceRead(void *opaque, uint8_t *buf, int size) {
-    SourceIO & io = *(SourceIO *)opaque;
+  /// Reads up to size bytes of the resource, never past its end. Returns 0 at the end.
+  int readRaw(SourceIO & io, uint8_t *buf, int size) {
+    if (io.end >= 0) {
+      if (io.pos >= io.end) { return 0; }
+      if (size > io.end - io.pos) { size = io.end - io.pos; }
+    }
     char *data = 0;
     size_t len = 0;
     io.reader.readSome(data, len, size);
-    if (!len) { return AVERROR_EOF; }
+    if (!len) { return 0; }
     memcpy(buf, data, len);
     io.pos += len;
     return len;
   }
 
+  /// Decrypts AES-128-CBC with PKCS#7 padding, as the HLS AES-128 method encrypts a segment. The
+  /// last block is held back until the resource ends, because only that one carries the padding.
+  int readDecrypted(SourceIO & io, uint8_t *buf, int size) {
+    while (io.decrypted.empty() && !io.encryptedEnded) {
+      uint8_t chunk[16384];
+      const int got = readRaw(io, chunk, sizeof(chunk));
+      if (got > 0) {
+        io.encrypted.append((const char *)chunk, got);
+      } else {
+        io.encryptedEnded = true;
+      }
+      size_t blocks = io.encrypted.size() / 16;
+      if (!io.encryptedEnded && blocks && io.encrypted.size() % 16 == 0) { --blocks; }
+      if (io.encryptedEnded && io.encrypted.size() % 16) { return AVERROR_INVALIDDATA; }
+      if (!blocks) { continue; }
+      std::string plain(blocks * 16, '\0');
+      av_aes_crypt(io.aes, (uint8_t *)&plain[0], (const uint8_t *)io.encrypted.data(), blocks, io.iv, 1);
+      io.encrypted.erase(0, blocks * 16);
+      if (io.encryptedEnded) {
+        const uint8_t padding = plain[plain.size() - 1];
+        if (!padding || padding > 16) { return AVERROR_INVALIDDATA; }
+        plain.resize(plain.size() - padding);
+      }
+      io.decrypted.swap(plain);
+    }
+    if (io.decrypted.empty()) { return AVERROR_EOF; }
+    const int len = std::min((size_t)size, io.decrypted.size());
+    memcpy(buf, io.decrypted.data(), len);
+    io.decrypted.erase(0, len);
+    return len;
+  }
+
+  int sourceRead(void *opaque, uint8_t *buf, int size) {
+    SourceIO & io = *(SourceIO *)opaque;
+    if (io.aes) { return readDecrypted(io, buf, size); }
+    const int len = readRaw(io, buf, size);
+    return len ? len : AVERROR_EOF;
+  }
+
   int64_t sourceSeek(void *opaque, int64_t offset, int whence) {
     SourceIO & io = *(SourceIO *)opaque;
+    // A decrypted resource is read once, from its start to its end.
+    if (io.aes) { return -1; }
     const size_t size = io.reader.getSize();
     whence &= ~AVSEEK_FORCE;
     if (whence == AVSEEK_SIZE) { return size == std::string::npos ? -1 : (int64_t)size; }
@@ -60,14 +118,65 @@ namespace {
     return target;
   }
 
-  /// Opens a URL through HTTP::URIReader, as an AVIOContext for libav.
-  int openSource(const std::string & url, SourceIO *& io, AVIOContext *& pb) {
+  /// The integer value of a libav option, or fallback when it is not set.
+  int64_t intOption(AVDictionary *options, const char *name, int64_t fallback) {
+    const AVDictionaryEntry *entry = options ? av_dict_get(options, name, 0, 0) : 0;
+    return entry ? strtoll(entry->value, 0, 10) : fallback;
+  }
+
+  /// Fills 16 bytes from the 32 hexadecimal digits of a libav option. False if it is not that.
+  bool hexOption(AVDictionary *options, const char *name, uint8_t *out) {
+    const AVDictionaryEntry *entry = options ? av_dict_get(options, name, 0, 0) : 0;
+    if (!entry || strlen(entry->value) != 32) { return false; }
+    for (size_t i = 0; i < 16; ++i) {
+      unsigned int byte = 0;
+      if (!isxdigit((unsigned char)entry->value[2 * i]) || !isxdigit((unsigned char)entry->value[2 * i + 1]) ||
+          sscanf(entry->value + 2 * i, "%2x", &byte) != 1) {
+        return false;
+      }
+      out[i] = byte;
+    }
+    return true;
+  }
+
+  /// Opens a URL through HTTP::URIReader, as an AVIOContext for libav. The options are those libav
+  /// gives its own protocols: "offset" and "end_offset" ask for a part of the resource (the byte
+  /// range of an HLS segment), and a "crypto+" or "crypto:" URL asks for the resource behind it,
+  /// decrypted with the "key" and "iv" options.
+  int openSource(const std::string & url, SourceIO *& io, AVIOContext *& pb, AVDictionary *options = 0) {
+    std::string inner = url;
+    const bool encrypted = !url.compare(0, 7, "crypto+") || !url.compare(0, 7, "crypto:");
+    if (encrypted) { inner = url.substr(7); }
     io = new SourceIO;
-    if (!io->reader.open(HTTP::URL(url))) {
+    if (encrypted) {
+      uint8_t key[16];
+      io->aes = av_aes_alloc();
+      if (!io->aes || !hexOption(options, "key", key) || !hexOption(options, "iv", io->iv) || av_aes_init(io->aes, key, 128, 1)) {
+        delete io;
+        io = 0;
+        return AVERROR(EINVAL);
+      }
+    }
+    const int64_t offset = intOption(options, "offset", 0);
+    io->end = intOption(options, "end_offset", -1);
+    if (offset < 0 || (io->end >= 0 && io->end < offset) || !io->reader.open(HTTP::URL(inner))) {
       delete io;
       io = 0;
       return AVERROR(EACCES);
     }
+    if (offset && !io->reader.seek(offset)) {
+      // Without range requests, the bytes before the part that was asked for are read and dropped.
+      while (io->pos < offset) {
+        uint8_t skipped[16384];
+        const int got = readRaw(*io, skipped, std::min((int64_t)sizeof(skipped), offset - io->pos));
+        if (!got) {
+          delete io;
+          io = 0;
+          return AVERROR(EIO);
+        }
+      }
+    }
+    io->pos = offset;
     const int bufferSize = 32768;
     unsigned char *buffer = (unsigned char *)av_malloc(bufferSize);
     pb = buffer ? avio_alloc_context(buffer, bufferSize, 0, io, sourceRead, 0, sourceSeek) : 0;
@@ -77,7 +186,7 @@ namespace {
       io = 0;
       return AVERROR(ENOMEM);
     }
-    pb->seekable = io->reader.isSeekable() ? AVIO_SEEKABLE_NORMAL : 0;
+    pb->seekable = !io->aes && io->reader.isSeekable() ? AVIO_SEEKABLE_NORMAL : 0;
     return 0;
   }
 
@@ -90,13 +199,13 @@ namespace {
     io = 0;
   }
 
-  /// What a demuxer opens besides the source itself (such as HLS playlists and segments) is read
-  /// the same way, so the same rules apply to it.
-  int nestedOpen(AVFormatContext *, AVIOContext **pb, const char *url, int flags, AVDictionary **) {
+  /// What a demuxer opens besides the source itself (such as HLS playlists, segments and keys) is
+  /// read the same way, so the same rules apply to it.
+  int nestedOpen(AVFormatContext *, AVIOContext **pb, const char *url, int flags, AVDictionary **options) {
     if (flags & AVIO_FLAG_WRITE) { return AVERROR(EACCES); }
     SourceIO *io = 0;
     *pb = 0;
-    return openSource(url, io, *pb);
+    return openSource(url, io, *pb, options ? *options : 0);
   }
 
   int nestedClose(AVFormatContext *, AVIOContext *pb) {

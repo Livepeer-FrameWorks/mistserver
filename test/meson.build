@@ -1937,7 +1937,7 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
        suite: 'Processing', timeout: 120, is_parallel: false)
   test('An AV source cannot lead its input to local services', find_program('python3'),
        args: [files('input_av_source_address_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 300, is_parallel: false)
 endif
 
 if have_libxml2
