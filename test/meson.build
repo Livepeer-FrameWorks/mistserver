@@ -1522,6 +1522,12 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
            depends: media_test_deps, suite: 'Processing', timeout: 300, is_parallel: false)
     endforeach
   endforeach
+  foreach source : [['8bit', 'An 8-bit HEVC source'], ['main10', 'An HEVC Main 10 source'], ['422', 'An HEVC 10-bit 422 source']]
+    test(source[1] + ' becomes 8-bit 420 AV1 at its own size and scaled in software', find_program('python3'),
+         args: [files('process_av_high_depth_integration.py'), meson.project_build_root(), ffmpeg_program,
+                ffprobe_program, source[0], 'sw', 'AV1'],
+         depends: media_test_deps, suite: 'Processing', timeout: 300, is_parallel: false)
+  endforeach
   if host_machine.system() == 'darwin'
     test('Automatic macOS processing tries hardware before software', find_program('python3'),
          args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],

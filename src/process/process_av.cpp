@@ -859,6 +859,13 @@ namespace Mist{
           av_dict_set(&avDict, "preset", Mist::opt["preset"].asString().c_str(), 0);
         }else if (codecOut =="AV1"){
           tmpCtx->thread_count = 8;
+          // A maximum rate equal to the bitrate makes SVT-AV1 run CBR, which it accepts only with its
+          // low-delay structure and closed GOPs. That structure has no B-frames, as asked above, so
+          // an open GOP has nothing to reference across a keyframe anyway.
+          if (!strcmp(codec_out->name, "libsvtav1")) {
+            av_dict_set(&avDict, "svtav1-params", "pred-struct=1", 0);
+            tmpCtx->flags |= AV_CODEC_FLAG_CLOSED_GOP;
+          }
         }
         if (Mist::opt["encode_threads"].asInt() > 0) {
           tmpCtx->thread_count = std::min<int64_t>(64, Mist::opt["encode_threads"].asInt());
