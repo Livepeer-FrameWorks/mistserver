@@ -32,6 +32,20 @@ int main() {
          TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_RESTREAM);
   expect("a mask keeps only the consumers it names", TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_RESTREAM,
          JSON::Value(TRACK_VALID_INT_PROCESS), TRACK_VALID_INT_PROCESS);
+  expect("true hides the track from viewers, pushes and restreams", TRACK_VALID_ALL, JSON::Value(true),
+         TRACK_VALID_ALL & ~(TRACK_VALID_EXT_HUMAN | TRACK_VALID_EXT_PUSH | TRACK_VALID_EXT_RESTREAM));
+  expect("false keeps the track", TRACK_VALID_ALL, JSON::Value(false), TRACK_VALID_ALL);
+  expect("true never shows what was hidden", TRACK_VALID_EXT_HUMAN, JSON::Value(true), 0);
+  {
+    // A process without the option keeps its source, and reading the option does not add it.
+    const JSON::Value options = JSON::fromString("{\"process\":\"TSDemux\"}");
+    expect("a process without the option keeps the track", TRACK_VALID_ALL, options["source_mask"], TRACK_VALID_ALL);
+    if (Mist::sourceMaskSet(options["source_mask"]) || Mist::sourceMaskSet(JSON::Value("")) ||
+        !Mist::sourceMaskSet(JSON::Value(0)) || !Mist::sourceMaskSet(JSON::Value(true))) {
+      fprintf(stderr, "FAIL only a value other than null or \"\" counts as a source_mask\n");
+      ++failures;
+    }
+  }
   if (failures) { return 1; }
   printf("PASS source_mask hides a source track the same way in every process\n");
   return 0;

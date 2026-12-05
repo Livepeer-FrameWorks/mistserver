@@ -2,6 +2,7 @@
 
 #include "process.hpp"
 #include "process_outputs.h"
+#include "source_mask.h"
 
 #include <mist/proc_stats.h>
 #include <mist/procs.h>
@@ -118,14 +119,7 @@ namespace Mist{
       OutEBML::dropTrack(trackId, reason, probablyBad);
     }
     void sendHeader(){
-      if (opt.isMember("source_mask") && !opt["source_mask"].isNull() && opt["source_mask"].asString() != "") {
-        uint64_t sourceMask = opt["source_mask"].asInt();
-        for (std::map<size_t, Comms::Users>::iterator ti = userSelect.begin(); ti != userSelect.end(); ++ti){
-          if (ti->first == INVALID_TRACK_ID){continue;}
-          INFO_MSG("Masking source track %zu to %" PRIu64, ti->first, sourceMask);
-          meta.validateTrack(ti->first, sourceMask);
-        }
-      }
+      maskSourceTracks(meta, userSelect, opt);
       realTime = 0;
       OutEBML::sendHeader();
     };

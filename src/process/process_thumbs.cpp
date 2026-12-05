@@ -7,6 +7,7 @@
 #include "process_av_acceleration.h"
 #include "process_av_rotation.h"
 #include "process_outputs.h"
+#include "source_mask.h"
 #include "thumbnail_artifacts.h"
 #include "thumbnail_pixels.h"
 #include "thumbs_cache.h"
@@ -793,6 +794,11 @@ namespace Mist {
 
     public:
       bool isRecording() { return false; }
+
+      void sendHeader() {
+        maskSourceTracks(meta, userSelect, opt);
+        Output::sendHeader();
+      }
 
       ProcessSource(Socket::Connection & c, Util::Config & _cfg, JSON::Value & _capa) : Output(c, _cfg, _capa) {
         meta.ignorePid(getpid());

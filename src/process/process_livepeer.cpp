@@ -6,6 +6,7 @@
 #include "livepeer_request.h"
 #include "process.hpp"
 #include "process_outputs.h"
+#include "source_mask.h"
 
 #include <mist/downloader.h>
 #include <mist/encode.h>
@@ -262,13 +263,7 @@ namespace Mist{
       if (!meta){return;}
       if (!dryRun){
         // Under mask_replaced_originals the buffer masks the source only when the ladder replaces it.
-        if (opt.isMember("source_mask") && !opt["mask_replaced_originals"].asBool()) {
-          for (std::map<size_t, Comms::Users>::iterator ti = userSelect.begin(); ti != userSelect.end(); ++ti) {
-            if (ti->first == INVALID_TRACK_ID) { continue; }
-            INFO_MSG("Masking source track %zu with %zu", ti->first, (size_t)opt["source_mask"].asInt());
-            meta.validateTrack(ti->first, meta.trackValid(ti->first) & opt["source_mask"].asInt());
-          }
-        }
+        if (!opt["mask_replaced_originals"].asBool()) { maskSourceTracks(meta, userSelect, opt); }
         if (!meta.getLive() || (opt.isMember("leastlive") && opt["leastlive"].asBool())) {
           INFO_MSG("Seeking to earliest point in stream");
           seek(0);

@@ -55,6 +55,7 @@ required.update({
     'Sources reach public hosts and their own host only',
     'A source cannot lead its input to local services or files',
     'An AV source cannot lead its input to local services',
+    'Every process applies source_mask through the shared helper',
     'Push targets are logged without keys',
     'A live HLS pull survives a stream that gets no track',
     'Header-only replies are complete after their headers',

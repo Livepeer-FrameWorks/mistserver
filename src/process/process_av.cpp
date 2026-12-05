@@ -15,6 +15,7 @@
 #include "process_av_videotoolbox.h"
 #include "process_outputs.h"
 #include "reader_keepalive.h"
+#include "source_mask.h"
 
 #include <mist/h264.h>
 #include <mist/mp4_generic.h>
@@ -670,13 +671,7 @@ namespace Mist{
 
     void sendHeader(){
       // Under mask_replaced_originals the buffer masks the source only when the ladder replaces it.
-      if (opt.isMember("source_mask") && !opt["mask_replaced_originals"].asBool()) {
-        for (std::map<size_t, Comms::Users>::iterator ti = userSelect.begin(); ti != userSelect.end(); ++ti){
-          if (ti->first == INVALID_TRACK_ID){continue;}
-          INFO_MSG("Masking source track %zu with %zu", ti->first, (size_t)opt["source_mask"].asInt());
-          meta.validateTrack(ti->first, meta.trackValid(ti->first) & opt["source_mask"].asInt());
-        }
-      }
+      if (!opt["mask_replaced_originals"].asBool()) { maskSourceTracks(meta, userSelect, opt); }
       realTime = 0;
       Output::sendHeader();
     };

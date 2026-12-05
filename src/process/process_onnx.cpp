@@ -271,15 +271,7 @@ namespace Mist {
   }
 
   void ProcessSource::sendHeader() {
-    if (opt.isMember("source_mask")) {
-      for (std::map<size_t, Comms::Users>::iterator ti = userSelect.begin(); ti != userSelect.end(); ++ti) {
-        if (ti->first == INVALID_TRACK_ID) { continue; }
-        const uint8_t valid = maskedSourceValidity(meta.trackValid(ti->first), opt["source_mask"]);
-        if (valid == meta.trackValid(ti->first)) { continue; }
-        INFO_MSG("Masking source track %zu to %u", ti->first, (unsigned)valid);
-        meta.validateTrack(ti->first, valid);
-      }
-    }
+    maskSourceTracks(meta, userSelect, opt);
     realTime = 0;
     Output::sendHeader();
   }

@@ -768,6 +768,8 @@ test('ONNX processing pressure and capacity contract', onnxprocstatetest, suite:
 
 sourcemasktest = executable('sourcemasktest', 'source_mask_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('A source mask hides a source track from every consumer it leaves out', sourcemasktest, suite: 'Processing')
+test('Every process applies source_mask through the shared helper', find_program('python3'),
+     args: [files('source_mask_processes.py')], suite: 'Processing')
 
 onnxlifecycletest = executable('onnxlifecycletest', 'onnx_lifecycle_unit.cpp', header_tgts,
                                dependencies: libmist_dep)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "process/source_mask.h"
+
 #include <mist/defines.h>
 #include <mist/dtsc.h>
 #include <mist/http_parser.h>
@@ -541,8 +543,9 @@ namespace Mist {
         const size_t track = M.findOutputKeyTrack(output.first);
         if (track == INVALID_TRACK_ID || !withData.count(track)) { continue; }
         producing = true;
-        mask &= node.proc.isMember("source_mask") ? node.proc["source_mask"].asInt()
-                                                  : (TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_RESTREAM);
+        mask &= Mist::sourceMaskSet(node.proc["source_mask"])
+          ? Mist::maskedSourceValidity(TRACK_VALID_ALL, node.proc["source_mask"])
+          : (TRACK_VALID_INT_PROCESS | TRACK_VALID_EXT_RESTREAM);
         break;
       }
     }
