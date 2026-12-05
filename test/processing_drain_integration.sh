@@ -263,7 +263,7 @@ source_packets=$("$ffprobe" -v error -select_streams v:0 -count_packets \
 
 port=$(python3 "$(dirname "$0")/test_ports.py" 2 $$)
 stream_options=
-processes="{\"process\":\"Thumbs\",\"track_select\":\"video=maxbps\",\"inconsequential\":true,\"thumb_width\":80,\"thumb_height\":80,\"grid_cols\":3,\"grid_rows\":2,\"jpeg_quality\":80,\"interval\":2000,\"source_mask\":4,\"target_mask\":3,\"restart_type\":\"fixed\"}"
+processes="{\"process\":\"Thumbs\",\"track_select\":\"video=maxbps\",\"inconsequential\":true,\"thumb_width\":80,\"thumb_height\":80,\"grid_cols\":3,\"grid_rows\":2,\"jpeg_quality\":80,\"interval\":2000,\"restart_type\":\"fixed\"}"
 case "$mode" in
   slow-producer)
     # The gateway answers every one-second segment after this delay. Two segments are in flight
