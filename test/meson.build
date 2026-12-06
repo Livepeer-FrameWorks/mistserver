@@ -602,6 +602,10 @@ if ffmpeg_program.found() and ffprobe_program.found()
            env: {'MIST_HOLD_RECORD_THUMBS': '1', 'MIST_HOLD_SOURCE_DURATION': '120', 'MIST_HOLD_SINK_SPEED': '0.6',
                  'MIST_HOLD_SINK_WAIT': '0'},
            suite: 'Processing', timeout: 420, is_parallel: false)
+      test('A processing feed paused with a 10 s buffer window resumes for a recorder waiting on lookahead',
+           processingholdtest, args: processingholdargs,
+           env: {'MIST_HOLD_BUFFER_MS': '10000', 'MIST_HOLD_SOURCE_DURATION': '60'},
+           suite: 'Processing', timeout: 300, is_parallel: false)
       processingdraintest = find_program('processing_drain_integration.sh')
       processingdrainargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                              exec_tgts.get('MistInMP4'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),

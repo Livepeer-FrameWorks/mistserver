@@ -3067,6 +3067,14 @@ namespace Mist{
         // produces data (e.g. a sick thumbnailer's JPEG track) pins a
         // recording here invisibly otherwise. Log every 5s while stuck.
         uint64_t stallNowMs = Util::bootMS();
+        // In a processing stream the buffer's hold goes by this reader's key, which is named once per
+        // 5 s of media otherwise. A reader that starts to wait here names the key it stands at: with
+        // the key it named up to 5 s ago it looks that far behind, and a feed that paused for it with
+        // a buffer window that short never resumes.
+        if (processControlled && (!lookaheadWait.active() || lookaheadWait.track() != nxt.tid) &&
+            userSelect.count(nxt.tid) && userSelect[nxt.tid]) {
+          userSelect[nxt.tid].setKeyNum(M.getKeyNumForTime(nxt.tid, nxt.time));
+        }
         if (lookaheadWait.shouldLog(nxt.tid, stallNowMs)) {
           INFO_MSG("Waiting on lookahead for track %zu (%s) for %" PRIu64 "s (track nowms=%" PRIu64 ", lastms=%" PRIu64
                    ", want %" PRIu64 "+%" PRIu64 "ms)",
