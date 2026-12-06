@@ -1,4 +1,5 @@
 #include "input_ts.h"
+#include "srt_address.h"
 
 #include <mist/defines.h>
 #include <mist/flv_tag.h>
@@ -401,6 +402,11 @@ namespace Mist{
       standAlone = false;
       if (skipPipes){return true;}
       std::deque<std::string> args = srtCommand;
+      if (args.size() && !pinSrtSource(srtCommand[1], args[1])) {
+        Util::logExitReason(ER_READ_START_FAILURE, "no address of SRT source %s is allowed for this source",
+                            HTTP::logTarget(srtCommand[1]).c_str());
+        return false;
+      }
       if (!args.size()) {
         Util::shellSplit(inCfg.substr(8), args);
         if (!Util::Procs::mayRunConfigured(args)) {

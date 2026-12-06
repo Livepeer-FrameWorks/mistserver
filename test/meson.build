@@ -39,6 +39,11 @@ test('A blocking send keeps calling back while its destination reads nothing', s
 
 sourceaddresstest = executable('sourceaddresstest', 'source_address_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Sources reach public hosts and their own host only', sourceaddresstest, suite: 'HTTP')
+if exec_tgts.has_key('MistInTS')
+  test('An SRT source read through srt-live-transmit follows the source address rules', find_program('python3'),
+       args: [files('input_srt_source_address_integration.py'), meson.project_build_root()],
+       depends: [exec_tgts['MistInTS']], suite: 'SRT', timeout: 60, is_parallel: false)
+endif
 
 logtargettest = executable('logtargettest', 'log_target_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Push targets are logged without keys', logtargettest, suite: 'HTTP')

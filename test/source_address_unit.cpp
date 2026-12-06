@@ -1,4 +1,5 @@
 #include "../src/input/rist_address.h"
+#include "../src/input/srt_address.h"
 
 #include <arpa/inet.h>
 #include <cstdlib>
@@ -70,6 +71,14 @@ static void checkRistListener(const std::string & address, const std::string & e
   check(parsed.host == expectedHost && parsed.port == expectedPort,
         "RIST listener " + address + " is '" + parsed.host + "' port " + std::to_string(parsed.port) + ", not '" +
           expectedHost + "' port " + std::to_string(expectedPort));
+}
+
+/// Checks what srt-live-transmit gets for an SRT source; nothing if it may not be read.
+static void checkSrt(const std::string & source, const std::string & expected) {
+  HTTP::restrictToSource(source, true);
+  std::string pinned;
+  if (!Mist::pinSrtSource(source, pinned)) { pinned.clear(); }
+  check(pinned == expected, "SRT source " + source + " becomes '" + pinned + "', not '" + expected + "'");
 }
 
 int main() {
@@ -233,6 +242,28 @@ int main() {
   checkRist("rist://1.2.3.4:8000/:5000", "rist://1.2.3.4:8000/:5000", "");
   checkRist("rist://1.2.3.4:8000", "rist://[1.2.3.4:8000", "");
   checkRist("rist://@0.0.0.0:8000", "rist://@0.0.0.0:8000", "rist://@0.0.0.0:8000");
+
+  // srt-live-transmit gets a checked numeric address for the host it connects to, in caller and in
+  // rendezvous mode. An address it listens on is given as it is.
+  Socket::setAddrInfoResolver(resolveToPublic);
+  checkSrt("srt://origin.example.com:9000?streamid=live", "srt://1.2.3.4:9000?streamid=live");
+  checkSrt("srt://origin.example.com", "srt://1.2.3.4:8889");
+  Socket::setAddrInfoResolver(resolveToLoopback);
+  checkSrt("srt://origin.example.com:9000", "");
+  checkSrt("srt://origin.example.com:9000?mode=caller", "");
+  checkSrt("srt://origin.example.com:9000?mode=rendezvous", "");
+  checkSrt("srt://origin.example.com:9000?adapter=0.0.0.0", "");
+  checkSrt("srt://origin.example.com:9000?bind=:5000", "");
+  checkSrt("srt://:9000", "srt://:9000");
+  checkSrt("srt://0.0.0.0:9000?mode=listener", "srt://0.0.0.0:9000?mode=listener");
+  // A mode that srt-live-transmit could read in another way than this check is refused.
+  checkSrt("srt://origin.example.com:9000?mode=listener&mode=caller", "");
+  checkSrt("srt://origin.example.com:9000?mode=Caller", "");
+  Socket::setAddrInfoResolver(nullptr);
+  checkSrt("srt://127.0.0.1:9000", "srt://127.0.0.1:9000");
+  checkSrt("srt://127.1:9000", "");
+  checkSrt("srt://192.168.1.20:9000?latency=200", "srt://192.168.1.20:9000?latency=200");
+  checkSrt("srt://[2606:4700::1111]:9000", "srt://[2606:4700::1111]:9000");
 
   // The check is on the connected address: a name that resolves elsewhere when connecting is refused.
   Socket::Server server(0, "127.0.0.1", true);
