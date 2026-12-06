@@ -706,20 +706,25 @@ namespace Mist{
           noDataSince = Util::bootSecs();
         }
         if (!reader){
-          // The last PES of each track ends only with the input: complete it, and let the track
-          // threads buffer what they still hold before they stop with the input.
-          liveStream.finish();
-          while (true){
-            bool pending = false;
-            {
-              std::lock_guard<std::mutex> guard(threadClaimMutex);
-              for (std::map<size_t, uint64_t>::iterator it = threadTimer.begin(); it != threadTimer.end(); ++it){
-                if (liveStream.hasPacket(it->first)){pending = true;}
+          // The last PES of each track ends only with the input. finish() completes one PES per
+          // track, so the track threads first take every PES a later one completed, then the last
+          // one, and buffer all of it before they stop with the input.
+          const auto waitForTrackThreads = [&](){
+            while (true){
+              bool pending = false;
+              {
+                std::lock_guard<std::mutex> guard(threadClaimMutex);
+                for (std::map<size_t, uint64_t>::iterator it = threadTimer.begin(); it != threadTimer.end(); ++it){
+                  if (liveStream.hasPacket(it->first)){pending = true;}
+                }
               }
+              if (!pending){return;}
+              Util::sleep(10);
             }
-            if (!pending){break;}
-            Util::sleep(10);
-          }
+          };
+          waitForTrackThreads();
+          liveStream.finish();
+          waitForTrackThreads();
           config->is_active = false;
           Util::logExitReason(ER_CLEAN_EOF, "end of streamed input");
           return;
