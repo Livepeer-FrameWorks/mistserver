@@ -425,17 +425,16 @@ namespace Mist{
       reader.open(fout);
       return reader;
     }
-    // streamed file
+    // streamed file, usually a named pipe
     if (inCfg.substr(0, 9) == "stream://"){
-      reader.open(inCfg.substr(9));
-      FILE * inFile = fopen(inCfg.c_str() + 9, "r");
-      reader.open(fileno(inFile));
       standAlone = false;
       pipeSource = true;
+      FILE *inFile = fopen(inCfg.c_str() + 9, "r");
       if (!inFile){
         Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", HTTP::logTarget(inCfg).c_str());
         return false;
       }
+      reader.open(fileno(inFile));
       return true;
     }
     //Anything else, read through URIReader

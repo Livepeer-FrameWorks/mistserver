@@ -55,6 +55,11 @@ namespace {
       void nextPacket() { getNext(); }
       bool hasBufferedPacket() const { return tsStream.hasPacketOnEachTrack(); }
       bool hasCurrentPacket() const { return thisPacket; }
+
+      bool openConfigured(const std::string & source) {
+        config->getOption("input", true).append(source);
+        return preRun();
+      }
   };
 
 } // namespace
@@ -87,6 +92,12 @@ int main() {
   input.nextPacket();
   assert(!input.hasCurrentPacket());
   assert(!Util::exitReason[0]);
+
+  // A stream:// source that cannot be opened fails to start with a reason.
+  Util::Config missingConfig("input-ts-unit-missing");
+  InputTSProbe missing(&missingConfig);
+  assert(!missing.openConfigured(std::string("stream://") + path + ".missing.ts"));
+  assert(Util::exitReason[0]);
 
   unlink(path);
   return 0;
