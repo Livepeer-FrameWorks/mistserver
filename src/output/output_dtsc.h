@@ -1,5 +1,6 @@
 #include "output.h"
 #include <mist/url.h>
+#include <deque>
 
 namespace Mist{
 
@@ -25,7 +26,10 @@ namespace Mist{
     HTTP::URL pushUrl;
     void handlePush(DTSC::Scan &dScan);
     void handlePlay(DTSC::Scan &dScan);
+    void handleRequests();
+    void sendDeferredOks();
     bool isSyncReceiver;
+    std::deque<std::string> deferredOks; ///< Replies to a pusher held back while paused data is unread.
   };
 }// namespace Mist
 

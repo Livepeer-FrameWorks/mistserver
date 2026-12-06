@@ -623,6 +623,12 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('An RTMP push into a processing stream that nothing holds goes at its own pace', processingpushholdtest,
            args: processingpushholdargs, env: {'MIST_PUSH_HOLD_MODE': 'unheld'},
            suite: 'Processing', timeout: 120, is_parallel: false)
+      test('A DTSC push that ends during a feed pause keeps the tail it left unread',
+           find_program('processing_dtsc_push_hold_integration.sh'),
+           args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'), exec_tgts.get('MistInMP4'),
+                  exec_tgts.get('MistInBuffer'), exec_tgts.get('MistOutDTSC'), exec_tgts.get('MistProcThumbs'),
+                  exec_tgts.get('MistOutEBML'), exec_tgts.get('MistUtilNuke'), timeout_program, python_program],
+           suite: 'Processing', timeout: 300, is_parallel: false)
       processingpipeholdtest = find_program('processing_pipe_hold_integration.sh')
       processingpipeholdargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                                 exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),

@@ -89,7 +89,17 @@ namespace Mist{
     data.sendTo(myConn);
   }
 
+  /// Replies to a pusher wait while data from a feed pause is unread (see pushRepliesDeferred): a
+  /// pusher that closed during the pause would reset the connection on receiving one, losing the
+  /// tail it queued. A Mist pusher waits for none of them, and one that waits for a reply sends
+  /// nothing meanwhile, so the next read finds nothing pending and sends it. Repeated replies, such
+  /// as one pong per ping sent during the pause, go out once.
   void OutDTSC::sendOk(const std::string &msg){
+    if (isPushing() && pushRepliesDeferred()) {
+      if (deferredOks.empty() || deferredOks.back() != msg) { deferredOks.push_back(msg); }
+      return;
+    }
+    sendDeferredOks();
     JSON::Value err;
     err["cmd"] = "ok";
     err["msg"] = msg;
@@ -213,7 +223,22 @@ namespace Mist{
     Output::onFail(msg, critical);
   }
 
+  void OutDTSC::sendDeferredOks() {
+    while (deferredOks.size()) {
+      JSON::Value ok;
+      ok["cmd"] = "ok";
+      ok["msg"] = deferredOks.front();
+      deferredOks.pop_front();
+      sendCmd(ok);
+    }
+  }
+
   void OutDTSC::onRequest(){
+    handleRequests();
+    if (deferredOks.size() && !pushRepliesDeferred()) { sendDeferredOks(); }
+  }
+
+  void OutDTSC::handleRequests(){
     while (myConn.Received().available(8)){
       if (myConn.Received().copy(4) == "DTCM"){
         // Command message
