@@ -623,6 +623,20 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('An RTMP push into a processing stream that nothing holds goes at its own pace', processingpushholdtest,
            args: processingpushholdargs, env: {'MIST_PUSH_HOLD_MODE': 'unheld'},
            suite: 'Processing', timeout: 120, is_parallel: false)
+      processingpipeholdtest = find_program('processing_pipe_hold_integration.sh')
+      processingpipeholdargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
+                                exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
+                                exec_tgts.get('MistProcThumbs'), exec_tgts.get('MistOutEBML'),
+                                exec_tgts.get('MistUtilNuke'), timeout_program, python_program]
+      test('A ts-exec source into a processing stream waits for a slow recording', processingpipeholdtest,
+           args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts'},
+           suite: 'Processing', timeout: 420, is_parallel: false)
+      test('An mkv-exec source into a processing stream waits for a slow recording', processingpipeholdtest,
+           args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'mkv'},
+           suite: 'Processing', timeout: 420, is_parallel: false)
+      test('A ts-exec source into a processing stream that nothing holds goes at its own pace', processingpipeholdtest,
+           args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'unheld'},
+           suite: 'Processing', timeout: 120, is_parallel: false)
       processingdraintest = find_program('processing_drain_integration.sh')
       processingdrainargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                              exec_tgts.get('MistInMP4'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),

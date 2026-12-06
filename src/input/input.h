@@ -91,6 +91,12 @@ namespace Mist {
     }; // For live streams: to update the stats with correct values.
     virtual void streamMainLoop();
     virtual void realtimeMainLoop();
+    /// Whether this live input reads its source from a pipe (a command it started, standard input,
+    /// a passed descriptor or a named pipe). The writer of a pipe blocks while it is full, so such a
+    /// source can wait out a processing feed pause without losing data.
+    bool pipeSource = false;
+    bool sourceHeldByFeedPause();
+    void releaseDrainingBuffer();
     bool isAlwaysOn();
 
     virtual void userLeadIn();

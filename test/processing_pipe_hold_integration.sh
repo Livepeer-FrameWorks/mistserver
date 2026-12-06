@@ -1,0 +1,266 @@
+#!/bin/sh
+# A live input that reads its source from a pipe, feeding a process-controlled stream: ffmpeg
+# writes the source at 8x real time into that pipe.
+#
+# MIST_PIPE_HOLD_MODE=ts: a ts-exec: source read by MistInTS. A recording of the stream writes
+# through a sink that reads nothing until the buffer paused the feed for it, then drains at the
+# source bitrate. The input has to stop reading the pipe while the feed is paused, so ffmpeg blocks
+# on it: the source may not end while the recording is further behind than the hold window, and the
+# recording must still contain the whole source. Each pause outlasts the input's 20 s no-data and
+# 15 s track-thread timeouts, which a held pipe must not trip.
+#
+# MIST_PIPE_HOLD_MODE=mkv: as ts, with an mkv-exec: source read by MistInEBML, whose packets go
+# through the generic live input loop.
+#
+# MIST_PIPE_HOLD_MODE=unheld: as ts, but only an inconsequential Thumbs process reads the stream, so
+# nothing holds the feed and the source goes at its own pace.
+set -eu
+
+if [ "$#" -ne 11 ]; then
+  echo "usage: $0 ffmpeg ffprobe MistController MistInTS MistInEBML MistInBuffer MistProcThumbs MistOutEBML MistUtilNuke timeout python3" >&2
+  exit 2
+fi
+if [ "${MIST_RUN_MEDIA_TESTS:-}" != "1" ]; then
+  echo "set MIST_RUN_MEDIA_TESTS=1 to run the processing pipe hold pipeline" >&2
+  exit 77
+fi
+
+ffmpeg=$1
+ffprobe=$2
+controller=$3
+input_ts=$4
+input_ebml=$5
+input_buffer=$6
+process_thumbs=$7
+output_ebml=$8
+util_nuke=$9
+timeout_program=${10}
+python=${11}
+for program in "$ffmpeg" "$ffprobe" "$controller" "$input_ts" "$input_ebml" "$input_buffer" "$process_thumbs" \
+  "$output_ebml" "$util_nuke" "$timeout_program" "$python"; do
+  if [ ! -x "$program" ]; then
+    echo "required executable is unavailable: $program" >&2
+    exit 77
+  fi
+done
+if ! "$ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q 'libx264'; then
+  echo "ffmpeg lacks the libx264 encoder required for the fixture" >&2
+  exit 77
+fi
+
+mode=${MIST_PIPE_HOLD_MODE:-ts}
+source_duration=120
+source_speed=8
+sink_speed=1
+case "$mode" in
+  ts | unheld)
+    input=$input_ts
+    scheme=ts-exec
+    muxer=mpegts
+    ;;
+  mkv)
+    input=$input_ebml
+    scheme=mkv-exec
+    muxer=matroska
+    ;;
+  *)
+    echo "unknown MIST_PIPE_HOLD_MODE $mode" >&2
+    exit 2
+    ;;
+esac
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/mist-processing-pipe-hold.XXXXXX")
+ipc_root="$work/ipc"
+mkdir -p "$ipc_root"
+stream="pipehold$$"
+controller_pid=
+input_pid=
+recorder_pid=
+
+cleanup() {
+  status=$?
+  trap - EXIT HUP INT TERM
+  if [ "$status" -ne 0 ]; then
+    echo "processing pipe hold integration failed; logs follow:" >&2
+    for log in "$work"/*.log; do
+      if [ -f "$log" ]; then
+        echo "Log: $log" >&2
+        grep -E 'Processing (rate|feed)|FAIL|WARN|evict|refused|timeout|no packets' "$log" | tail -40 >&2 || true
+        tail -20 "$log" >&2
+      fi
+    done
+  fi
+  if [ -n "$recorder_pid" ]; then
+    kill -TERM "$recorder_pid" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$input_pid" ]; then
+    kill -TERM "$input_pid" >/dev/null 2>&1 || true
+    wait "$input_pid" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$controller_pid" ]; then
+    TMP="$ipc_root" MIST_CONTROL=1 "$util_nuke" "$stream" >/dev/null 2>&1 || true
+    kill -INT "$controller_pid" >/dev/null 2>&1 || true
+    wait "$controller_pid" >/dev/null 2>&1 || true
+  fi
+  pkill -f "$work/source" >/dev/null 2>&1 || true
+  rm -rf -- "/tmp/mist_thumbs/$stream"
+  if [ "${MIST_KEEP_TEST_ARTIFACTS:-}" = "1" ]; then
+    echo "preserved test artifacts in $work" >&2
+  else
+    rm -rf -- "$work"
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# wait_for <seconds> <what> <file> <text>: waits until the file contains the text.
+wait_for() {
+  attempt=0
+  while [ "$attempt" -lt $(($1 * 20)) ]; do
+    if grep -q "$4" "$3" 2>/dev/null; then return 0; fi
+    attempt=$((attempt + 1))
+    sleep 0.05
+  done
+  echo "timed out waiting for $2" >&2
+  exit 1
+}
+
+source_media="$work/source.mp4"
+"$ffmpeg" -hide_banner -loglevel error -y \
+  -f lavfi -i testsrc2=size=320x180:rate=25:duration="$source_duration" \
+  -f lavfi -i sine=frequency=997:sample_rate=48000:duration="$source_duration" \
+  -c:v libx264 -pix_fmt yuv420p -preset veryfast -b:v 400k -g 50 -keyint_min 50 -bf 0 -sc_threshold 0 \
+  -c:a aac -b:a 96k -movflags +faststart "$source_media"
+source_bytes=$(wc -c <"$source_media" | tr -d ' ')
+sink_rate=$(awk -v b="$source_bytes" -v d="$source_duration" -v s="$sink_speed" 'BEGIN { printf "%d", b / d * s }')
+source_url="$scheme:$ffmpeg -hide_banner -loglevel error -nostdin -readrate $source_speed -i $source_media -c copy -f $muxer pipe:1"
+
+api_port=$(python3 "$(dirname "$0")/test_ports.py" 1 $$)
+config="$work/config.json"
+printf '%s\n' \
+  "{\"account\":{\"test\":{\"password\":\"098f6bcd4621d373cade4e832627b4f6\"}},\"auto_push\":null,\"bandwidth\":{\"exceptions\":[\"::1\",\"127.0.0.0/8\"]},\"config\":{\"accesslog\":\"LOG\",\"controller\":{\"interface\":\"127.0.0.1\",\"port\":$api_port,\"username\":null},\"debug\":4,\"defaultStream\":null,\"prometheus\":\"\",\"protocols\":[],\"serverid\":null,\"sessionInputMode\":15,\"sessionOutputMode\":15,\"sessionStreamInfoMode\":1,\"sessionUnspecifiedMode\":0,\"sessionViewerMode\":14,\"tknMode\":15,\"triggers\":null,\"trustedproxy\":[]},\"extwriters\":null,\"jwks\":null,\"push_settings\":{\"maxspeed\":0,\"wait\":3},\"streamkeys\":null,\"streams\":{\"$stream\":{\"name\":\"$stream\",\"source\":\"$source_url\",\"process_controlled_realtime\":true,\"processes\":[{\"process\":\"Thumbs\",\"track_select\":\"video=H264\",\"inconsequential\":true,\"thumb_width\":80,\"thumb_height\":80,\"grid_cols\":3,\"grid_rows\":2,\"jpeg_quality\":80,\"interval\":2000,\"restart_type\":\"fixed\"}]}},\"variables\":null}" \
+  >"$config"
+
+UDP_API=udp://127.0.0.1:0 TMP="$ipc_root" MIST_CONTROL=1 "$controller" -c "$config" -C r -L "$work/controller.log" &
+controller_pid=$!
+wait_for 30 "the test controller" "$work/controller.log" 'Controller started'
+
+# The source command comes from configuration, so only a program MIST_ALLOWED_COMMANDS names runs.
+source_started=$(date +%s)
+TMP="$ipc_root" MIST_CONTROL=1 MIST_ALLOWED_COMMANDS="$ffmpeg" "$input" --debug 4 -s "$stream" "$source_url" \
+  >"$work/input.log" 2>&1 &
+input_pid=$!
+# The buffer starts its processes once the source's tracks are valid. A recorder started before
+# the buffer is up would start the configured source a second time.
+wait_for 30 "the stream buffer to start its processes" "$work/input.log" 'Processing rate changed'
+
+if [ "$mode" = "unheld" ]; then
+  # Nothing holds the feed: the source takes source_duration / source_speed seconds. Allow it twice
+  # that, far less than a feed paused for any reader would take.
+  limit=$((source_duration / source_speed * 2))
+  waited=0
+  while kill -0 "$input_pid" 2>/dev/null; do
+    if [ "$waited" -ge $((limit * 10)) ]; then
+      echo "the pipe input without a holding reader still runs after ${limit}s; the feed stalled it" >&2
+      exit 1
+    fi
+    waited=$((waited + 1))
+    sleep 0.1
+  done
+  wait "$input_pid" || true
+  input_pid=
+  if grep -q 'Processing feed paused' "$work/input.log"; then
+    echo "the buffer paused a feed no consequential reader holds" >&2
+    exit 1
+  fi
+  echo "a pipe input no consequential reader holds ended after $(($(date +%s) - source_started))s at its own pace"
+  exit 0
+fi
+
+# The sink reads nothing until the buffer logs that it paused the feed for the recording (or 60 s
+# passed, which fails the hold check below), then drains at sink_speed x the source bitrate. It
+# writes unbuffered, so the recording's size shows how far the sink got at any moment.
+recording="$work/recording.mkv"
+throttle="$work/throttle.py"
+cat >"$throttle" <<'EOF'
+import sys, time
+dst, rate, log = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+deadline = time.monotonic() + 60
+while time.monotonic() < deadline:
+    with open(log, errors='replace') as f:
+        if 'Processing feed paused: source leads the slowest reader' in f.read():
+            break
+    time.sleep(0.1)
+with open(dst, 'wb', buffering=0) as o:
+    start = time.monotonic()
+    n = 0
+    while True:
+        b = sys.stdin.buffer.read1(16384)
+        if not b:
+            break
+        o.write(b)
+        n += len(b)
+        ahead = n / rate - (time.monotonic() - start)
+        if ahead > 0:
+            time.sleep(ahead)
+EOF
+recording_timeout=$((source_duration / sink_speed + 180))
+("$timeout_program" "$recording_timeout" env TMP="$ipc_root" MIST_CONTROL=1 "$output_ebml" -s "$stream" -- - 2>"$work/output.log" | "$python" "$throttle" "$recording" "$sink_rate" "$work/input.log" || true) &
+recorder_pid=$!
+
+wait "$input_pid" || true
+input_pid=
+source_took=$(($(date +%s) - source_started))
+recorded_at_source_end=0
+if [ -f "$recording" ]; then recorded_at_source_end=$(wc -c <"$recording" | tr -d ' '); fi
+wait "$recorder_pid" || true
+recorder_pid=
+
+pauses=$(grep -c 'Processing feed paused: source leads the slowest reader' "$work/input.log" || true)
+resumes=$(grep -c 'Processing feed resumed' "$work/input.log" || true)
+recorded_bytes=0
+recorded_packets=0
+if [ -s "$recording" ]; then
+  recorded_bytes=$(wc -c <"$recording" | tr -d ' ')
+  recorded_packets=$("$ffprobe" -v error -select_streams v:0 -count_packets \
+    -show_entries stream=nb_read_packets -of default=nw=1:nk=1 "$recording")
+fi
+source_packets=$("$ffprobe" -v error -select_streams v:0 -count_packets \
+  -show_entries stream=nb_read_packets -of default=nw=1:nk=1 "$source_media")
+recorded_percent=0
+if [ "$recorded_bytes" -gt 0 ]; then recorded_percent=$((recorded_at_source_end * 100 / recorded_bytes)); fi
+echo "the $scheme source ended after ${source_took}s with the recording at ${recorded_percent}% of its final size;" \
+  "feed pauses: $pauses, resumes: $resumes; recording holds $recorded_packets of $source_packets video packets" >&2
+
+if [ "$recorded_bytes" -eq 0 ]; then
+  echo "recording is empty" >&2
+  exit 1
+fi
+if grep -hE 'Data page .* was deleted|Timeout while waiting for requested key|data wait timeout|refused|ended the recording before' \
+  "$work"/*.log; then
+  echo "processing readers lost source data" >&2
+  exit 1
+fi
+if grep -hE 'no packets received for|thread timeout|no active threads' "$work/input.log"; then
+  echo "a held pipe tripped an input inactivity timeout" >&2
+  exit 1
+fi
+if [ "$pauses" -lt 1 ]; then
+  echo "slow sink never exercised the processing feed hold" >&2
+  exit 1
+fi
+# The feed pauses once the source leads the recording by the hold threshold (under the 50 s buffer
+# window), so when the source ends the recording is at most that far behind: past 50% of a 120 s
+# source. An input that reads on through the pause ends long before the sink got there.
+if [ "$recorded_percent" -lt 50 ]; then
+  echo "the pipe input read on through the feed pause" >&2
+  exit 1
+fi
+if [ "$recorded_packets" -ne "$source_packets" ]; then
+  echo "recording holds $recorded_packets video packets; source has $source_packets" >&2
+  exit 1
+fi
+echo "the $scheme input waited for the recording through $pauses feed pauses and kept all $recorded_packets video packets"

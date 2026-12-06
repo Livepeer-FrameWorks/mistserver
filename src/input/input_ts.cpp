@@ -384,6 +384,7 @@ namespace Mist{
     // streamed standard input
     if (inCfg == "-"){
       standAlone = false;
+      pipeSource = true;
       if (skipPipes){return true;}
       reader.open(0);
       return reader;
@@ -391,6 +392,7 @@ namespace Mist{
     //file descriptor input
     if (inCfg.substr(0, 5) == "fd://"){
       standAlone = false;
+      pipeSource = true;
       if (skipPipes){return true;}
       int fd = atoi(inCfg.c_str() + 5);
       INFO_MSG("Opening file descriptor %s (%d)", HTTP::logTarget(inCfg).c_str(), fd);
@@ -400,6 +402,8 @@ namespace Mist{
     // ts-exec: input, and an srt:// source read through srt-live-transmit
     if (inCfg.substr(0, 8) == "ts-exec:" || srtCommand.size()) {
       standAlone = false;
+      // srt-live-transmit receives over UDP: whatever it cannot write to a full pipe, SRT drops.
+      pipeSource = srtCommand.empty();
       if (skipPipes){return true;}
       std::deque<std::string> args = srtCommand;
       if (args.size() && !pinSrtSource(srtCommand[1], args[1])) {
@@ -427,6 +431,7 @@ namespace Mist{
       FILE * inFile = fopen(inCfg.c_str() + 9, "r");
       reader.open(fileno(inFile));
       standAlone = false;
+      pipeSource = true;
       if (!inFile){
         Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", HTTP::logTarget(inCfg).c_str());
         return false;
@@ -636,7 +641,25 @@ namespace Mist{
     globalStreamName = streamName;
     unsigned long long threadCheckTimer = Util::bootSecs();
     while (config->is_active){
-      if (!udpMode){
+      bool held = false;
+      if (pipeSource){
+        std::lock_guard<std::mutex> guard(threadClaimMutex);
+        held = sourceHeldByFeedPause();
+        if (held){
+          // The track threads have nothing to parse until the pipe is read again; a held pipe is
+          // not a source that went quiet.
+          for (std::map<size_t, uint64_t>::iterator it = threadTimer.begin(); it != threadTimer.end(); ++it){
+            it->second = Util::bootSecs();
+          }
+        }
+      }
+      if (held){
+        // The pipe stays unread while the feed is paused, so its writer waits on the full pipe. The
+        // pause is a flag on the stream state page that nothing signals, so it is polled at the
+        // interval the realtime file input polls it at.
+        noDataSince = Util::bootSecs();
+        Util::sleep(10);
+      }else if (!udpMode){
         uint64_t prePos = readPos;
         reader.readSome(assembler.packetSize(), *this);
         if (readPos == prePos){
@@ -683,6 +706,20 @@ namespace Mist{
           noDataSince = Util::bootSecs();
         }
         if (!reader){
+          // The last PES of each track ends only with the input: complete it, and let the track
+          // threads buffer what they still hold before they stop with the input.
+          liveStream.finish();
+          while (true){
+            bool pending = false;
+            {
+              std::lock_guard<std::mutex> guard(threadClaimMutex);
+              for (std::map<size_t, uint64_t>::iterator it = threadTimer.begin(); it != threadTimer.end(); ++it){
+                if (liveStream.hasPacket(it->first)){pending = true;}
+              }
+            }
+            if (!pending){break;}
+            Util::sleep(10);
+          }
           config->is_active = false;
           Util::logExitReason(ER_CLEAN_EOF, "end of streamed input");
           return;

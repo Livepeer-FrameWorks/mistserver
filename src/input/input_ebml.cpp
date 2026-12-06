@@ -129,6 +129,7 @@ namespace Mist{
   bool InputEBML::preRun(){
     if (config->getString("input").substr(0, 9) == "mkv-exec:"){
       standAlone = false;
+      pipeSource = true;
       std::deque<std::string> args;
       Util::shellSplit(config->getString("input").substr(9), args);
       if (!Util::Procs::mayRunConfigured(args)) {
@@ -151,6 +152,7 @@ namespace Mist{
     }
     if (config->getString("input") == "-"){
       standAlone = false;
+      pipeSource = true;
       inFile.open(0);
     }else{
       // open File

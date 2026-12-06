@@ -124,6 +124,7 @@ namespace Mist{
   bool InputDTSC::openStreamSource(){
     std::string source = config->getString("input");
     if (source == "-"){
+      pipeSource = true;
       srcConn.open(fileno(stdout), fileno(stdin));
       srcConn.Received().splitter.clear();
       return true;

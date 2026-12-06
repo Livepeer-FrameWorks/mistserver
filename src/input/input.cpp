@@ -1155,7 +1155,25 @@ namespace Mist{
 
     userSelect.clear();
     finish();
+    releaseDrainingBuffer();
     return;
+  }
+
+  /// At the end of its source, a singular input leaves the buffer it started running when that
+  /// buffer controls a processing feed. Such a buffer still plays out what it holds to its
+  /// recordings and processes, up to the hold window behind the source, and stops on its own once
+  /// they are done. Stopping it with this input would cut those recordings short. Any other buffer,
+  /// and the buffer of an input that was told to stop, stops with this input.
+  void Input::releaseDrainingBuffer() {
+    if (!bufferPid || strcmp(Util::mRExitReason, ER_CLEAN_EOF)) { return; }
+    const std::string name = streamName.substr(0, streamName.find_first_of("+ "));
+    char confPage[NAME_BUFFER_SIZE];
+    snprintf(confPage, NAME_BUFFER_SIZE, SHM_STREAM_CONF, name.c_str());
+    Util::DTSCShmReader configuration(confPage);
+    if (!configuration.getScan().getMember("process_controlled_realtime").asBool()) { return; }
+    INFO_MSG("Source ended; leaving the processing buffer to play out to its readers");
+    Util::Procs::forget(bufferPid);
+    bufferPid = 0;
   }
 
   bool Input::bufferActive(){
@@ -1165,33 +1183,34 @@ namespace Mist{
     return bufferPid;
   }
 
+  /// Whether this input leaves its source unread because the buffer pauses the feed of its
+  /// process-controlled stream for a lagging reader. Only a pipe source waits: its writer blocks on
+  /// the full pipe and loses nothing, where a network source would lose what it cannot send. Before
+  /// any of its tracks is valid the input reads on, since processes start only once tracks are.
+  bool Input::sourceHeldByFeedPause() {
+    if (!pipeSource) { return false; }
+    const IPC::sharedPage & statePage = Util::streamStatePage(streamName);
+    if (!statePage || statePage.len <= STRMSTATE_PROCESS_FEED_PAUSED_OFFSET ||
+        !statePage.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET]) {
+      return false;
+    }
+    return M && M.getMySourceTracks(getpid()).size();
+  }
+
   void Input::streamMainLoop(){
     uint64_t statTimer = 0;
     uint64_t startTime = Util::bootSecs();
     Comms::Connections statComm;
-    getNext();
-    if (thisPacket && !userSelect.count(thisIdx)){
-      userSelect[thisIdx].reload(streamName, thisIdx, COMM_STATUS_ACTSOURCEDNT);
-    }
-    while (thisPacket && config->is_active && userSelect[thisIdx]){
+    // False once the input has to stop: its buffer or session asked it to, or the buffer is gone.
+    const auto keepFeeding = [&]() -> bool {
       if (userSelect[thisIdx].getStatus() & COMM_STATUS_REQDISCONNECT){
         Util::logExitReason(ER_CLEAN_LIVE_BUFFER_REQ, "buffer requested shutdown");
-        break;
+        return false;
       }
       if (isSingular() && !bufferActive()){
         Util::logExitReason(ER_SHM_LOST, "Buffer shut down");
-        return;
+        return false;
       }
-      bufferLivePacket(thisPacket);
-      getNext();
-      if (!thisPacket){
-        Util::logExitReason(ER_CLEAN_EOF, "no more data");
-        break;
-      }
-      if (thisPacket && !userSelect.count(thisIdx)){
-        userSelect[thisIdx].reload(streamName, thisIdx, COMM_STATUS_ACTSOURCEDNT);
-      }
-
       if (Util::bootSecs() - statTimer > 1){
         // Connect to stats for INPUT detection
         if (!statComm && !getenv("NOSESS")) {
@@ -1202,7 +1221,7 @@ namespace Mist{
           if (statComm.getExit() || statComm.getStatus() & COMM_STATUS_REQDISCONNECT){
             config->is_active = false;
             Util::logExitReason(ER_CLEAN_CONTROLLER_REQ, "received shutdown request from session");
-            return;
+            return false;
           }
           uint64_t now = Util::bootSecs();
           statComm.setNow(now);
@@ -1213,6 +1232,31 @@ namespace Mist{
         }
 
         statTimer = Util::bootSecs();
+      }
+      return true;
+    };
+    getNext();
+    if (thisPacket && !userSelect.count(thisIdx)){
+      userSelect[thisIdx].reload(streamName, thisIdx, COMM_STATUS_ACTSOURCEDNT);
+    }
+    while (thisPacket && config->is_active && userSelect[thisIdx]){
+      if (!keepFeeding()) { return; }
+      bufferLivePacket(thisPacket);
+      // A pipe source is left unread while the feed is paused, so its writer waits on the full
+      // pipe. The pause is a flag on the stream state page that nothing signals, so it is polled at
+      // the interval the realtime file input polls it at.
+      while (config->is_active && sourceHeldByFeedPause()){
+        activityCounter = Util::bootSecs();
+        if (!keepFeeding()) { return; }
+        Util::sleep(10);
+      }
+      getNext();
+      if (!thisPacket){
+        Util::logExitReason(ER_CLEAN_EOF, "no more data");
+        break;
+      }
+      if (thisPacket && !userSelect.count(thisIdx)){
+        userSelect[thisIdx].reload(streamName, thisIdx, COMM_STATUS_ACTSOURCEDNT);
       }
     }
   }
