@@ -28,6 +28,13 @@ class Probe : public Mist::OutHLS {
     }
 };
 
+static std::string unavailableTmp;
+
+static void removeUnavailableTmp() {
+  rmdir((unavailableTmp + "/mist").c_str());
+  rmdir(unavailableTmp.c_str());
+}
+
 int main(int argc, char **argv) {
   if (argc > 1 && std::string(argv[1]) == "PLAY_REWRITE") {
     char input[4096];
@@ -38,6 +45,10 @@ int main(int argc, char **argv) {
   DTSC::trackValidMask = TRACK_VALID_EXT_HUMAN;
   char tmp[] = "/tmp/mist-unavailable-XXXXXX";
   if (!mkdtemp(tmp)) { return 3; }
+  // The pages of this run live in Mist's runtime directory under TMP until main's locals are
+  // destroyed, so the directory is removed at exit, after them.
+  unavailableTmp = tmp;
+  atexit(removeUnavailableTmp);
   setenv("TMP", tmp, 1);
   setenv("UDP_API", "udp://127.0.0.1:0", 1);
   setenv("MIST_CONTROL", "1", 1);
@@ -98,7 +109,6 @@ int main(int argc, char **argv) {
   stopping = true;
   resetter.join();
   close(unavailable);
-  rmdir(tmp);
   std::cerr << response << std::endl;
   if (denial) {
     if (response.find(" 404 ") == std::string::npos || response.find("Retry-After:") != std::string::npos) {

@@ -26,6 +26,13 @@ class DeniedPush : public Mist::OutEBML {
     }
 };
 
+static std::string deniedPushTmp;
+
+static void removeDeniedPushTmp() {
+  rmdir((deniedPushTmp + "/mist").c_str());
+  rmdir(deniedPushTmp.c_str());
+}
+
 int main(int argc, char **argv) {
   if (argc > 1 && std::string(argv[1]) == "PUSH_REWRITE") {
     char input[4096];
@@ -34,6 +41,10 @@ int main(int argc, char **argv) {
   }
   char directory[] = "/tmp/mist-denied-push-XXXXXX";
   if (!mkdtemp(directory)) { return 3; }
+  // The pages of this run live in Mist's runtime directory under TMP until main's locals are
+  // destroyed, so the directory is removed at exit, after them.
+  deniedPushTmp = directory;
+  atexit(removeDeniedPushTmp);
   setenv("TMP", directory, 1);
   setenv("UDP_API", "udp://127.0.0.1:0", 1);
   setenv("MIST_CONTROL", "1", 1);
@@ -81,7 +92,6 @@ int main(int argc, char **argv) {
     }
     close(pair[1]);
   }
-  rmdir(directory);
   if (failures != 1) {
     fprintf(stderr, "Denied MKV push continued into source admission: %u failures, expected one\n", failures);
     return 1;

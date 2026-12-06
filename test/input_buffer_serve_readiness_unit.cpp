@@ -43,9 +43,20 @@ class ReadinessProbe : public Mist::InputBuffer {
     void finish() override {}
 };
 
+static std::string bufferReadyTmp;
+
+static void removeBufferReadyTmp() {
+  rmdir((bufferReadyTmp + "/mist").c_str());
+  rmdir(bufferReadyTmp.c_str());
+}
+
 int main() {
   char tmp[] = "/tmp/mist-buffer-ready-XXXXXX";
   if (!mkdtemp(tmp)) return 3;
+  // The pages of this run live in Mist's runtime directory under TMP until main's locals are
+  // destroyed, so the directory is removed at exit, after them.
+  bufferReadyTmp = tmp;
+  atexit(removeBufferReadyTmp);
   setenv("TMP", tmp, 1);
   setenv("UDP_API", "udp://127.0.0.1:0", 1);
   setenv("NOSESS", "1", 1);
@@ -63,6 +74,5 @@ int main() {
       std::cerr << "PASS " << (buffer ? "Buffer" : "VoD")
                 << " metadata role is correct before the first reader callback" << std::endl;
   }
-  rmdir(tmp);
   return good ? 0 : 1;
 }

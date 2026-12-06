@@ -36,6 +36,13 @@ namespace {
   }
 } // namespace
 
+static std::string replaceDeadlineTmp;
+
+static void removeReplaceDeadlineTmp() {
+  rmdir((replaceDeadlineTmp + "/mist").c_str());
+  rmdir(replaceDeadlineTmp.c_str());
+}
+
 int main(int argc, char **argv) {
   if (argc > 1 && std::string(argv[1]) == "PROCESS_REPLACE") {
     std::ofstream(getenv("MIST_DEADLINE_PID")) << getpid();
@@ -48,6 +55,10 @@ int main(int argc, char **argv) {
   sigaction(SIGPIPE, &action, 0);
   char directory[] = "/tmp/mist-replace-deadline-XXXXXX";
   if (!mkdtemp(directory)) { return 2; }
+  // The trigger page lives in Mist's runtime directory under TMP until main's locals are
+  // destroyed, so the directory is removed at exit, after it.
+  replaceDeadlineTmp = directory;
+  atexit(removeReplaceDeadlineTmp);
   setenv("TMP", directory, 1);
   const std::string pidPath = std::string(directory) + "/handler.pid";
   setenv("MIST_DEADLINE_PID", pidPath.c_str(), 1);
@@ -122,7 +133,6 @@ int main(int argc, char **argv) {
   close(listener);
   server.join();
   unlink(pidPath.c_str());
-  rmdir(directory);
   if (passed) {
     std::cout << "PASS aggregate HTTP deadline, ordinary response, blocked EXEC input and owned handler cleanup\n";
   }
