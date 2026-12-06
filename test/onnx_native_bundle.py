@@ -33,7 +33,7 @@ elif a[0] == 'run':
    t.addfile(entry, io.BytesIO(data))
  else: print('libc.so.6 => /lib/libc.so.6 (0x1)')
 '''
-# Host tools the packaging and audit scripts run for real; docker, ldd and dpkg-query are faked.
+# Host tools the packaging and audit scripts run for real; docker, ldd, dpkg-query and patchelf are faked.
 REQUIRED_TOOLS = ('bash', 'jq', 'tar', 'sha256sum')
 
 
@@ -68,6 +68,10 @@ class NativeBundleTest(unittest.TestCase):
       docker = base / 'docker'
       docker.write_text(DOCKER)
       docker.chmod(0o755)
+      # The packager requires patchelf up front; the fixture's libraries are not ELF, so it never runs.
+      patchelf = base / 'patchelf'
+      patchelf.write_text('#!/bin/sh\necho "patchelf ran on a fixture file: $*" >&2\nexit 1\n')
+      patchelf.chmod(0o755)
       output = base / 'bundle.tar.gz'
       env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ['PATH'], TEST_PROFILE='openvino')
       result = subprocess.run(['bash', str(ROOT / 'scripts/ONNX/package_native_bundle.sh'),
