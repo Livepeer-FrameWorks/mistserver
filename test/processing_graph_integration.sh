@@ -119,6 +119,12 @@ exceeds() {
 for program in "$controller" "$input_ebml" "$input_buffer" "$process_av" "$output_ebml" "$session" "$util_nuke"; do
   cp "$program" "$bin/"
 done
+# The copies find libmist and the bundled libraries through their build-relative rpath (lib/ and
+# subprojects/ next to the binary); macOS drops DYLD_LIBRARY_PATH for the shell that starts them.
+build_dir=$(CDPATH= cd -- "$(dirname -- "$controller")" && pwd)
+for runtime_dir in lib subprojects; do
+  if [ -d "$build_dir/$runtime_dir" ]; then ln -s "$build_dir/$runtime_dir" "$bin/$runtime_dir"; fi
+done
 process_onnx_path=$(cd "$(dirname "$process_onnx")" && pwd)/$(basename "$process_onnx")
 onnx_delay=
 if [ "$mode" = slow-onnx ]; then onnx_delay='if [ "$1" != --describe-outputs ]; then sleep 4; fi'; fi
