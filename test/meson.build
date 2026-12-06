@@ -120,6 +120,10 @@ if have_srt
   if host_machine.system() == 'linux'
     test('SRT adopts punched UDP sockets for rendezvous', srtrendezvoustest, suite: 'Foghorn', timeout: 15)
   endif
+  srtlistenerpeertest = executable('srtlistenerpeertest', 'srt_listener_peer_socket_unit.cpp', header_tgts,
+                                   dependencies: [libmist_srt_dep, libmist_dep, libsrt])
+  test('An SRT listener\'s per-peer connected socket accepts a caller', srtlistenerpeertest, suite: 'SRT',
+       timeout: 30)
 endif
 
 tspackettest = executable('tspackettest', 'ts_packet_unit.cpp', header_tgts, dependencies: libmist_dep)

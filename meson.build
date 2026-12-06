@@ -206,7 +206,14 @@ endif
 libsrt = false
 libsrt_has_shutdown = false
 if not get_option('NOSRT')
-  libsrt = dependency('srt', required: false)
+  # macOS refuses a sendmsg() that names a destination on a connected UDP socket (EISCONN), and libsrt names one on
+  # every send. MistOutTSSRT hands each accepted peer a connected socket, so on macOS only the fallback with
+  # libsrt_macos.diff can answer a handshake; a system libsrt there never accepts a caller.
+  if host_machine.system() != 'darwin'
+    libsrt = dependency('srt', required: false)
+  else
+    libsrt = dependency('', required: false)
+  endif
   if libsrt.found()
     # Compiler feature checks only accept external dependencies. Keep this check
     # on the system dependency before the fallback can replace it with Meson's
