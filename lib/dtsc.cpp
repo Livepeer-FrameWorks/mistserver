@@ -4093,6 +4093,13 @@ namespace DTSC{
   const Util::RelAccX &Meta::pages(size_t idx) const{return tracks.at(idx).pages;}
   Util::RelAccX &Meta::pages(size_t idx){return tracks.at(idx).pages;}
 
+  /// Starts every track's jitter measurement over from the next packet. An input calls this after
+  /// it deliberately left its source unread: the packets it then reads arrive late by the length
+  /// of that wait, which is not network jitter and must not push readers away from the live point.
+  void Meta::restartJitter() {
+    theJitters.clear();
+  }
+
   /// Wipes internal structures, also marking as outdated and deleting memory structures if in
   /// master mode.
   void Meta::clear(){

@@ -1245,11 +1245,14 @@ namespace Mist{
       // A pipe source is left unread while the feed is paused, so its writer waits on the full
       // pipe. The pause is a flag on the stream state page that nothing signals, so it is polled at
       // the interval the realtime file input polls it at.
+      bool held = false;
       while (config->is_active && sourceHeldByFeedPause()){
+        held = true;
         activityCounter = Util::bootSecs();
         if (!keepFeeding()) { return; }
         Util::sleep(10);
       }
+      if (held) { meta.restartJitter(); }
       getNext();
       if (!thisPacket){
         Util::logExitReason(ER_CLEAN_EOF, "no more data");

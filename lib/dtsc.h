@@ -418,6 +418,7 @@ namespace DTSC{
     bool getMaster() const;
 
     void clear();
+    void restartJitter();
 
     void minimalFrom(const Meta &src);
 

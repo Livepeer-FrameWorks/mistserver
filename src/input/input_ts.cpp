@@ -640,11 +640,16 @@ namespace Mist{
     cfgPointer = config;
     globalStreamName = streamName;
     unsigned long long threadCheckTimer = Util::bootSecs();
+    bool wasHeld = false;
     while (config->is_active){
       bool held = false;
       if (pipeSource){
         std::lock_guard<std::mutex> guard(threadClaimMutex);
         held = sourceHeldByFeedPause();
+        // The packets read after a hold arrive late by its length; the track threads buffer under
+        // this lock, so the jitter measurement restarts before any of them.
+        if (wasHeld && !held) { meta.restartJitter(); }
+        wasHeld = held;
         if (held){
           // The track threads have nothing to parse until the pipe is read again; a held pipe is
           // not a source that went quiet.
