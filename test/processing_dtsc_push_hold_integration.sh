@@ -10,7 +10,12 @@
 # after the pause. A reply to a ping then resets the connection: the receiver's kernel drops its
 # unread data (Linux), or the pusher's kernel drops what it did not send yet (macOS). More of the
 # rest follows the early pings than the receiving socket buffers, so either loses data. The
-# recording must still contain the whole source.
+# recording must still contain the whole source, and no pause may find the source further past the
+# hold threshold than about a read.
+#
+# By default MistOutDTSC sends a file track by track, so the audio it sends trails the video by tens
+# of seconds, and the push reaches the end of the video long before the end of the audio.
+# MIST_DTSC_PUSH_SYNC=1 captures the push in sync mode instead, which interleaves the tracks by time.
 set -eu
 
 if [ "$#" -ne 11 ]; then
@@ -47,6 +52,9 @@ fi
 
 source_duration=120
 push_speed=16
+# MistOutDTSC takes any value of --syncmode, 0 too, as sync mode.
+sync_mode=0
+if [ "${MIST_DTSC_PUSH_SYNC:-}" = "1" ]; then sync_mode=1; fi
 sink_speed=2
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/mist-processing-dtsc-push-hold.XXXXXX")
@@ -133,10 +141,26 @@ wait_for 30 "the test controller and its DTSC connector" "$work/controller.log" 
 
 # What a Mist pusher sends for this source: its push command, the header and every packet.
 capture="$work/push.dtsc"
-"$timeout_program" 120 env TMP="$ipc_root" MIST_CONTROL=1 "$output_dtsc" -s "$source_stream" \
-  --pushurl "dtsc://127.0.0.1/$stream" -- - >"$capture" 2>"$work/capture.log"
+if [ "$sync_mode" = "1" ]; then
+  "$timeout_program" 120 env TMP="$ipc_root" MIST_CONTROL=1 "$output_dtsc" -s "$source_stream" --syncmode 1 \
+    --pushurl "dtsc://127.0.0.1/$stream" -- - >"$capture" 2>"$work/capture.log"
+else
+  "$timeout_program" 120 env TMP="$ipc_root" MIST_CONTROL=1 "$output_dtsc" -s "$source_stream" \
+    --pushurl "dtsc://127.0.0.1/$stream" -- - >"$capture" 2>"$work/capture.log"
+fi
 if [ ! -s "$capture" ]; then
   echo "capturing the DTSC push of the source failed" >&2
+  exit 1
+fi
+# A sync push says so in its push command, the first unit of the capture.
+push_command_sync=$("$python" -c '
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+size = struct.unpack(">I", data[4:8])[0]
+print(1 if data[:4] == b"DTCM" and b"\x00\x04sync" in data[8:8 + size] else 0)
+' "$capture")
+if [ "$push_command_sync" -ne "$sync_mode" ]; then
+  echo "the captured push command does not match sync mode $sync_mode" >&2
   exit 1
 fi
 
@@ -291,6 +315,18 @@ echo "the pusher closed during a feed pause; recording holds $recorded_packets o
 if grep -hE 'Data page .* was deleted|Timeout while waiting for requested key|data wait timeout|refused' \
   "$work"/*.log; then
   echo "processing readers lost source data" >&2
+  exit 1
+fi
+# The push stops reading where the buffer pauses the feed, so each pause finds the source at most
+# about one read past the hold threshold, measured on the track the slowest reader is least ahead
+# on. A push that stops only once its newest track reaches the hold reads on through whatever its
+# trailing track still has to catch up, until the buffer's next scan of its readers.
+pause_leads=$(sed -n 's/.*Processing feed paused: source leads the slowest reader by \([0-9]*\)ms (hold at \([0-9]*\)ms).*/\1 \2/p' \
+  "$work/controller.log")
+echo "feed pauses (lead, hold in ms):" $pause_leads >&2
+overshoot=$(echo "$pause_leads" | awk '$1 - $2 > 1000 { print $1 "ms over a hold at " $2 "ms"; exit }')
+if [ -n "$overshoot" ]; then
+  echo "the feed paused with the source leading the recording by $overshoot; the push read past the hold" >&2
   exit 1
 fi
 if [ "$recorded_packets" -ne "$source_packets" ]; then
