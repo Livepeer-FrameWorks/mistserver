@@ -261,7 +261,7 @@ source_bytes=$(wc -c <"$media" | tr -d ' ')
 source_packets=$("$ffprobe" -v error -select_streams v:0 -count_packets \
   -show_entries stream=nb_read_packets -of default=nw=1:nk=1 "$media")
 
-port=$(python3 "$(dirname "$0")/test_ports.py" 2 $$)
+port=$("$python" "$(dirname "$0")/test_ports.py" 2 $$)
 stream_options=
 processes="{\"process\":\"Thumbs\",\"track_select\":\"video=maxbps\",\"inconsequential\":true,\"thumb_width\":80,\"thumb_height\":80,\"grid_cols\":3,\"grid_rows\":2,\"jpeg_quality\":80,\"interval\":2000,\"restart_type\":\"fixed\"}"
 case "$mode" in

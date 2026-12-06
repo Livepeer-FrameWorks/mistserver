@@ -68,6 +68,7 @@ mkdir -p "$ipc_root"
 stream="pushhold$$"
 controller_pid=
 publisher_pid=
+recorder_pid=
 
 cleanup() {
   status=$?
@@ -85,6 +86,12 @@ cleanup() {
   if [ -n "$publisher_pid" ]; then
     kill -TERM "$publisher_pid" >/dev/null 2>&1 || true
     wait "$publisher_pid" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$recorder_pid" ]; then
+    # The recorder is a subshell running a pipeline: its programs outlive a signal to it alone.
+    pkill -TERM -P "$recorder_pid" >/dev/null 2>&1 || true
+    kill -TERM "$recorder_pid" >/dev/null 2>&1 || true
+    wait "$recorder_pid" >/dev/null 2>&1 || true
   fi
   if [ -n "$controller_pid" ]; then
     TMP="$ipc_root" MIST_CONTROL=1 "$util_nuke" "$stream" >/dev/null 2>&1 || true
@@ -125,7 +132,7 @@ source_media="$work/source.mp4"
 source_bytes=$(wc -c <"$source_media" | tr -d ' ')
 sink_rate=$(awk -v b="$source_bytes" -v d="$source_duration" -v s="$sink_speed" 'BEGIN { printf "%d", b / d * s }')
 
-api_port=$(python3 "$(dirname "$0")/test_ports.py" 2 $$)
+api_port=$("$python" "$(dirname "$0")/test_ports.py" 2 $$)
 rtmp_port=$((api_port + 1))
 config="$work/config.json"
 printf '%s\n' \
@@ -223,6 +230,7 @@ if [ "$mode" = "held" ]; then
   push_took=$(($(date +%s) - push_started))
 fi
 wait "$recorder_pid" || true
+recorder_pid=
 if [ "$publisher_status" -ne 0 ]; then
   echo "the push failed with status $publisher_status" >&2
   exit 1
