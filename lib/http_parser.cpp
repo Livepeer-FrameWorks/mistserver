@@ -866,7 +866,8 @@ void HTTP::parseVars(const std::string &data, std::map<std::string, std::string>
       varval.clear();
     }
     if (varname.size()){
-      DONTEVEN_MSG("Found key:value pair '%s:%s'", varname.c_str(), varval.c_str());
+      // Values carry tokens, session cookies and credentials: only the key is logged.
+      DONTEVEN_MSG("Found key '%s'", varname.c_str());
       storage[Encodings::URL::decode(varname, queryStr)] = Encodings::URL::decode(varval, queryStr);
     }
     if (nextpos == std::string::npos){
