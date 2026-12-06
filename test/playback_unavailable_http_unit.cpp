@@ -5,11 +5,14 @@
 #include <mist/util.h>
 
 #include <arpa/inet.h>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <iostream>
 #include <sys/socket.h>
+#include <thread>
 #include <unistd.h>
 
 class Probe : public Mist::OutHLS {
@@ -38,14 +41,30 @@ int main(int argc, char **argv) {
   setenv("TMP", tmp, 1);
   setenv("UDP_API", "udp://127.0.0.1:0", 1);
   setenv("MIST_CONTROL", "1", 1);
-  // A bound socket without listen keeps the endpoint deterministically refused.
+  // The endpoint resets every connection it accepts, so each attempt fails at once on every
+  // system. A bound socket without listen is no refusal on macOS and the BSDs: they drop its SYN
+  // and every attempt waits out the connect timeout.
   const int unavailable = socket(AF_INET, SOCK_STREAM, 0);
   sockaddr_in address = {};
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  if (bind(unavailable, (sockaddr *)&address, sizeof(address))) { return 3; }
+  if (bind(unavailable, (sockaddr *)&address, sizeof(address)) || listen(unavailable, 8)) { return 3; }
   socklen_t len = sizeof(address);
   getsockname(unavailable, (sockaddr *)&address, &len);
+  fcntl(unavailable, F_SETFL, O_NONBLOCK);
+  std::atomic<bool> stopping(false);
+  std::thread resetter([&]() {
+    while (!stopping) {
+      const int client = accept(unavailable, 0, 0);
+      if (client < 0) {
+        usleep(1000);
+        continue;
+      }
+      const linger reset = {1, 0};
+      setsockopt(client, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
+      close(client);
+    }
+  });
   char name[NAME_BUFFER_SIZE];
   snprintf(name, sizeof(name), SHM_TRIGGER, "PLAY_REWRITE");
   std::string response;
@@ -76,6 +95,8 @@ int main(int argc, char **argv) {
     while ((n = read(pair[1], buf, sizeof(buf))) > 0) { response.append(buf, n); }
     close(pair[1]);
   }
+  stopping = true;
+  resetter.join();
   close(unavailable);
   rmdir(tmp);
   std::cerr << response << std::endl;
