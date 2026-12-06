@@ -551,6 +551,31 @@ bool Util::streamPullAlive(const std::string & streamname) {
   return false;
 }
 
+/// Makes way for a new source of a process-controlled stream whose previous source ended. The
+/// buffer that source left plays out to its processes and readers, and once none is left it
+/// signals drain (SHUTDOWN) and stays for a late reader until its inactivity timeout, refusing or
+/// delaying any new source meanwhile. This asks that buffer to stop as soon as nothing reads it
+/// any more, and waits until it is gone: at once when it already drained, after its last reader
+/// when one still plays it out. A buffer whose source came back, and any other stream, stay.
+void Util::replaceDrainedProcessingBuffer(const std::string & streamname) {
+  std::string name = streamname;
+  if (!streamAlive(name)) { return; }
+  char pageName[NAME_BUFFER_SIZE];
+  snprintf(pageName, NAME_BUFFER_SIZE, SHM_STREAM_STATE, streamname.c_str());
+  IPC::sharedPage state(pageName, STRMSTATE_PAGE_LEN, false, false);
+  if (!state || state.len <= STRMSTATE_PROCESS_SOURCE_EOF_OFFSET) { return; }
+  const auto sourceEnded = [&]() {
+    return state.mapped[STRMSTATE_PROCESS_SOURCE_EOF_OFFSET] &&
+      (state.mapped[0] == STRMSTAT_SHUTDOWN || state.mapped[0] == STRMSTAT_WAIT);
+  };
+  if (!sourceEnded()) { return; }
+  INFO_MSG("Asking the buffer %s left after its source ended to stop once nothing reads it", streamname.c_str());
+  state.mapped[STRMSTATE_PROCESS_REPLACE_OFFSET] = 1;
+  // The buffer looks once per serve loop. Its own inactivity timeout ends it when a reader stops
+  // making progress, so this wait ends with it.
+  while (streamAlive(name) && sourceEnded() && !Util::Config::stopRequested()) { Util::sleep(50); }
+}
+
 /// Returns the PID an active input or pull process published for the given streamname,
 /// preferring the input PID over the pull PID. Returns 0 when neither page exists or the
 /// published process is no longer running.

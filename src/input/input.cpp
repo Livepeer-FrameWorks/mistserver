@@ -1087,6 +1087,11 @@ namespace Mist{
   /// - if there are tracks, register as a non-viewer on the user page of the buffer
   /// - call getNext() in a loop, buffering packets
   void Input::stream(){
+    // A new source of this stream comes before the buffer an earlier one left after it ended. A
+    // process writes into the buffer it reads, so it is no new source of it.
+    if (Util::Config::binaryType.load(std::memory_order_relaxed) != Util::PROCESS) {
+      Util::replaceDrainedProcessingBuffer(streamName);
+    }
     std::map<std::string, std::string> overrides;
     overrides["throughboot"] = "";
     // Variables in this input's source were replaced before it started, if they had to be.
@@ -1172,6 +1177,15 @@ namespace Mist{
     Util::DTSCShmReader configuration(confPage);
     if (!configuration.getScan().getMember("process_controlled_realtime").asBool()) { return; }
     INFO_MSG("Source ended; leaving the processing buffer to play out to its readers");
+    // Once this input is gone, a new start of the stream has to see that its source ended. The
+    // buffer marks that on its first pass after this input disconnected.
+    char statePage[NAME_BUFFER_SIZE];
+    snprintf(statePage, NAME_BUFFER_SIZE, SHM_STREAM_STATE, streamName.c_str());
+    IPC::sharedPage state(statePage, STRMSTATE_PAGE_LEN, false, false);
+    while (state && state.len > STRMSTATE_PROCESS_SOURCE_EOF_OFFSET && !state.mapped[STRMSTATE_PROCESS_SOURCE_EOF_OFFSET] &&
+           Util::Procs::isRunning(bufferPid) && !Util::Config::stopRequested()) {
+      Util::sleep(10);
+    }
     Util::Procs::forget(bufferPid);
     bufferPid = 0;
   }

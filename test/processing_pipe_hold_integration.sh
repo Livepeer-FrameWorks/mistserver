@@ -20,6 +20,10 @@
 #
 # MIST_PIPE_HOLD_MODE=h264-unheld: as unheld, with the h264-exec: source of h264.
 #
+# MIST_PIPE_HOLD_MODE=restart: as unheld, then the same input starts the stream again right after
+# its source ended, as a retried processing job does. No consequential reader is left on the
+# buffer the first source leaves playing out, so the new start must not be refused for it.
+#
 # MIST_PIPE_HOLD_MODE=ts-buffer-killed, mkv-buffer-killed: as ts and mkv, but the buffer is killed
 # with SIGKILL during the first feed pause. That leaves its stream state page behind with the pause
 # flag set, so the held input has to notice that the buffer is gone and stop.
@@ -64,7 +68,7 @@ source_speed=8
 sink_speed=1
 source_streams="-c copy"
 case "$mode" in
-  ts | unheld | ts-buffer-killed)
+  ts | unheld | ts-buffer-killed | restart)
     input=$input_ts
     scheme=ts-exec
     muxer=mpegts
@@ -191,7 +195,7 @@ input_pid=$!
 wait_for 30 "the stream buffer to start its processes" "$work/input.log" 'Processing rate changed'
 
 case "$mode" in
-  unheld | h264-unheld) unheld=1 ;;
+  unheld | h264-unheld | restart) unheld=1 ;;
   *) unheld= ;;
 esac
 if [ -n "$unheld" ]; then
@@ -204,6 +208,27 @@ if [ -n "$unheld" ]; then
     exit 1
   fi
   echo "a pipe input no consequential reader holds ended after $(($(date +%s) - source_started))s at its own pace"
+  if [ "$mode" = "restart" ]; then
+    restarted=$(date +%s)
+    TMP="$ipc_root" MIST_CONTROL=1 MIST_ALLOWED_COMMANDS="$ffmpeg" "$input" --debug 4 -s "$stream" "$source_url" \
+      >"$work/input2.log" 2>&1 &
+    input_pid=$!
+    # The new start runs its own buffer, which starts the processes once the tracks are valid.
+    attempt=0
+    while ! grep -q 'Processing rate changed' "$work/input2.log" 2>/dev/null; do
+      if grep -q 'Stream already online' "$work/input2.log" 2>/dev/null; then
+        echo "the new start was refused for the buffer the previous source left playing out" >&2
+        exit 1
+      fi
+      if [ "$attempt" -ge 200 ]; then
+        echo "the new start did not run the stream within 10s" >&2
+        exit 1
+      fi
+      attempt=$((attempt + 1))
+      sleep 0.05
+    done
+    echo "a new start right after the source ended ran the stream after $(($(date +%s) - restarted))s"
+  fi
   exit 0
 fi
 

@@ -650,6 +650,9 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('An h264-exec source that nothing holds ends at the end of its source', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'h264-unheld'},
            suite: 'Processing', timeout: 120, is_parallel: false)
+      test('A new start of a processing stream right after its source ended replaces the buffer nothing reads',
+           processingpipeholdtest, args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'restart'},
+           suite: 'Processing', timeout: 120, is_parallel: false)
       test('A ts-exec source held by a feed pause stops when its buffer is killed', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts-buffer-killed'},
            suite: 'Processing', timeout: 180, is_parallel: false)

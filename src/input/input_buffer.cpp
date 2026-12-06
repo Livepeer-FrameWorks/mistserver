@@ -1417,6 +1417,10 @@ namespace Mist{
     if (processingReaderKeepsBufferAlive(processControlledRealtime, eofAction, progressingReader)) {
       activityCounter = Util::bootSecs();
     }
+    // A request to stop for a new source holds only while the source of this buffer has ended.
+    if (eofAction == PROCESSING_EOF_NONE && streamStatus && streamStatus.len > STRMSTATE_PROCESS_REPLACE_OFFSET) {
+      streamStatus.mapped[STRMSTATE_PROCESS_REPLACE_OFFSET] = 0;
+    }
     if (eofAction != PROCESSING_EOF_NONE) {
       if (eofAction == PROCESSING_EOF_WAIT) {
         if (streamStatus) { streamStatus.mapped[0] = STRMSTAT_WAIT; }
@@ -1426,6 +1430,14 @@ namespace Mist{
             INFO_MSG("Process-controlled realtime producers finished; signalling output drain");
           }
           streamStatus.mapped[0] = STRMSTAT_SHUTDOWN;
+          // Nothing reads this buffer any more: it only waits for a late reader, and a new source
+          // that asked for it to stop comes first.
+          if (streamStatus.len > STRMSTATE_PROCESS_REPLACE_OFFSET && streamStatus.mapped[STRMSTATE_PROCESS_REPLACE_OFFSET]) {
+            Util::logExitReason(ER_CLEAN_EOF, "a new source of this stream replaces the drained buffer");
+            config->is_active = false;
+            canCancelUnload = false;
+            userSelect.clear();
+          }
         }
       } else if (eofAction == PROCESSING_EOF_STOP) {
         Util::logExitReason(ER_CLEAN_EOF, "source disconnected for non-resumable stream");
