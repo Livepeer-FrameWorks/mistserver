@@ -122,6 +122,13 @@ namespace {
   }
 } // namespace
 
+static std::string continuityTmp;
+
+static void removeContinuityTmp() {
+  rmdir((continuityTmp + "/mist").c_str());
+  rmdir(continuityTmp.c_str());
+}
+
 int main(int argc, char **argv) {
   if (argc > 2 && std::string(argv[1]) == "ADMISSION_GATE") {
     IPC::semaphore gate(argv[2], O_RDWR, ACCESSPERMS, 1, true);
@@ -140,6 +147,10 @@ int main(int argc, char **argv) {
   }
   char tmp[] = "/tmp/mist-continuity-XXXXXX";
   if (!mkdtemp(tmp)) { return 3; }
+  // The pages above live in Mist's runtime directory under TMP until main's locals are destroyed, so
+  // the directory is removed at exit, after them.
+  continuityTmp = tmp;
+  atexit(removeContinuityTmp);
   setenv("TMP", tmp, 1);
   setenv("UDP_API", "udp://127.0.0.1:0", 1);
   setenv("MIST_CONTROL", "1", 1);
@@ -303,6 +314,5 @@ int main(int argc, char **argv) {
     viewer.setStatus(COMM_STATUS_DISCONNECT | COMM_STATUS_NOKILL);
     sessionProcess.setStatus(COMM_STATUS_DISCONNECT | COMM_STATUS_NOKILL);
   }
-  rmdir(tmp);
   return failures ? 1 : 0;
 }
