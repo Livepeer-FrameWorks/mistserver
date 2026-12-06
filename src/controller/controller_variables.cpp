@@ -10,6 +10,7 @@
 #include <mist/stream.h>
 #include <mist/timing.h>
 #include <mist/triggers.h>
+#include <mist/url.h>
 
 #include <string>
 
@@ -270,7 +271,7 @@ namespace Controller{
   /// \param name name of the variable we are running
   /// \param target path or url to get results from
   bool runVariableTarget(const std::string & name, const std::string & target, const uint64_t & waitTime) {
-    HIGH_MSG("Updating custom variable '%s': %s", name.c_str(), target.c_str());
+    HIGH_MSG("Updating custom variable '%s': %s", name.c_str(), HTTP::logTarget(target).c_str());
 
     // Get URL for data
     if (target.substr(0, 7) == "http://" || target.substr(0, 8) == "https://") {

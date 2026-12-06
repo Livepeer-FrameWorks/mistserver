@@ -28,6 +28,8 @@ SOURCE = re.compile(
 # Names that hold a source URL in one file and something else elsewhere.
 LOCAL = {
     "input_hls.cpp": re.compile(r"(?<![.>\w])(?:line|filename)\.c_str\(\)|\bntry\.filename\b"),
+    # A custom variable's target: the path or URL its value is read from.
+    "controller_variables.cpp": re.compile(r"(?<![.>\w])target\.c_str\(\)"),
 }
 # Names that hold a source URL elsewhere but something else in one file.
 NOT_SOURCE = {
