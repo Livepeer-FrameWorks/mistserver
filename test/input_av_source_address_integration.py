@@ -5,7 +5,10 @@ MistInAV reads an av: source through libav. What the source leads to (a redirect
 segment or key) may not reach a different host or port on this host or its private networks, and
 a scheme that libav would open with its own network protocols is refused. An HLS source that
 names a byte range of a segment, or encrypts its segments with AES-128, still plays, and so does
-one that does both: its key is fetched whole, without the byte range of the segment it decrypts."""
+one that does both: its key is fetched whole, without the byte range of the segment it decrypts.
+That holds for a playlist that a redirect moved to another path as well, whose relative URIs name
+what lies beside it there; and a resource that one playlist names as a key while another names a
+byte range of it as a segment is read whole as the key and as that range as the segment."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
@@ -22,7 +25,7 @@ from controller_capacity_lifecycle_integration import Fixture, until
 build, ffmpeg = Path(sys.argv[1]).resolve(), sys.argv[2]
 fixture = Fixture(build / 'MistController', ffmpeg)
 fixture.env['UDP_API'] = 'udp://127.0.0.1:0'
-success, servers, contacted, key_ranges = False, [], [], []
+success, servers, contacted, key_ranges, shared_ranges = False, [], [], [], []
 
 
 class Quiet(BaseHTTPRequestHandler):
@@ -53,8 +56,10 @@ class Other(Quiet):
 class Source(Quiet):
     def do_GET(self):
         name = self.path.split('?')[0].lstrip('/')
-        if name == 'key.bin':
-            key_ranges.append(self.headers.get('Range'))
+        if name in ('key.bin', 'sub/rkey.bin'):
+            key_ranges.append((name, self.headers.get('Range')))
+        if name == 'kshared.ts':
+            shared_ranges.append(self.headers.get('Range'))
         if name in playlists:
             self.answer(200, playlists[name].encode())
         elif name in redirects:
@@ -130,6 +135,13 @@ try:
     (fixture.root / 'erange.ts').write_bytes(encwide + encfirst)
     # And at an offset inside the length of a key, where the key would be read from that offset on.
     (fixture.root / 'enear.ts').write_bytes(bytes(8) + encfirst)
+    # Beside a playlist that a redirect leads to, under names that do not exist beside the playlist
+    # that was asked for.
+    (fixture.root / 'sub').mkdir()
+    (fixture.root / 'sub' / 'rkey.bin').write_bytes(key)
+    (fixture.root / 'sub' / 'rerange.ts').write_bytes(encwide + encfirst)
+    # A key, followed by a segment: one playlist names it as its key, another its last part as a segment.
+    (fixture.root / 'kshared.ts').write_bytes(key + first)
     other, source = serve(Other), serve(Source)
     tcp = listen()
 
@@ -151,8 +163,15 @@ try:
         'key.m3u8': playlist('#EXT-X-KEY:METHOD=AES-128,URI="%skey.bin",IV=0x%s' % (other, iv), '#EXTINF:2.0,', 'e0.ts'),
         'aessegment.m3u8': playlist('#EXT-X-KEY:METHOD=AES-128,URI="key.bin",IV=0x' + iv, '#EXTINF:2.0,', 'e0.ts',
                                     '#EXTINF:2.0,', other + 'aessegment.ts'),
+        'sub/moved.m3u8': playlist('#EXT-X-KEY:METHOD=AES-128,URI="rkey.bin",IV=0x' + iv, '#EXTINF:2.0,',
+                                   '#EXT-X-BYTERANGE:%d@%d' % (len(encfirst), len(encwide)), 'rerange.ts'),
+        'shared.m3u8': '\n'.join(('#EXTM3U', '#EXT-X-STREAM-INF:BANDWIDTH=100000', 'sharedkey.m3u8',
+                                  '#EXT-X-STREAM-INF:BANDWIDTH=200000', 'sharedsegment.m3u8', '')),
+        'sharedkey.m3u8': playlist('#EXT-X-KEY:METHOD=AES-128,URI="kshared.ts",IV=0x' + iv, '#EXTINF:2.0,',
+                                   '#EXT-X-BYTERANGE:%d@%d' % (len(encfirst), len(encwide)), 'erange.ts'),
+        'sharedsegment.m3u8': playlist('#EXTINF:2.0,', '#EXT-X-BYTERANGE:%d@%d' % (len(first), len(key)), 'kshared.ts'),
     }
-    redirects = {'redirect.ts': other + 'redirect.ts'}
+    redirects = {'redirect.ts': other + 'redirect.ts', 'moved.m3u8': source + 'sub/moved.m3u8'}
     sources = {
         'file': 'av:' + source + 's0.ts',
         'hls': 'av:' + source + 'plain.m3u8',
@@ -166,6 +185,8 @@ try:
         'aesnear': 'av:' + source + 'aesnear.m3u8',
         'key': 'av:' + source + 'key.m3u8',
         'aessegment': 'av:' + source + 'aessegment.m3u8',
+        'moved': 'av:' + source + 'moved.m3u8',
+        'shared': 'av:' + source + 'shared.m3u8',
     }
     names = {case: 'av' + case + str(os.getpid()) for case in sources}
     streams = {names[case]: {'source': address} for case, address in sources.items()}
@@ -184,17 +205,38 @@ try:
 
     # Positive controls: the source itself, and what an HLS playlist leads to on the same host, play.
     # The byte range of a segment plays that range: the 160 pixel wide part, not the start of the file.
-    for case in ('file', 'hls', 'aes', 'range', 'whole', 'aesrange', 'aesnear'):
+    # Every control is checked, and every failure reported together.
+    failures = []
+    for case in ('file', 'hls', 'aes', 'range', 'whole', 'aesrange', 'aesnear', 'moved', 'shared'):
         try:
             until(lambda: widths(case), 40, 'an av: source on this host does not play: ' + case)
         except AssertionError as error:
-            raise AssertionError('%s; key fetches asked for %s' % (error, key_ranges)) from None
-        assert widths(case) == [160], (case, 'played other bytes than its playlist names', widths(case))
+            failures.append(str(error))
+            print('FAIL %s does not play' % case, flush=True)
+            continue
+        if set(widths(case)) != {160}:
+            failures.append('%s played other bytes than its playlist names: %s' % (case, widths(case)))
+            print('FAIL %s plays other bytes' % case, flush=True)
+            continue
         print('PASS %s plays' % case, flush=True)
     # The reader may ask for the whole key as a range from its start; never for the range of a segment.
-    assert key_ranges and all(r in (None, 'bytes=0-') for r in key_ranges), \
-        ('a key was fetched with the byte range of a segment', key_ranges)
-    print('PASS keys are fetched whole (%d fetches)' % len(key_ranges), flush=True)
+    if not key_ranges or any(r not in (None, 'bytes=0-') for _, r in key_ranges):
+        failures.append('a key was fetched with the byte range of a segment: %s' % key_ranges)
+    elif not any(name == 'sub/rkey.bin' for name, _ in key_ranges):
+        failures.append('the key beside a playlist that a redirect moved was not fetched: %s' % key_ranges)
+    else:
+        print('PASS keys are fetched whole (%d fetches)' % len(key_ranges), flush=True)
+    # The resource that is a key in one playlist and holds a segment in another: read whole as the key,
+    # and as its range where it is a segment.
+    # The reader asks for a range from the start of the segment on, and reads it up to its end.
+    segment_range = 'bytes=%d-' % len(key)
+    if not any(r in (None, 'bytes=0-') for r in shared_ranges) or \
+            not any(r and r.startswith(segment_range) for r in shared_ranges):
+        failures.append('a resource named as a key and as a segment was not read as each (%s expected for the '
+                        'segment): %s' % (segment_range, shared_ranges))
+    else:
+        print('PASS a key that another playlist names as a segment is read as each', flush=True)
+    assert not failures, '\n'.join(failures)
     reached = []
     for case in ('redirect', 'segment', 'tcp', 'key', 'aessegment'):
         before = len(contacted)

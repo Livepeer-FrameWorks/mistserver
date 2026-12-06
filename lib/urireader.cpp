@@ -520,6 +520,10 @@ namespace HTTP{
 
   const HTTP::URL &URIReader::getURI() const{return originalUrl;}
 
+  const HTTP::URL & URIReader::getReadURI() const {
+    return myURI;
+  }
+
   size_t URIReader::getSize() const{return totalSize;}
 
 }// namespace HTTP

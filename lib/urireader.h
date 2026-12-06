@@ -63,6 +63,8 @@ namespace HTTP{
     operator bool() const{return !isEOF();}///< Returns !isEOF()
     uint64_t getPos();                         ///< Returns the current byte position in the URI.
     const HTTP::URL &getURI() const; ///< Returns the most recently open URI, or the current working directory if not set.
+    /// Returns the URI the most recently opened resource is read from: for HTTP(S), the one its redirects led to.
+    const HTTP::URL & getReadURI() const;
     size_t getSize() const; ///< Returns the size of the currently open URI, if known. Returns std::string::npos if unknown size.
 
     void (*httpBodyCallback)(const char *ptr, size_t size);

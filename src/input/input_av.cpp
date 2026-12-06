@@ -12,19 +12,30 @@
 #include <cctype>
 #include <cerrno>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <string>
+#include <tuple>
 extern "C" {
 #include <libavutil/aes.h>
 #include <libavutil/display.h>
+#include <libavutil/opt.h>
 }
 
 namespace {
+  /// What libav reads as the "location" option of a resource: the URL that a redirect led to,
+  /// against which libav resolves the relative URIs of a playlist (see sourceClass).
+  struct SourceLocation {
+      const AVClass *avClass = 0;
+      char *location = 0;
+  };
+
   /// libav reads a network source only through HTTP::URIReader, which applies the rules of
   /// HTTP::restrictToSource to every address it connects to, redirects included. libav's own
   /// network protocols resolve and connect without those rules.
@@ -41,38 +52,164 @@ namespace {
       std::string encrypted;
       std::string decrypted;
       bool encryptedEnded = false;
-      /// The URL this reads, and whether it is an HLS playlist (-1 while that is not known yet) with
-      /// the text of its line that is not read to its end yet.
-      std::string url;
+      SourceLocation where;
+      /// Whether this is an HLS playlist (-1 while that is not known yet), the text of its line that
+      /// is not read to its end yet, and what its lines so far set for the segments that follow: the
+      /// key (empty for none) and the byte range, as libav reads them.
       int playlist = -1;
       std::string line;
-      ~SourceIO() { av_free(aes); }
+      std::string key;
+      int64_t rangeSize = -1;
+      int64_t rangeOffset = 0;
+      ~SourceIO() {
+        av_free(aes);
+        av_free(where.location);
+      }
   };
 
-  /// The keys (EXT-X-KEY and EXT-X-SESSION-KEY) that the HLS playlists read so far name, the
-  /// oldest first. libav before 7.1.2 opens a key with the options of the segment it decrypts, so
-  /// with the byte range of that segment; a key is fetched whole all the same.
-  std::deque<std::string> hlsKeys;
+  const AVOption locationOptions[] = {
+    {"location", "The URL a redirect led to", offsetof(SourceLocation, location), AV_OPT_TYPE_STRING, {0}, 0, 0, AV_OPT_FLAG_DECODING_PARAM},
+    {0}};
 
-  bool isHlsKey(const std::string & url) {
-    return std::find(hlsKeys.begin(), hlsKeys.end(), HTTP::URL(url).getUrl()) != hlsKeys.end();
+  /// The class of a SourceLocation, which holds the location option.
+  const AVClass *locationClass() {
+    static AVClass cls = []() {
+      AVClass c;
+      memset(&c, 0, sizeof(c));
+      c.class_name = "MistSourceLocation";
+      c.item_name = av_default_item_name;
+      c.option = locationOptions;
+      c.version = LIBAVUTIL_VERSION_INT;
+      return c;
+    }();
+    return &cls;
   }
 
-  /// Remembers the key that a line of a playlist names, resolved against the playlist as libav does.
-  void rememberHlsKey(const SourceIO & io, const std::string & line) {
-    if (line.compare(0, 11, "#EXT-X-KEY:") && line.compare(0, 19, "#EXT-X-SESSION-KEY:")) { return; }
-    const size_t start = line.find("URI=\"");
-    if (start == std::string::npos) { return; }
-    const size_t end = line.find('"', start + 5);
-    if (end == std::string::npos) { return; }
-    const std::string key = HTTP::URL(io.url).link(line.substr(start + 5, end - start - 5)).getUrl();
-    if (std::find(hlsKeys.begin(), hlsKeys.end(), key) != hlsKeys.end()) { return; }
-    hlsKeys.push_back(key);
-    if (hlsKeys.size() > 256) { hlsKeys.pop_front(); }
+  void *locationOf(void *obj, void *prev) {
+    return prev ? 0 : &((SourceIO *)((AVIOContext *)obj)->opaque)->where;
   }
 
-  /// Reads the keys an HLS playlist names from the bytes libav reads of it. At the end of the
-  /// resource (len 0) its last line is read as well.
+  /// The class of an AVIOContext that reads through a SourceIO. As for libav's own protocols, its
+  /// "location" option is the URL a redirect led to: libav resolves the relative URIs of an HLS or
+  /// DASH playlist against it, and so does scanPlaylist.
+  const AVClass *sourceClass() {
+    static AVClass cls = []() {
+      AVClass c;
+      memset(&c, 0, sizeof(c));
+      c.class_name = "MistSource";
+      c.item_name = av_default_item_name;
+      c.version = LIBAVUTIL_VERSION_INT;
+      c.child_next = locationOf;
+      return c;
+    }();
+    return &cls;
+  }
+
+  /// A byte range of a resource that an HLS playlist names, as a segment (or initialization
+  /// section) or as the key of a segment with that byte range. libav before 7.1.2 opens a key with
+  /// the options of the segment it decrypts, so with the byte range of that segment.
+  struct HlsRange {
+      std::string url;
+      int64_t offset;
+      int64_t end;
+      bool key;
+      bool operator<(const HlsRange & other) const {
+        return std::tie(url, offset, end, key) < std::tie(other.url, other.offset, other.end, other.key);
+      }
+  };
+  /// The byte ranges the HLS playlists read so far name, and the order to forget them in.
+  std::set<HlsRange> hlsRanges;
+  std::deque<HlsRange> hlsRangeOrder;
+
+  void rememberRange(const std::string & url, int64_t offset, int64_t end, bool key) {
+    const HlsRange range = {url, offset, end, key};
+    if (!hlsRanges.insert(range).second) { return; }
+    hlsRangeOrder.push_back(range);
+    if (hlsRangeOrder.size() > 4096) {
+      hlsRanges.erase(hlsRangeOrder.front());
+      hlsRangeOrder.pop_front();
+    }
+  }
+
+  /// Whether libav opens url with the byte range of a segment to read it as that segment's key: a
+  /// playlist names it as the key of a segment with that range, and none names that range of it as
+  /// a segment. Such an open is byte for byte the one of a segment otherwise, so a resource that
+  /// is a key in one place and a segment in another is read as each.
+  bool isKeyOpen(const std::string & url, int64_t offset, int64_t end) {
+    const std::string target = HTTP::URL(url).getUrl();
+    return hlsRanges.count({target, offset, end, true}) && !hlsRanges.count({target, offset, end, false});
+  }
+
+  /// The value of an attribute of a playlist tag (NAME=value or NAME="value", comma separated).
+  std::string attribute(const std::string & line, const std::string & name) {
+    size_t pos = line.find(':');
+    pos = pos == std::string::npos ? line.size() : pos + 1;
+    while (pos < line.size()) {
+      while (pos < line.size() && (line[pos] == ',' || line[pos] == ' ')) { ++pos; }
+      const size_t equals = line.find('=', pos);
+      if (equals == std::string::npos) { return ""; }
+      const std::string attr = line.substr(pos, equals - pos);
+      std::string value;
+      pos = equals + 1;
+      if (pos < line.size() && line[pos] == '"') {
+        const size_t close = line.find('"', pos + 1);
+        value = line.substr(pos + 1, close == std::string::npos ? std::string::npos : close - pos - 1);
+        pos = close == std::string::npos ? line.size() : close + 1;
+      } else {
+        const size_t comma = line.find(',', pos);
+        value = line.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        pos = comma == std::string::npos ? line.size() : comma;
+      }
+      if (attr == name) { return value; }
+    }
+    return "";
+  }
+
+  /// A URI of a playlist, resolved as libav resolves it: against the location of the playlist.
+  std::string resolve(const SourceIO & io, const std::string & uri) {
+    return HTTP::URL(io.where.location ? io.where.location : "").link(uri).getUrl();
+  }
+
+  /// Remembers what a line of a playlist sets or names, as libav reads it (parse_playlist in
+  /// libavformat/hls.c): a byte range runs on from the end of the previous one when it gives no
+  /// offset, and a segment without one starts the next at offset 0.
+  void scanLine(SourceIO & io, const std::string & line) {
+    if (!line.compare(0, 11, "#EXT-X-KEY:")) {
+      const std::string method = attribute(line, "METHOD");
+      const std::string uri = attribute(line, "URI");
+      io.key = (method == "AES-128" || method == "SAMPLE-AES") && uri.size() ? resolve(io, uri) : "";
+      return;
+    }
+    if (!line.compare(0, 17, "#EXT-X-BYTERANGE:")) {
+      io.rangeSize = strtoll(line.c_str() + 17, 0, 10);
+      const size_t at = line.find('@', 17);
+      if (at != std::string::npos) { io.rangeOffset = strtoll(line.c_str() + at + 1, 0, 10); }
+      return;
+    }
+    if (!line.compare(0, 11, "#EXT-X-MAP:")) {
+      const std::string uri = attribute(line, "URI");
+      const std::string range = attribute(line, "BYTERANGE");
+      if (uri.empty() || range.empty()) { return; }
+      const int64_t size = strtoll(range.c_str(), 0, 10);
+      const size_t at = range.find('@');
+      const int64_t offset = at == std::string::npos ? 0 : strtoll(range.c_str() + at + 1, 0, 10);
+      rememberRange(resolve(io, uri), offset, offset + size, false);
+      if (io.key.size()) { rememberRange(io.key, offset, offset + size, true); }
+      return;
+    }
+    if (line.empty() || line[0] == '#') { return; }
+    if (io.rangeSize < 0) {
+      io.rangeOffset = 0;
+      return;
+    }
+    rememberRange(resolve(io, line), io.rangeOffset, io.rangeOffset + io.rangeSize, false);
+    if (io.key.size()) { rememberRange(io.key, io.rangeOffset, io.rangeOffset + io.rangeSize, true); }
+    io.rangeOffset += io.rangeSize;
+    io.rangeSize = -1;
+  }
+
+  /// Reads the byte ranges and keys an HLS playlist names from the bytes libav reads of it. At the
+  /// end of the resource (len 0) its last line is read as well.
   void scanPlaylist(SourceIO & io, const uint8_t *data, size_t len) {
     if (!io.playlist) { return; }
     io.line.append((const char *)data, len);
@@ -88,11 +225,11 @@ namespace {
     while ((newline = io.line.find('\n')) != std::string::npos) {
       std::string text = io.line.substr(0, newline);
       if (text.size() && text[text.size() - 1] == '\r') { text.erase(text.size() - 1); }
-      rememberHlsKey(io, text);
+      scanLine(io, text);
       io.line.erase(0, newline + 1);
     }
     if (!len) {
-      rememberHlsKey(io, io.line);
+      scanLine(io, io.line);
       io.line.clear();
     }
   }
@@ -197,7 +334,8 @@ namespace {
   /// Opens a URL through HTTP::URIReader, as an AVIOContext for libav. The options are those libav
   /// gives its own protocols: "offset" and "end_offset" ask for a part of the resource (the byte
   /// range of an HLS segment), and a "crypto+" or "crypto:" URL asks for the resource behind it,
-  /// decrypted with the "key" and "iv" options. A key that an HLS playlist names is read whole.
+  /// decrypted with the "key" and "iv" options. A key that libav opens with the byte range of the
+  /// segment it decrypts is read whole (see isKeyOpen).
   int openSource(const std::string & url, SourceIO *& io, AVIOContext *& pb, AVDictionary *options = 0) {
     std::string inner = url;
     const bool encrypted = !url.compare(0, 7, "crypto+") || !url.compare(0, 7, "crypto:");
@@ -212,15 +350,19 @@ namespace {
         return AVERROR(EINVAL);
       }
     }
-    io->url = inner;
-    const bool key = !encrypted && isHlsKey(inner);
-    const int64_t offset = key ? 0 : intOption(options, "offset", 0);
-    io->end = key ? -1 : intOption(options, "end_offset", -1);
+    int64_t offset = intOption(options, "offset", 0);
+    io->end = intOption(options, "end_offset", -1);
+    if (!encrypted && isKeyOpen(inner, offset, io->end)) {
+      offset = 0;
+      io->end = -1;
+    }
     if (offset < 0 || (io->end >= 0 && io->end < offset) || !io->reader.open(HTTP::URL(inner))) {
       delete io;
       io = 0;
       return AVERROR(EACCES);
     }
+    io->where.avClass = locationClass();
+    io->where.location = av_strdup(io->reader.getReadURI().getUrl().c_str());
     if (offset && !io->reader.seek(offset)) {
       // Without range requests, the bytes before the part that was asked for are read and dropped.
       while (io->pos < offset) {
@@ -243,6 +385,7 @@ namespace {
       io = 0;
       return AVERROR(ENOMEM);
     }
+    pb->av_class = sourceClass();
     pb->seekable = !io->aes && io->reader.isSeekable() ? AVIO_SEEKABLE_NORMAL : 0;
     return 0;
   }
