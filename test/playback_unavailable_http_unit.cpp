@@ -1,6 +1,7 @@
 #include "output_hls.h"
 
 #include <mist/shared_memory.h>
+#include <mist/triggers.h>
 #include <mist/util.h>
 
 #include <arpa/inet.h>
@@ -49,24 +50,17 @@ int main(int argc, char **argv) {
   snprintf(name, sizeof(name), SHM_TRIGGER, "PLAY_REWRITE");
   std::string response;
   {
-    IPC::sharedPage page(name, 32768, true, false);
+    // The controller's page writer sizes the handler field to the handler, so the absolute path of
+    // a build directory of any length reaches the trigger whole.
+    JSON::Value handler;
+    handler["handler"] = denial ? argv[0] : "http://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/decision";
+    handler["sync"] = true;
+    handler["onfail"] = "deny";
+    JSON::Value handlers;
+    handlers.append(handler);
+    IPC::sharedPage page(name, Triggers::pageSize(handlers), true, false);
     if (!page.mapped) { return 3; }
-    Util::RelAccX trigger(page.mapped, false);
-    trigger.addField("url", RAX_128STRING);
-    trigger.addField("sync", RAX_UINT);
-    trigger.addField("streams", RAX_256RAW);
-    trigger.addField("params", RAX_128STRING);
-    trigger.addField("default", RAX_128STRING);
-    trigger.addField("onfail", RAX_UINT);
-    trigger.setReady();
-    trigger.setString("url", denial ? argv[0] : "http://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/decision", 0);
-    trigger.setInt("sync", 1, 0);
-    trigger.setInt("onfail", Triggers::ACT_DENY, 0);
-    trigger.setString("params", "", 0);
-    trigger.setString("default", "", 0);
-    memset(trigger.getPointer("streams", 0), 0, 256);
-    trigger.setRCount(1);
-    trigger.setEndPos(1);
+    Triggers::writePage(page.mapped, page.len, "PLAY_REWRITE", handlers);
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) { return 3; }
     {

@@ -2,6 +2,7 @@
 
 #include <mist/comms.h>
 #include <mist/shared_memory.h>
+#include <mist/triggers.h>
 #include <mist/util.h>
 
 #include <arpa/inet.h>
@@ -178,24 +179,20 @@ int main(int argc, char **argv) {
   {
     char name[NAME_BUFFER_SIZE];
     snprintf(name, sizeof(name), SHM_TRIGGER, "PLAY_REWRITE");
-    IPC::sharedPage page(name, 32768, true, false);
+    // The controller's page writer sizes the handler field to the handler, never below 128 bytes, so
+    // the absolute path of a build directory of any length reaches the trigger whole, and the
+    // shorter handler URL that replaces it below fits the same field.
+    JSON::Value handler;
+    handler["handler"] = argv[0];
+    handler["sync"] = true;
+    handler["onfail"] = "deny";
+    JSON::Value handlers;
+    handlers.append(handler);
+    IPC::sharedPage page(name, Triggers::pageSize(handlers), true, false);
     if (!page.mapped) { return 3; }
+    Triggers::writePage(page.mapped, page.len, "PLAY_REWRITE", handlers);
     Util::RelAccX trigger(page.mapped, false);
-    trigger.addField("url", RAX_128STRING);
-    trigger.addField("sync", RAX_UINT);
-    trigger.addField("streams", RAX_256RAW);
-    trigger.addField("params", RAX_128STRING);
-    trigger.addField("default", RAX_128STRING);
-    trigger.addField("onfail", RAX_UINT);
-    trigger.setReady();
     trigger.setString("url", argv[0], 0);
-    trigger.setInt("sync", 1, 0);
-    trigger.setInt("onfail", Triggers::ACT_DENY, 0);
-    trigger.setString("params", "", 0);
-    trigger.setString("default", "", 0);
-    memset(trigger.getPointer("streams", 0), 0, 256);
-    trigger.setRCount(1);
-    trigger.setEndPos(1);
     setenv("MIST_CONTINUITY_ADMIT", "1", 1);
     Request admitted = request();
     expect("initial playback decision admits the viewer", admitted.outcome, Mist::PLAY_REWRITE_UNCHANGED);

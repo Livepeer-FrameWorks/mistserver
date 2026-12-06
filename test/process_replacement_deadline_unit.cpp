@@ -4,6 +4,7 @@
 #include <mist/defines.h>
 #include <mist/procs.h>
 #include <mist/shared_memory.h>
+#include <mist/triggers.h>
 #include <mist/util.h>
 
 #include <arpa/inet.h>
@@ -21,25 +22,17 @@ namespace {
   void publish(IPC::sharedPage & page, const std::string & handler, unsigned count) {
     char name[NAME_BUFFER_SIZE];
     snprintf(name, sizeof(name), SHM_TRIGGER, "PROCESS_REPLACE");
-    page.init(name, 32768, true, false);
-    Util::RelAccX data(page.mapped, false);
-    data.addField("url", RAX_128STRING);
-    data.addField("sync", RAX_UINT);
-    data.addField("streams", RAX_256RAW);
-    data.addField("params", RAX_128STRING);
-    data.addField("default", RAX_128STRING);
-    data.addField("onfail", RAX_UINT);
-    data.setReady();
+    // Laid out by the controller's page writer, which sizes the handler field to the handler: the
+    // absolute path of a build directory of any length reaches the trigger whole.
+    JSON::Value handlers;
     for (unsigned i = 0; i < count; ++i) {
-      data.setString("url", handler, i);
-      data.setInt("sync", 1, i);
-      memset(data.getPointer("streams", i), 0, 4);
-      data.setString("params", "", i);
-      data.setString("default", "", i);
-      data.setInt("onfail", Triggers::ACT_LEGACY, i);
+      JSON::Value entry;
+      entry["handler"] = handler;
+      entry["sync"] = true;
+      handlers.append(entry);
     }
-    data.setRCount(count);
-    data.setEndPos(count);
+    page.init(name, Triggers::pageSize(handlers), true, false);
+    Triggers::writePage(page.mapped, page.len, "PROCESS_REPLACE", handlers);
   }
 } // namespace
 
