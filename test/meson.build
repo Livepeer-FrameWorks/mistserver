@@ -643,6 +643,12 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('A ts-exec source into a processing stream that nothing holds goes at its own pace', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'unheld'},
            suite: 'Processing', timeout: 120, is_parallel: false)
+      test('A ts-exec source held by a feed pause stops when its buffer is killed', processingpipeholdtest,
+           args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts-buffer-killed'},
+           suite: 'Processing', timeout: 180, is_parallel: false)
+      test('An mkv-exec source held by a feed pause stops when its buffer is killed', processingpipeholdtest,
+           args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'mkv-buffer-killed'},
+           suite: 'Processing', timeout: 180, is_parallel: false)
       processingdraintest = find_program('processing_drain_integration.sh')
       processingdrainargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                              exec_tgts.get('MistInMP4'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),

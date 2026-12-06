@@ -672,6 +672,11 @@ namespace Mist{
         }
       }
       if (held) {
+        if (!feedBufferRunning()) {
+          config->is_active = false;
+          Util::logExitReason(ER_SHM_LOST, "buffer gone while it paused the feed");
+          return;
+        }
         // The pipe stays unread while the feed is paused, so its writer waits on the full pipe. The
         // pause is a flag on the stream state page that nothing signals, so it is polled at the
         // interval the realtime file input polls it at.

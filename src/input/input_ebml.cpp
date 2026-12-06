@@ -144,7 +144,11 @@ namespace Mist{
                             HTTP::logTarget(config->getString("input")).c_str());
         return false;
       }
-      dup2(fout, 0);
+      // Standard input is then the only read end of the pipe, so closing the source ends the writer.
+      if (fout != 0) {
+        dup2(fout, 0);
+        close(fout);
+      }
       inFile.open(0);
       inFile.binaryMode();
       INFO_MSG("Reading from process %d: %s", inProc, HTTP::logTarget(config->getString("input")).c_str());

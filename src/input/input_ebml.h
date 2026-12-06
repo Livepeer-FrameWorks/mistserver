@@ -48,6 +48,9 @@ namespace Mist{
     void applyLiveOffset();
     void parseStreamHeader(){readHeader();}
     bool openStreamSource(){return true;}
+    /// Closes the pipe of a live source, so a writer blocked on it ends instead of waiting to be
+    /// signalled when this input exits.
+    void closeStreamSource() { inFile.close(); }
     bool needHeader() { return (config->getBool("realtime") || needsLock()) && !readExistingHeader(); }
   };
 }// namespace Mist

@@ -14,6 +14,10 @@
 #
 # MIST_PIPE_HOLD_MODE=unheld: as ts, but only an inconsequential Thumbs process reads the stream, so
 # nothing holds the feed and the source goes at its own pace.
+#
+# MIST_PIPE_HOLD_MODE=ts-buffer-killed, mkv-buffer-killed: as ts and mkv, but the buffer is killed
+# with SIGKILL during the first feed pause. That leaves its stream state page behind with the pause
+# flag set, so the held input has to notice that the buffer is gone and stop.
 set -eu
 
 if [ "$#" -ne 11 ]; then
@@ -53,12 +57,12 @@ source_duration=120
 source_speed=8
 sink_speed=1
 case "$mode" in
-  ts | unheld)
+  ts | unheld | ts-buffer-killed)
     input=$input_ts
     scheme=ts-exec
     muxer=mpegts
     ;;
-  mkv)
+  mkv | mkv-buffer-killed)
     input=$input_ebml
     scheme=mkv-exec
     muxer=matroska
@@ -128,6 +132,22 @@ wait_for() {
   exit 1
 }
 
+# wait_input_exit <seconds> <what>: waits until the input process ended, failing with <what> if it
+# still runs after that many seconds.
+wait_input_exit() {
+  waited=0
+  while kill -0 "$input_pid" 2>/dev/null; do
+    if [ "$waited" -ge $(($1 * 10)) ]; then
+      echo "$2" >&2
+      exit 1
+    fi
+    waited=$((waited + 1))
+    sleep 0.1
+  done
+  wait "$input_pid" || true
+  input_pid=
+}
+
 source_media="$work/source.mp4"
 "$ffmpeg" -hide_banner -loglevel error -y \
   -f lavfi -i testsrc2=size=320x180:rate=25:duration="$source_duration" \
@@ -161,17 +181,7 @@ if [ "$mode" = "unheld" ]; then
   # Nothing holds the feed: the source takes source_duration / source_speed seconds. Allow it twice
   # that, far less than a feed paused for any reader would take.
   limit=$((source_duration / source_speed * 2))
-  waited=0
-  while kill -0 "$input_pid" 2>/dev/null; do
-    if [ "$waited" -ge $((limit * 10)) ]; then
-      echo "the pipe input without a holding reader still runs after ${limit}s; the feed stalled it" >&2
-      exit 1
-    fi
-    waited=$((waited + 1))
-    sleep 0.1
-  done
-  wait "$input_pid" || true
-  input_pid=
+  wait_input_exit "$limit" "the pipe input without a holding reader still runs after ${limit}s"
   if grep -q 'Processing feed paused' "$work/input.log"; then
     echo "the buffer paused a feed no consequential reader holds" >&2
     exit 1
@@ -211,8 +221,26 @@ recording_timeout=$((source_duration / sink_speed + 180))
 ("$timeout_program" "$recording_timeout" env TMP="$ipc_root" MIST_CONTROL=1 "$output_ebml" -s "$stream" -- - 2>"$work/output.log" | "$python" "$throttle" "$recording" "$sink_rate" "$work/input.log" || true) &
 recorder_pid=$!
 
-wait "$input_pid" || true
-input_pid=
+case "$mode" in
+  *-buffer-killed)
+    wait_for 60 "the first feed pause" "$work/input.log" 'Processing feed paused: source leads the slowest reader'
+    buffer_pids=$(pgrep -f "MistInBuffer.*$stream" || true)
+    if [ -z "$buffer_pids" ]; then
+      echo "no buffer process found for $stream" >&2
+      exit 1
+    fi
+    # shellcheck disable=SC2086 # one PID per word
+    kill -KILL $buffer_pids
+    killed_at=$(date +%s)
+    # The input polls the pause every 10 ms, and closes its pipe so the source writer ends with it.
+    wait_input_exit 2 "the held $scheme input still runs 2s after its buffer was killed during a feed pause"
+    echo "the held $scheme input stopped $(($(date +%s) - killed_at))s after its buffer was killed during a feed pause"
+    exit 0
+    ;;
+esac
+
+# A source that ends is read to its end within the recording's own time limit.
+wait_input_exit "$recording_timeout" "the $scheme input still runs ${recording_timeout}s after it started"
 source_took=$(($(date +%s) - source_started))
 recorded_at_source_end=0
 if [ -f "$recording" ]; then recorded_at_source_end=$(wc -c <"$recording" | tr -d ' '); fi

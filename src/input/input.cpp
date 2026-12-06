@@ -1210,6 +1210,21 @@ namespace Mist{
     return sourceMs >= limitMs;
   }
 
+  /// Whether the buffer of this stream still runs: the process its input PID page names. A buffer
+  /// that was killed leaves its state page behind with the feed pause flag set, and an input that
+  /// did not start it is told by nothing else, so an input holding its source asks this while it
+  /// waits. The page is read again once the process it named is gone, as a restarted buffer
+  /// publishes itself there.
+  bool Input::feedBufferRunning() {
+    if (feedBufferPid && Util::Procs::isRunning(feedBufferPid)) { return true; }
+    feedBufferPid = 0;
+    char pageName[NAME_BUFFER_SIZE];
+    snprintf(pageName, NAME_BUFFER_SIZE, SHM_STREAM_IPID, streamName.c_str());
+    IPC::sharedPage pidPage(pageName, 8, false, false);
+    if (pidPage && pidPage.len >= sizeof(uint64_t)) { feedBufferPid = (pid_t) * (uint64_t *)pidPage.mapped; }
+    return feedBufferPid && Util::Procs::isRunning(feedBufferPid);
+  }
+
   void Input::streamMainLoop(){
     uint64_t statTimer = 0;
     uint64_t startTime = Util::bootSecs();
@@ -1263,6 +1278,10 @@ namespace Mist{
         held = true;
         activityCounter = Util::bootSecs();
         if (!keepFeeding()) { return; }
+        if (!feedBufferRunning()) {
+          Util::logExitReason(ER_SHM_LOST, "buffer gone while it paused the feed");
+          return;
+        }
         Util::sleep(10);
       }
       if (held) { meta.restartJitter(); }

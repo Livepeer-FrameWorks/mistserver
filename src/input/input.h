@@ -97,6 +97,8 @@ namespace Mist {
     bool pipeSource = false;
     bool sourceHeldByFeedPause();
     virtual bool sourceReachedFeedLimit(const std::set<size_t> & tracks, uint64_t limitMs);
+    bool feedBufferRunning();
+    pid_t feedBufferPid = 0; ///< the stream's buffer, from its input PID page
     void releaseDrainingBuffer();
     bool isAlwaysOn();
 
