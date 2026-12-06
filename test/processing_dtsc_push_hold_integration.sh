@@ -56,6 +56,7 @@ stream="dtschold$$"
 source_stream="dtscsrc$$"
 controller_pid=
 pusher_pid=
+recorder_pid=
 
 cleanup() {
   status=$?
@@ -73,6 +74,12 @@ cleanup() {
   if [ -n "$pusher_pid" ]; then
     kill -TERM "$pusher_pid" >/dev/null 2>&1 || true
     wait "$pusher_pid" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$recorder_pid" ]; then
+    # The recorder is a subshell running a pipeline: its programs outlive a signal to it alone.
+    pkill -TERM -P "$recorder_pid" >/dev/null 2>&1 || true
+    kill -TERM "$recorder_pid" >/dev/null 2>&1 || true
+    wait "$recorder_pid" >/dev/null 2>&1 || true
   fi
   if [ -n "$controller_pid" ]; then
     TMP="$ipc_root" MIST_CONTROL=1 "$util_nuke" "$stream" >/dev/null 2>&1 || true
@@ -113,7 +120,7 @@ source_media="$work/source.mp4"
 source_bytes=$(wc -c <"$source_media" | tr -d ' ')
 sink_rate=$(awk -v b="$source_bytes" -v d="$source_duration" -v s="$sink_speed" 'BEGIN { printf "%d", b / d * s }')
 
-api_port=$(python3 "$(dirname "$0")/test_ports.py" 2 $$)
+api_port=$("$python" "$(dirname "$0")/test_ports.py" 2 $$)
 dtsc_port=$((api_port + 1))
 config="$work/config.json"
 printf '%s\n' \
@@ -262,6 +269,7 @@ pusher_pid=
 pauses_at_close=$(grep -c 'Processing feed paused' "$work/controller.log" || true)
 resumes_at_close=$(grep -c 'Processing feed resumed' "$work/controller.log" || true)
 wait "$recorder_pid" || true
+recorder_pid=
 cat "$work/pusher.log" >&2
 if [ "$pusher_status" -ne 0 ]; then
   echo "the pusher failed with status $pusher_status" >&2

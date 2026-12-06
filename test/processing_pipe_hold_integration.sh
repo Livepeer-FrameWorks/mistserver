@@ -112,7 +112,10 @@ cleanup() {
     done
   fi
   if [ -n "$recorder_pid" ]; then
+    # The recorder is a subshell running a pipeline: its programs outlive a signal to it alone.
+    pkill -TERM -P "$recorder_pid" >/dev/null 2>&1 || true
     kill -TERM "$recorder_pid" >/dev/null 2>&1 || true
+    wait "$recorder_pid" >/dev/null 2>&1 || true
   fi
   if [ -n "$input_pid" ]; then
     kill -TERM "$input_pid" >/dev/null 2>&1 || true
@@ -175,7 +178,7 @@ source_bytes=$(wc -c <"$source_media" | tr -d ' ')
 sink_rate=$(awk -v b="$source_bytes" -v d="$source_duration" -v s="$sink_speed" 'BEGIN { printf "%d", b / d * s }')
 source_url="$scheme:$ffmpeg -hide_banner -loglevel error -nostdin -readrate $source_speed -i $source_media $source_streams -f $muxer pipe:1"
 
-api_port=$(python3 "$(dirname "$0")/test_ports.py" 1 $$)
+api_port=$("$python" "$(dirname "$0")/test_ports.py" 1 $$)
 config="$work/config.json"
 printf '%s\n' \
   "{\"account\":{\"test\":{\"password\":\"098f6bcd4621d373cade4e832627b4f6\"}},\"auto_push\":null,\"bandwidth\":{\"exceptions\":[\"::1\",\"127.0.0.0/8\"]},\"config\":{\"accesslog\":\"LOG\",\"controller\":{\"interface\":\"127.0.0.1\",\"port\":$api_port,\"username\":null},\"debug\":4,\"defaultStream\":null,\"prometheus\":\"\",\"protocols\":[],\"serverid\":null,\"sessionInputMode\":15,\"sessionOutputMode\":15,\"sessionStreamInfoMode\":1,\"sessionUnspecifiedMode\":0,\"sessionViewerMode\":14,\"tknMode\":15,\"triggers\":null,\"trustedproxy\":[]},\"extwriters\":null,\"jwks\":null,\"push_settings\":{\"maxspeed\":0,\"wait\":3},\"streamkeys\":null,\"streams\":{\"$stream\":{\"name\":\"$stream\",\"source\":\"$source_url\",\"process_controlled_realtime\":true,\"processes\":[{\"process\":\"Thumbs\",\"track_select\":\"video=H264\",\"inconsequential\":true,\"thumb_width\":80,\"thumb_height\":80,\"grid_cols\":3,\"grid_rows\":2,\"jpeg_quality\":80,\"interval\":2000,\"restart_type\":\"fixed\"}]}},\"variables\":null}" \
