@@ -2195,7 +2195,8 @@ void Controller::handleAPICommands(JSON::Value &Request, JSON::Value &Response){
           std::string source = rlxStrm.getPointer("source");
           const std::string & oriSource = Controller::Storage["streams"][S]["source"].asStringRef();
           if (source != oriSource){
-            WARN_MSG("Source for %s is %s instead of %s; shutting it down", strm->asStringRef().c_str(), source.c_str(), oriSource.c_str());
+            WARN_MSG("Source for %s is %s instead of %s; shutting it down", strm->asStringRef().c_str(),
+                     HTTP::logTarget(source).c_str(), HTTP::logTarget(oriSource).c_str());
             nukeStream(strm->asStringRef());
           }
         }

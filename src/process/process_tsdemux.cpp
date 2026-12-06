@@ -302,7 +302,7 @@ namespace Mist {
           H.headerOnly = true;
           if (!H.Read(tmpData)) { return; }
           if (HTTP::URL(H.url).getExt() != "ts") {
-            MEDIUM_MSG("Skipping non-TS HLS file: %s", H.url.c_str());
+            MEDIUM_MSG("Skipping non-TS HLS file from %s", HTTP::logTarget(H.url).c_str());
             return;
           }
           size_t dataLen = tmpData.size();

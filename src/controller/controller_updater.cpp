@@ -138,7 +138,7 @@ namespace Controller {
 #ifdef SSL
     if (!updaterDl.isProxied()) { url.protocol = "https"; }
 #endif
-    LOG_MSG("UPDR", "Downloading update from %s", url.getUrl().c_str());
+    LOG_MSG("UPDR", "Downloading update from %s", HTTP::logTarget(url.getUrl()).c_str());
     updaterDl.dataTimeout = 50; // only timeout if no data received for 50 seconds
     updaterDl.progressCallback = []() {
       updatePerc = updaterDl.getHTTP().getPercentage();

@@ -808,7 +808,7 @@ void handleServer(void *hostEntryPointer){
   }
   url.path = passphrase + ".json";
 
-  INFO_MSG("Monitoring %s", url.getUrl().c_str());
+  INFO_MSG("Monitoring %s", HTTP::logTarget(url.getUrl()).c_str());
   entry->details->availBandwidth = bandwidth.asInt();
   entry->details->host = url.host;
   entry->state = STATE_BOOT;
