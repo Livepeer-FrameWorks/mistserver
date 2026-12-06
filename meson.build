@@ -196,6 +196,17 @@ if usessl
   usrsctp_dep = false
   if not get_option('NOUSRSCTP') and host_machine.system() != 'cygwin'
     usrsctp_dep = dependency('usrsctp', fallback: ['usrsctp', 'usrsctp_dep'])
+    # usrsctp's own CMake install writes includedir=<prefix>/include/usrsctp into usrsctp.pc but installs usrsctp.h
+    # directly under <prefix>/include (as Homebrew's build does), so its cflags do not find the header.
+    if usrsctp_dep.found() and usrsctp_dep.type_name() == 'pkgconfig' and not ccpp.has_header('usrsctp.h', dependencies: usrsctp_dep)
+      usrsctp_include = usrsctp_dep.get_variable(pkgconfig: 'prefix') / 'include'
+      usrsctp_fixed = declare_dependency(dependencies: usrsctp_dep, compile_args: ['-I' + usrsctp_include])
+      if ccpp.has_header('usrsctp.h', dependencies: usrsctp_fixed)
+        usrsctp_dep = usrsctp_fixed
+      else
+        usrsctp_dep = subproject('usrsctp').get_variable('usrsctp_dep')
+      endif
+    endif
   endif
   have_usrsctp = not get_option('NOUSRSCTP') and host_machine.system() != 'cygwin' and usrsctp_dep.found()
   if have_usrsctp
