@@ -3,17 +3,24 @@
 
 Every case runs on its own small tmpfs mounted over /dev/shm in a private mount namespace, so it uses
 the real memory allocation without taking memory from any other test. Making that mount needs root,
-passwordless sudo or unprivileged user namespaces. This test fails without any of them: it must never
-pass, or be skipped, without having run out of memory. In a container, add the SYS_ADMIN capability and
-allow mounting (--cap-add SYS_ADMIN --security-opt apparmor=unconfined).
+passwordless sudo or unprivileged user namespaces. Where every way is refused for lack of permission
+(an unprivileged container, a user without sudo and with user namespaces disabled), the test skips with
+that reason: it never passes without having run out of memory. CI's test inventory (scripts/ci/
+check_test_inventory.py --results) fails a Linux run in which it skipped. Any other mount failure fails
+the test. In a container, add the SYS_ADMIN capability and allow mounting
+(--cap-add SYS_ADMIN --security-opt apparmor=unconfined).
 """
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 SIZE = 160  # MiB
 CASES = ('exhaust', 'refusedkey', 'nopage')
+SKIP = 77
+# How unshare, mount and sudo report a refusal for lack of permission.
+REFUSED = re.compile(r'not permitted|permission denied|password is required|must be root|only root', re.IGNORECASE)
 
 
 def inside(uid, gid, binary):
@@ -47,14 +54,20 @@ def main():
     ways = [namespace] if os.geteuid() == 0 else [['sudo', '-n'] + namespace,
                                                   ['unshare', '--user', '--map-root-user'] + namespace[1:]]
     errors = []
+    refused = True
     for way in ways:
         try:
             tried = subprocess.run(way + probe, capture_output=True, text=True, timeout=20)
-        except (FileNotFoundError, subprocess.TimeoutExpired) as error:
+        except FileNotFoundError as error:
             errors.append('%s: %s' % (' '.join(way), error))
+            continue
+        except subprocess.TimeoutExpired as error:
+            errors.append('%s: %s' % (' '.join(way), error))
+            refused = False
             continue
         if tried.returncode:
             errors.append('%s: %s' % (' '.join(way), tried.stderr.strip()))
+            refused = refused and bool(REFUSED.search(tried.stderr))
             continue
         # A user namespace only maps the calling user, as root: there is no other user to run as.
         mapped = '--user' in way
@@ -63,6 +76,10 @@ def main():
                           ('PATH', 'LD_LIBRARY_PATH', 'ASAN_OPTIONS', 'GCOV_PREFIX', 'GCOV_PREFIX_STRIP') if key in os.environ]
         sys.exit(subprocess.run(way + keep + [sys.executable, str(Path(__file__).resolve()), '--inside', str(uid), str(gid),
                                               binary]).returncode)
+    if refused:
+        print('SKIP: this host does not permit mounting a private /dev/shm, so nothing was tested\n' + '\n'.join(errors),
+              file=sys.stderr)
+        sys.exit(SKIP)
     print('FAILED: cannot mount a private /dev/shm, so nothing was tested\n' + '\n'.join(errors), file=sys.stderr)
     sys.exit(1)
 
