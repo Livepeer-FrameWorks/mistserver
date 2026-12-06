@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -40,8 +41,61 @@ namespace {
       std::string encrypted;
       std::string decrypted;
       bool encryptedEnded = false;
+      /// The URL this reads, and whether it is an HLS playlist (-1 while that is not known yet) with
+      /// the text of its line that is not read to its end yet.
+      std::string url;
+      int playlist = -1;
+      std::string line;
       ~SourceIO() { av_free(aes); }
   };
+
+  /// The keys (EXT-X-KEY and EXT-X-SESSION-KEY) that the HLS playlists read so far name, the
+  /// oldest first. libav before 7.1.2 opens a key with the options of the segment it decrypts, so
+  /// with the byte range of that segment; a key is fetched whole all the same.
+  std::deque<std::string> hlsKeys;
+
+  bool isHlsKey(const std::string & url) {
+    return std::find(hlsKeys.begin(), hlsKeys.end(), HTTP::URL(url).getUrl()) != hlsKeys.end();
+  }
+
+  /// Remembers the key that a line of a playlist names, resolved against the playlist as libav does.
+  void rememberHlsKey(const SourceIO & io, const std::string & line) {
+    if (line.compare(0, 11, "#EXT-X-KEY:") && line.compare(0, 19, "#EXT-X-SESSION-KEY:")) { return; }
+    const size_t start = line.find("URI=\"");
+    if (start == std::string::npos) { return; }
+    const size_t end = line.find('"', start + 5);
+    if (end == std::string::npos) { return; }
+    const std::string key = HTTP::URL(io.url).link(line.substr(start + 5, end - start - 5)).getUrl();
+    if (std::find(hlsKeys.begin(), hlsKeys.end(), key) != hlsKeys.end()) { return; }
+    hlsKeys.push_back(key);
+    if (hlsKeys.size() > 256) { hlsKeys.pop_front(); }
+  }
+
+  /// Reads the keys an HLS playlist names from the bytes libav reads of it. At the end of the
+  /// resource (len 0) its last line is read as well.
+  void scanPlaylist(SourceIO & io, const uint8_t *data, size_t len) {
+    if (!io.playlist) { return; }
+    io.line.append((const char *)data, len);
+    if (io.playlist < 0) {
+      if (io.line.size() < 7 && len) { return; }
+      io.playlist = !io.line.compare(0, 7, "#EXTM3U");
+      if (!io.playlist) {
+        io.line.clear();
+        return;
+      }
+    }
+    size_t newline;
+    while ((newline = io.line.find('\n')) != std::string::npos) {
+      std::string text = io.line.substr(0, newline);
+      if (text.size() && text[text.size() - 1] == '\r') { text.erase(text.size() - 1); }
+      rememberHlsKey(io, text);
+      io.line.erase(0, newline + 1);
+    }
+    if (!len) {
+      rememberHlsKey(io, io.line);
+      io.line.clear();
+    }
+  }
 
   /// Reads up to size bytes of the resource, never past its end. Returns 0 at the end.
   int readRaw(SourceIO & io, uint8_t *buf, int size) {
@@ -94,6 +148,7 @@ namespace {
     SourceIO & io = *(SourceIO *)opaque;
     if (io.aes) { return readDecrypted(io, buf, size); }
     const int len = readRaw(io, buf, size);
+    scanPlaylist(io, buf, len);
     return len ? len : AVERROR_EOF;
   }
 
@@ -142,7 +197,7 @@ namespace {
   /// Opens a URL through HTTP::URIReader, as an AVIOContext for libav. The options are those libav
   /// gives its own protocols: "offset" and "end_offset" ask for a part of the resource (the byte
   /// range of an HLS segment), and a "crypto+" or "crypto:" URL asks for the resource behind it,
-  /// decrypted with the "key" and "iv" options.
+  /// decrypted with the "key" and "iv" options. A key that an HLS playlist names is read whole.
   int openSource(const std::string & url, SourceIO *& io, AVIOContext *& pb, AVDictionary *options = 0) {
     std::string inner = url;
     const bool encrypted = !url.compare(0, 7, "crypto+") || !url.compare(0, 7, "crypto:");
@@ -157,8 +212,10 @@ namespace {
         return AVERROR(EINVAL);
       }
     }
-    const int64_t offset = intOption(options, "offset", 0);
-    io->end = intOption(options, "end_offset", -1);
+    io->url = inner;
+    const bool key = !encrypted && isHlsKey(inner);
+    const int64_t offset = key ? 0 : intOption(options, "offset", 0);
+    io->end = key ? -1 : intOption(options, "end_offset", -1);
     if (offset < 0 || (io->end >= 0 && io->end < offset) || !io->reader.open(HTTP::URL(inner))) {
       delete io;
       io = 0;

@@ -4,7 +4,8 @@
 MistInAV reads an av: source through libav. What the source leads to (a redirect, an HLS
 segment or key) may not reach a different host or port on this host or its private networks, and
 a scheme that libav would open with its own network protocols is refused. An HLS source that
-names a byte range of a segment, or encrypts its segments with AES-128, still plays."""
+names a byte range of a segment, or encrypts its segments with AES-128, still plays, and so does
+one that does both: its key is fetched whole, without the byte range of the segment it decrypts."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
@@ -21,7 +22,7 @@ from controller_capacity_lifecycle_integration import Fixture, until
 build, ffmpeg = Path(sys.argv[1]).resolve(), sys.argv[2]
 fixture = Fixture(build / 'MistController', ffmpeg)
 fixture.env['UDP_API'] = 'udp://127.0.0.1:0'
-success, servers, contacted = False, [], []
+success, servers, contacted, key_ranges = False, [], [], []
 
 
 class Quiet(BaseHTTPRequestHandler):
@@ -52,6 +53,8 @@ class Other(Quiet):
 class Source(Quiet):
     def do_GET(self):
         name = self.path.split('?')[0].lstrip('/')
+        if name == 'key.bin':
+            key_ranges.append(self.headers.get('Range'))
         if name in playlists:
             self.answer(200, playlists[name].encode())
         elif name in redirects:
@@ -119,6 +122,14 @@ try:
     for n in (0, 1):
         subprocess.run(['openssl', 'enc', '-aes-128-cbc', '-K', key.hex(), '-iv', iv, '-in', str(fixture.root / ('s%d.ts' % n)),
                         '-out', str(fixture.root / ('e%d.ts' % n))], check=True, timeout=30)
+    # Each segment encrypted on its own, in one file: a byte range names the second one.
+    for name in ('wide', 's0'):
+        subprocess.run(['openssl', 'enc', '-aes-128-cbc', '-K', key.hex(), '-iv', iv, '-in', str(fixture.root / (name + '.ts')),
+                        '-out', str(fixture.root / (name + '.enc'))], check=True, timeout=30)
+    encwide, encfirst = (fixture.root / 'wide.enc').read_bytes(), (fixture.root / 's0.enc').read_bytes()
+    (fixture.root / 'erange.ts').write_bytes(encwide + encfirst)
+    # And at an offset inside the length of a key, where the key would be read from that offset on.
+    (fixture.root / 'enear.ts').write_bytes(bytes(8) + encfirst)
     other, source = serve(Other), serve(Source)
     tcp = listen()
 
@@ -133,6 +144,10 @@ try:
         'whole.m3u8': playlist('#EXTINF:2.0,', '#EXT-X-BYTERANGE:%d@%d' % (len(first), len(wide)), 'whole.ts'),
         'aes.m3u8': playlist('#EXT-X-KEY:METHOD=AES-128,URI="key.bin",IV=0x' + iv,
                              '#EXTINF:2.0,', 'e0.ts', '#EXTINF:2.0,', 'e1.ts'),
+        'aesrange.m3u8': playlist('#EXT-X-KEY:METHOD=AES-128,URI="key.bin",IV=0x' + iv, '#EXTINF:2.0,',
+                                  '#EXT-X-BYTERANGE:%d@%d' % (len(encfirst), len(encwide)), 'erange.ts'),
+        'aesnear.m3u8': playlist('#EXT-X-KEY:METHOD=AES-128,URI="key.bin",IV=0x' + iv, '#EXTINF:2.0,',
+                                 '#EXT-X-BYTERANGE:%d@8' % len(encfirst), 'enear.ts'),
         'key.m3u8': playlist('#EXT-X-KEY:METHOD=AES-128,URI="%skey.bin",IV=0x%s' % (other, iv), '#EXTINF:2.0,', 'e0.ts'),
         'aessegment.m3u8': playlist('#EXT-X-KEY:METHOD=AES-128,URI="key.bin",IV=0x' + iv, '#EXTINF:2.0,', 'e0.ts',
                                     '#EXTINF:2.0,', other + 'aessegment.ts'),
@@ -147,6 +162,8 @@ try:
         'range': 'av:' + source + 'range.m3u8',
         'whole': 'av:' + source + 'whole.m3u8',
         'aes': 'av:' + source + 'aes.m3u8',
+        'aesrange': 'av:' + source + 'aesrange.m3u8',
+        'aesnear': 'av:' + source + 'aesnear.m3u8',
         'key': 'av:' + source + 'key.m3u8',
         'aessegment': 'av:' + source + 'aessegment.m3u8',
     }
@@ -167,10 +184,17 @@ try:
 
     # Positive controls: the source itself, and what an HLS playlist leads to on the same host, play.
     # The byte range of a segment plays that range: the 160 pixel wide part, not the start of the file.
-    for case in ('file', 'hls', 'aes', 'range', 'whole'):
-        until(lambda: widths(case), 40, 'an av: source on this host does not play: ' + case)
+    for case in ('file', 'hls', 'aes', 'range', 'whole', 'aesrange', 'aesnear'):
+        try:
+            until(lambda: widths(case), 40, 'an av: source on this host does not play: ' + case)
+        except AssertionError as error:
+            raise AssertionError('%s; key fetches asked for %s' % (error, key_ranges)) from None
         assert widths(case) == [160], (case, 'played other bytes than its playlist names', widths(case))
         print('PASS %s plays' % case, flush=True)
+    # The reader may ask for the whole key as a range from its start; never for the range of a segment.
+    assert key_ranges and all(r in (None, 'bytes=0-') for r in key_ranges), \
+        ('a key was fetched with the byte range of a segment', key_ranges)
+    print('PASS keys are fetched whole (%d fetches)' % len(key_ranges), flush=True)
     reached = []
     for case in ('redirect', 'segment', 'tcp', 'key', 'aessegment'):
         before = len(contacted)
