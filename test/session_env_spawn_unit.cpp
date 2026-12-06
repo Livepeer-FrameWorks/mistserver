@@ -239,28 +239,18 @@ namespace {
       }
   };
 
-  /// Publishes a one-handler trigger page the way the controller does.
+  /// Publishes a one-handler trigger page with the controller's page writer, which sizes the
+  /// handler field to the handler: a staging directory of any length reaches the trigger whole.
   void publishTrigger(IPC::sharedPage & page, const std::string & type, const std::string & handler) {
     char pageName[NAME_BUFFER_SIZE];
     snprintf(pageName, NAME_BUFFER_SIZE, SHM_TRIGGER, type.c_str());
-    page.init(pageName, 32 * 1024, true, false);
-    Util::RelAccX tPage(page.mapped, false);
-    tPage.addField("url", RAX_128STRING);
-    tPage.addField("sync", RAX_UINT);
-    tPage.addField("streams", RAX_256RAW);
-    tPage.addField("params", RAX_128STRING);
-    tPage.addField("default", RAX_128STRING);
-    tPage.addField("onfail", RAX_UINT);
-    tPage.setReady();
-    tPage.setString("url", handler, 0);
-    tPage.setInt("sync", 1, 0);
-    char *streams = tPage.getPointer("streams", 0);
-    if (streams) { memset(streams, 0, 4); }
-    tPage.setString("params", "", 0);
-    tPage.setString("default", "", 0);
-    tPage.setInt("onfail", Triggers::ACT_LEGACY, 0);
-    tPage.setRCount(1);
-    tPage.setEndPos(1);
+    JSON::Value handlers;
+    JSON::Value entry;
+    entry["handler"] = handler;
+    entry["sync"] = true;
+    handlers.append(entry);
+    page.init(pageName, Triggers::pageSize(handlers), true, false);
+    Triggers::writePage(page.mapped, page.len, type, handlers);
   }
 
   int runStress() {
