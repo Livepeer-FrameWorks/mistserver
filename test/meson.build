@@ -108,6 +108,9 @@ test('Config activation preserves diagnostic signal contracts', configsignaltest
 logrecordatomictest = executable('logrecordatomictest', 'log_record_atomic_unit.cpp', header_tgts,
                                  dependencies: libmist_dep)
 test('Log records of concurrent processes never interleave', logrecordatomictest, suite: 'Runtime')
+configintegerbooltest = executable('configintegerbooltest', 'config_integer_bool_unit.cpp', header_tgts,
+                                   dependencies: libmist_dep)
+test('An option that takes a number reads as false at 0', configintegerbooltest, suite: 'Runtime')
 if exec_tgts.has_key('MistOutRTMP') and exec_tgts.has_key('MistInBuffer') and exec_tgts.has_key('MistUtilLog')
   test('A stand-alone process logs up to its exit and is not killed by its log child', find_program('python3'),
        args: [files('log_child_exit_integration.py'), exec_tgts.get('MistOutRTMP'), exec_tgts.get('MistInBuffer')],

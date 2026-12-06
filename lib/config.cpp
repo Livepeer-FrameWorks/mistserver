@@ -566,7 +566,12 @@ int64_t Util::Config::getInteger(std::string optname) const {
 /// Returns the current value of an option or default if none was set as a bool.
 /// Calls getOption internally.
 bool Util::Config::getBool(std::string optname) const {
-  return getOption(optname).asBool();
+  const JSON::Value & value = getOption(optname);
+  // A number given on the command line is kept as the text it was given as, where "0" is not empty.
+  if (value.isString() && vals[optname].isMember("arg") && vals[optname]["arg"].asStringRef() == "integer") {
+    return value.asInt() != 0;
+  }
+  return value.asBool();
 }
 
 /// Reads out the current configuration and puts any options passed into the argument string.
