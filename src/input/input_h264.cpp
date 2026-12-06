@@ -1,4 +1,6 @@
 #include "input_h264.h"
+#include <algorithm>
+#include <mist/bitfields.h>
 #include <mist/h264.h>
 #include <mist/mp4_generic.h>
 
@@ -38,7 +40,8 @@ namespace Mist{
     }else{
       myConn.open(fileno(stdout), fileno(stdin));
     }
-    myConn.Received().splitter.assign("\000\000\001", 3);
+    // The units are found in annexB, across reads; the connection only hands over what it read.
+    myConn.Received().splitter.clear();
     return true;
   }
 
@@ -49,7 +52,11 @@ namespace Mist{
     meta.setID(tNumber, tNumber);
     waitsSinceData = 0;
     INFO_MSG("Waiting for init data...");
-    while (myConn && !M.getInit(tNumber).size()){getNext();}
+    // Frames are only made once the SPS and PPS set the init data, so the first frame marks it. That
+    // frame is the first keyframe: it is buffered as the first packet of the stream.
+    getNext();
+    if (!thisPacket) { return; }
+    replayPacket = true;
     INFO_MSG("Init data received!");
   }
 
@@ -62,30 +69,76 @@ namespace Mist{
     return true;
   }
 
-  void InputH264::getNext(size_t idx){
-    do{
-      if (!myConn.spool()){
-        Util::sleep(25);
-        ++waitsSinceData;
-        if (waitsSinceData > 5000 / 25 && (waitsSinceData % 40) == 0){
-          WARN_MSG("No H264 data received for > 5s, killing source process");
-          Util::Procs::Stop(inputProcess);
-        }
+  /// Takes the next NAL unit of the Annex B source data from annexB into nal, without its start
+  /// code and trailing zero bytes. A unit is complete once the start code after it was read, or once
+  /// the source ended. Returns false when no complete unit was read yet.
+  bool InputH264::takeNal(std::string & nal) {
+    static const std::string startCode("\000\000\001", 3);
+    const size_t begin = annexB.find(startCode);
+    if (begin == std::string::npos) {
+      // Nothing before the first start code belongs to a unit; its last two bytes may begin one.
+      if (sourceEnded) {
+        annexB.clear();
+      } else if (annexB.size() > 2) {
+        annexB.erase(0, annexB.size() - 2);
+      }
+      annexBScanned = 0;
+      return false;
+    }
+    const size_t payload = begin + startCode.size();
+    size_t end = annexB.find(startCode, std::max(payload, annexBScanned));
+    if (end == std::string::npos) {
+      if (!sourceEnded) {
+        // The start code that ends this unit may begin in the last two bytes read so far.
+        annexBScanned = std::max(payload, annexB.size() - std::min(annexB.size(), (size_t)2));
+        return false;
+      }
+      end = annexB.size();
+    }
+    size_t len = end - payload;
+    while (len && !annexB[payload + len - 1]) { --len; }
+    nal.assign(annexB, payload, len);
+    annexB.erase(0, end);
+    annexBScanned = 0;
+    return true;
+  }
+
+  /// Collects the NAL units of the source into frames, and fills thisPacket with the next complete
+  /// one. A frame ends where the next begins: at an access unit delimiter, SEI, SPS or PPS after its
+  /// slices, or at a slice that starts a picture (first_mb_in_slice 0); the last one ends with the
+  /// source. The SPS and PPS go into the init data, and frames before it are dropped. Returns false
+  /// when the source data read so far completes no frame.
+  bool InputH264::fillFrame() {
+    std::string nal;
+    while (true) {
+      const bool haveNal = takeNal(nal);
+      if (!haveNal && !sourceEnded) { return false; }
+      const uint8_t nalType = haveNal && nal.size() ? (nal[0] & 0x1F) : 0;
+      const bool slice = nalType == 1 || nalType == 5;
+      const bool startsFrame = (nalType >= 6 && nalType <= 9) || (slice && nal.size() > 1 && (nal[1] & 0x80));
+      bool filled = false;
+      if (frameHasSlice && (!haveNal || startsFrame)) {
+        uint64_t ts = Util::bootMS() - startTime;
+        if (M.getFpks(tNumber)) { ts = frameCount * 1000000 / M.getFpks(tNumber); }
+        thisPacket.genericFill(ts, 0, tNumber, frameNals.data(), frameNals.size(), 0, frameKey);
+        thisTime = ts;
+        thisIdx = tNumber;
+        ++frameCount;
+        frameNals.clear();
+        frameHasSlice = false;
+        frameKey = false;
+        filled = true;
+      }
+      if (!haveNal) { return filled; }
+      if (!nalType) {
+        if (filled) { return true; }
         continue;
       }
-      waitsSinceData = 0;
-      uint32_t bytesToRead = myConn.Received().bytesToSplit();
-      if (!bytesToRead){continue;}
-      std::string NAL = myConn.Received().remove(bytesToRead);
-      uint32_t nalSize = NAL.size() - 3;
-      while (nalSize && NAL.data()[nalSize - 1] == 0){--nalSize;}
-      if (!nalSize){continue;}
-      uint8_t nalType = NAL.data()[0] & 0x1F;
-      INSANE_MSG("NAL unit, type %u, size %" PRIu32, nalType, nalSize);
-      if (nalType == 7 || nalType == 8){
-        if (nalType == 7){spsInfo = NAL.substr(0, nalSize);}
-        if (nalType == 8){ppsInfo = NAL.substr(0, nalSize);}
-        if (!meta.getInit(tNumber).size() && spsInfo.size() && ppsInfo.size()){
+      INSANE_MSG("NAL unit, type %u, size %zu", nalType, nal.size());
+      if (nalType == 7 || nalType == 8) {
+        if (nalType == 7) { spsInfo = nal; }
+        if (nalType == 8) { ppsInfo = nal; }
+        if (!meta.getInit(tNumber).size() && spsInfo.size() && ppsInfo.size()) {
           h264::sequenceParameterSet sps(spsInfo.data(), spsInfo.size());
           if (sps) {
             meta.setWidth(tNumber, sps.chars.width);
@@ -104,19 +157,48 @@ namespace Mist{
           avccBox.setPPS(ppsInfo);
           meta.setInit(tNumber, avccBox.payload(), avccBox.payloadSize());
         }
+      } else if (M.getInit(tNumber).size()) {
+        char size[4];
+        Bit::htobl(size, nal.size());
+        frameNals.append(size, 4);
+        frameNals.append(nal);
+        if (slice) { frameHasSlice = true; }
+        if (nalType == 5) { frameKey = true; }
+      }
+      if (filled) { return true; }
+    }
+  }
+
+  void InputH264::getNext(size_t idx) {
+    if (replayPacket) {
+      replayPacket = false;
+      return;
+    }
+    bool sourceExited = false;
+    while (config->is_active) {
+      if (fillFrame()) { return; }
+      if (sourceEnded) { break; }
+      if (myConn.spool(true)) {
+        waitsSinceData = 0;
+        annexB.append(myConn.Received().remove(myConn.Received().bytes()));
         continue;
       }
-      if (M.getInit(tNumber).size()){
-        uint64_t ts = Util::bootMS() - startTime;
-        if (M.getFpks(tNumber)){ts = frameCount * (1000000 / M.getFpks(tNumber));}
-        thisPacket.genericFill(ts, 0, tNumber, 0, 0, 0, h264::isKeyframe(NAL.data(), nalSize));
-        thisPacket.appendNal(NAL.data(), nalSize);
-        thisTime = ts;
-        thisIdx = tNumber;
-        ++frameCount;
-        return;
+      // A source process that exited wrote all it will before it did: read on until nothing is left.
+      if (!myConn || sourceExited) {
+        sourceEnded = true;
+        continue;
       }
-    }while (myConn && (inputProcess == 0 || Util::Procs::childRunning(inputProcess)));
-    if (inputProcess){myConn.close();}
+      if (inputProcess && !Util::Procs::childRunning(inputProcess)) {
+        sourceExited = true;
+        continue;
+      }
+      Util::sleep(25);
+      ++waitsSinceData;
+      if (inputProcess && waitsSinceData > 5000 / 25 && (waitsSinceData % 40) == 0) {
+        WARN_MSG("No H264 data received for > 5s, killing source process");
+        Util::Procs::Stop(inputProcess);
+      }
+    }
+    thisPacket.null();
   }
 }// namespace Mist

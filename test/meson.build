@@ -631,7 +631,8 @@ if ffmpeg_program.found() and ffprobe_program.found()
            suite: 'Processing', timeout: 300, is_parallel: false)
       processingpipeholdtest = find_program('processing_pipe_hold_integration.sh')
       processingpipeholdargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
-                                exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
+                                exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInH264'),
+                                exec_tgts.get('MistInBuffer'),
                                 exec_tgts.get('MistProcThumbs'), exec_tgts.get('MistOutEBML'),
                                 exec_tgts.get('MistUtilNuke'), timeout_program, python_program]
       test('A ts-exec source into a processing stream waits for a slow recording', processingpipeholdtest,
@@ -642,6 +643,12 @@ if ffmpeg_program.found() and ffprobe_program.found()
            suite: 'Processing', timeout: 420, is_parallel: false)
       test('A ts-exec source into a processing stream that nothing holds goes at its own pace', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'unheld'},
+           suite: 'Processing', timeout: 120, is_parallel: false)
+      test('An h264-exec source into a processing stream waits for a slow recording and ends with every frame',
+           processingpipeholdtest, args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'h264'},
+           suite: 'Processing', timeout: 420, is_parallel: false)
+      test('An h264-exec source that nothing holds ends at the end of its source', processingpipeholdtest,
+           args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'h264-unheld'},
            suite: 'Processing', timeout: 120, is_parallel: false)
       test('A ts-exec source held by a feed pause stops when its buffer is killed', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts-buffer-killed'},

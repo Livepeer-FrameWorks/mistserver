@@ -12,16 +12,21 @@
 # MIST_PIPE_HOLD_MODE=mkv: as ts, with an mkv-exec: source read by MistInEBML, whose packets go
 # through the generic live input loop.
 #
+# MIST_PIPE_HOLD_MODE=h264: as ts, with a video-only h264-exec: source of raw Annex B read by
+# MistInH264. The input has to end at the end of its source with every frame recorded.
+#
 # MIST_PIPE_HOLD_MODE=unheld: as ts, but only an inconsequential Thumbs process reads the stream, so
 # nothing holds the feed and the source goes at its own pace.
+#
+# MIST_PIPE_HOLD_MODE=h264-unheld: as unheld, with the h264-exec: source of h264.
 #
 # MIST_PIPE_HOLD_MODE=ts-buffer-killed, mkv-buffer-killed: as ts and mkv, but the buffer is killed
 # with SIGKILL during the first feed pause. That leaves its stream state page behind with the pause
 # flag set, so the held input has to notice that the buffer is gone and stop.
 set -eu
 
-if [ "$#" -ne 11 ]; then
-  echo "usage: $0 ffmpeg ffprobe MistController MistInTS MistInEBML MistInBuffer MistProcThumbs MistOutEBML MistUtilNuke timeout python3" >&2
+if [ "$#" -ne 12 ]; then
+  echo "usage: $0 ffmpeg ffprobe MistController MistInTS MistInEBML MistInH264 MistInBuffer MistProcThumbs MistOutEBML MistUtilNuke timeout python3" >&2
   exit 2
 fi
 if [ "${MIST_RUN_MEDIA_TESTS:-}" != "1" ]; then
@@ -34,13 +39,14 @@ ffprobe=$2
 controller=$3
 input_ts=$4
 input_ebml=$5
-input_buffer=$6
-process_thumbs=$7
-output_ebml=$8
-util_nuke=$9
-timeout_program=${10}
-python=${11}
-for program in "$ffmpeg" "$ffprobe" "$controller" "$input_ts" "$input_ebml" "$input_buffer" "$process_thumbs" \
+input_h264=$6
+input_buffer=$7
+process_thumbs=$8
+output_ebml=$9
+util_nuke=${10}
+timeout_program=${11}
+python=${12}
+for program in "$ffmpeg" "$ffprobe" "$controller" "$input_ts" "$input_ebml" "$input_h264" "$input_buffer" "$process_thumbs" \
   "$output_ebml" "$util_nuke" "$timeout_program" "$python"; do
   if [ ! -x "$program" ]; then
     echo "required executable is unavailable: $program" >&2
@@ -56,6 +62,7 @@ mode=${MIST_PIPE_HOLD_MODE:-ts}
 source_duration=120
 source_speed=8
 sink_speed=1
+source_streams="-c copy"
 case "$mode" in
   ts | unheld | ts-buffer-killed)
     input=$input_ts
@@ -66,6 +73,12 @@ case "$mode" in
     input=$input_ebml
     scheme=mkv-exec
     muxer=matroska
+    ;;
+  h264 | h264-unheld)
+    input=$input_h264
+    scheme=h264-exec
+    muxer=h264
+    source_streams="-map 0:v -c copy -bsf:v h264_mp4toannexb"
     ;;
   *)
     echo "unknown MIST_PIPE_HOLD_MODE $mode" >&2
@@ -156,7 +169,7 @@ source_media="$work/source.mp4"
   -c:a aac -b:a 96k -movflags +faststart "$source_media"
 source_bytes=$(wc -c <"$source_media" | tr -d ' ')
 sink_rate=$(awk -v b="$source_bytes" -v d="$source_duration" -v s="$sink_speed" 'BEGIN { printf "%d", b / d * s }')
-source_url="$scheme:$ffmpeg -hide_banner -loglevel error -nostdin -readrate $source_speed -i $source_media -c copy -f $muxer pipe:1"
+source_url="$scheme:$ffmpeg -hide_banner -loglevel error -nostdin -readrate $source_speed -i $source_media $source_streams -f $muxer pipe:1"
 
 api_port=$(python3 "$(dirname "$0")/test_ports.py" 1 $$)
 config="$work/config.json"
@@ -177,7 +190,11 @@ input_pid=$!
 # the buffer is up would start the configured source a second time.
 wait_for 30 "the stream buffer to start its processes" "$work/input.log" 'Processing rate changed'
 
-if [ "$mode" = "unheld" ]; then
+case "$mode" in
+  unheld | h264-unheld) unheld=1 ;;
+  *) unheld= ;;
+esac
+if [ -n "$unheld" ]; then
   # Nothing holds the feed: the source takes source_duration / source_speed seconds. Allow it twice
   # that, far less than a feed paused for any reader would take.
   limit=$((source_duration / source_speed * 2))
