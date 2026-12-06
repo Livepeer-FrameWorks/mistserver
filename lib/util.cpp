@@ -696,11 +696,16 @@ namespace Util{
     argvv[1] = 0;
 
     // Start a new process for parsing the logs
-    if (!Util::Procs::StartPiped(argvv, &fdIn, &fdOut, 0)) {
+    pid_t logPid = Util::Procs::StartPiped(argvv, &fdIn, &fdOut, 0);
+    if (!logPid) {
       FAIL_MSG("Failed to spawn child process for log handling!");
     } else {
       dup2(fdIn, STDERR_FILENO); // Cause stderr to write to the pipe
       close(fdIn);
+      // The log child ends at the end of its input, after the last line this process (and any
+      // child sharing its stderr) wrote. Stopping it with the managed children at exit would drop
+      // those lines, and the next write into its pipe would kill this process with SIGPIPE.
+      Util::Procs::forget(logPid);
     }
   }
 
