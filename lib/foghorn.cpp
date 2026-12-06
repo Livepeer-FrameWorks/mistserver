@@ -311,9 +311,9 @@ namespace Foghorn {
               INFO_MSG("Verified IPv4 with %s:%" PRIu16 " at %s:%" PRIu16, it->second.url.host.c_str(),
                        it->second.url.getPort(), host.c_str(), port);
             } else {
-              INFO_MSG("Published IPv4 to %s:%" PRIu16 " as %s at %s:%" PRIu16 " (%s)", it->second.url.host.c_str(),
-                       it->second.url.getPort(), it->second.url.path.c_str(), host.c_str(), port,
-                       stateToString(it->second.state4));
+              // The published name grants access to what is published, so it is not logged.
+              INFO_MSG("Published IPv4 to %s:%" PRIu16 " at %s:%" PRIu16 " (%s)", it->second.url.host.c_str(),
+                       it->second.url.getPort(), host.c_str(), port, stateToString(it->second.state4));
             }
           }
           if (it->second.state4 != udpSrv.data[21]) {
@@ -334,9 +334,8 @@ namespace Foghorn {
               INFO_MSG("Verified IPv6 with %s:%" PRIu16 " at %s:%" PRIu16, it->second.url.host.c_str(),
                        it->second.url.getPort(), host.c_str(), port);
             } else {
-              INFO_MSG("Published IPv6 to %s:%" PRIu16 " as %s at %s:%" PRIu16 " (%s)", it->second.url.host.c_str(),
-                       it->second.url.getPort(), it->second.url.path.c_str(), host.c_str(), port,
-                       stateToString(it->second.state6));
+              INFO_MSG("Published IPv6 to %s:%" PRIu16 " at %s:%" PRIu16 " (%s)", it->second.url.host.c_str(),
+                       it->second.url.getPort(), host.c_str(), port, stateToString(it->second.state6));
             }
           }
           if (it->second.state6 != udpSrv.data[21]) {

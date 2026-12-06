@@ -279,7 +279,7 @@ namespace HTTP{
       H.sendRequest(getSocket());
       H.Clean();
       if (!getSocket()){
-        RETRIEVE_FAIL_MSG("Could not retrieve %s: %s", link.getUrl().c_str(), getSocket().getError().c_str());
+        RETRIEVE_FAIL_MSG("Could not retrieve %s: %s", HTTP::logTarget(link.getUrl()).c_str(), getSocket().getError().c_str());
         return false;
       }
       H.headerOnly = true;
@@ -342,7 +342,7 @@ namespace HTTP{
       }
 
       if (getSocket()){
-        RETRIEVE_FAIL_MSG("Timeout while retrieving %s (%zu/%" PRIu32 ")", link.getUrl().c_str(), loop, retryCount);
+        RETRIEVE_FAIL_MSG("Timeout while retrieving %s (%zu/%" PRIu32 ")", HTTP::logTarget(link.getUrl()).c_str(), loop, retryCount);
       }else{
         if (loop > 1){
           INFO_MSG("Lost connection while retrieving %s (%zu/%" PRIu32 ")", HTTP::logTarget(link.getUrl()).c_str(), loop, retryCount);
@@ -353,7 +353,7 @@ namespace HTTP{
       clean();
       Util::sleep(100); // wait a bit before retrying
     }
-    RETRIEVE_FAIL_MSG("Could not retrieve %s", link.getUrl().c_str());
+    RETRIEVE_FAIL_MSG("Could not retrieve %s", HTTP::logTarget(link.getUrl()).c_str());
     return false;
   }
 
@@ -413,7 +413,7 @@ namespace HTTP{
 
     if (isComplete) { return true; }
 
-    RETRIEVE_FAIL_MSG("Could not retrieve %s", link.getUrl().c_str());
+    RETRIEVE_FAIL_MSG("Could not retrieve %s", HTTP::logTarget(link.getUrl()).c_str());
     return false;
   }
 
@@ -505,7 +505,7 @@ namespace HTTP{
     while (true){
       if (!getSocket() && !isComplete){
         if (nbLoop < 2){
-          RETRIEVE_FAIL_MSG("Exceeded retry limit while retrieving %s (%zu/%" PRIu32 ")", nbLink.getUrl().c_str(),
+          RETRIEVE_FAIL_MSG("Exceeded retry limit while retrieving %s (%zu/%" PRIu32 ")", HTTP::logTarget(nbLink.getUrl()).c_str(),
                             retryCount - nbLoop + 1, retryCount);
           return true;
         }
@@ -544,7 +544,7 @@ namespace HTTP{
           return true;
         }
         if (Util::bootSecs() >= nbReqTime + dataTimeout){
-          RETRIEVE_FAIL_MSG("Timeout while retrieving %s (%zu/%" PRIu32 ")", nbLink.getUrl().c_str(),
+          RETRIEVE_FAIL_MSG("Timeout while retrieving %s (%zu/%" PRIu32 ")", HTTP::logTarget(nbLink.getUrl()).c_str(),
                             retryCount - nbLoop + 1, retryCount);
           getSocket().close();
           return false; // Retry on next attempt

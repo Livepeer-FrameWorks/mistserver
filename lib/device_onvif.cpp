@@ -1288,7 +1288,7 @@ namespace ONVIF {
             if (!xaddrNode.isValid()) { xaddrNode = mediaNode.getChild("XAddr"); }
             if (xaddrNode.isValid()) {
               caps.mediaXAddr = xaddrNode.getTextContent();
-              INSANE_MSG("ONVIF: Found Media XAddr: %s", caps.mediaXAddr.c_str());
+              INSANE_MSG("ONVIF: Found Media XAddr: %s", HTTP::logTarget(caps.mediaXAddr).c_str());
             } else {
               WARN_MSG("ONVIF: No Media XAddr found");
             }
@@ -3394,7 +3394,7 @@ namespace ONVIF {
           auto snapResult = getSnapshotUri(profiles[0].token);
           if (snapResult) {
             info.snapshotUri = snapResult.value;
-            HIGH_MSG("ONVIF: Got snapshot URI: %s", info.snapshotUri.c_str());
+            HIGH_MSG("ONVIF: Got snapshot URI: %s", HTTP::logTarget(info.snapshotUri).c_str());
           }
 
           // Query analytics capabilities using the first profile token

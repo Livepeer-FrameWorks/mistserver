@@ -13,14 +13,18 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CALL = re.compile(r"\b(?:[A-Z]+_MSG|logExitReason|onFail)\s*\((.*?)\);", re.S)
-SAFE = re.compile(r"(?:HTTP::)?logTarget\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)")
+# Every log macro, those named after a purpose (such as RETRIEVE_FAIL_MSG) included.
+CALL = re.compile(r"\b(?:[A-Z_]+_MSG|logExitReason|onFail)\s*\((.*?)\);", re.S)
+# What is safe to log: what logTarget keeps, and the status code that a parsed response holds in url.
+SAFE = re.compile(r"(?:HTTP::)?logTarget\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|\bresponse\.url\.c_str\(\)")
+# The names hold a source URL as a variable and as a member (caps.mediaXAddr, it->second.url), and
+# a URL's path and arguments hold its tokens.
 SOURCE = re.compile(
     r"""getString\("input"\)|\bget(?:Bare|Proxy)?Url\(\)|Content-Base|\bstream_cfg\.toString\(\)"""
     r"""|\bcmd(?:line)?\.str\(\)|(?:\.|->)uri\.c_str\(\)"""
-    r"""|(?<![.>\w])(?:inCfg|inpt|input|uri|url|uriSrc|relurl|urlBuffer|newUrl|lastRequestedSetup|location"""
+    r"""|(?<!\w)(?:inCfg|inpt|input|uri|url|uriSrc|relurl|urlBuffer|newUrl|lastRequestedSetup|location"""
     r"""|serviceUrl|snapshotUri|xaddrs|mediaXAddr|webControlUrl|srcPath|playlistFile|playlistLocation|tmpFn"""
-    r"""|streamid|source|currentSource)\.c_str\(\)""")
+    r"""|streamid|source|currentSource)\.c_str\(\)|\burl\.(?:path|args)\.c_str\(\)""")
 # Names that hold a source URL in one file and something else elsewhere.
 LOCAL = {
     "input_hls.cpp": re.compile(r"(?<![.>\w])(?:line|filename)\.c_str\(\)|\bntry\.filename\b"),
