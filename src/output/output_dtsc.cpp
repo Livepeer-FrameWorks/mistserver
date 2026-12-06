@@ -238,7 +238,7 @@ namespace Mist{
     if (deferredOks.size() && !pushRepliesDeferred()) { sendDeferredOks(); }
   }
 
-  void OutDTSC::handleRequests(){
+  void OutDTSC::handleRequests() {
     while (myConn.Received().available(8)){
       if (myConn.Received().copy(4) == "DTCM"){
         // Command message

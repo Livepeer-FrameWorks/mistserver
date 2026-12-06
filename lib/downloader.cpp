@@ -505,7 +505,8 @@ namespace HTTP{
     while (true){
       if (!getSocket() && !isComplete){
         if (nbLoop < 2){
-          RETRIEVE_FAIL_MSG("Exceeded retry limit while retrieving %s (%zu/%" PRIu32 ")", HTTP::logTarget(nbLink.getUrl()).c_str(),
+          RETRIEVE_FAIL_MSG("Exceeded retry limit while retrieving %s (%zu/%" PRIu32 ")",
+                            HTTP::logTarget(nbLink.getUrl()).c_str(),
                             retryCount - nbLoop + 1, retryCount);
           return true;
         }

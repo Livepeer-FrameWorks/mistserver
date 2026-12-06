@@ -41,7 +41,9 @@ namespace Mist {
       value = (int64_t)number;
     } else if (sourceMask.isString()) {
       const std::string text = sourceMaskText(sourceMask);
-      if (text.empty() || text.size() > 3 || text.find_first_not_of("0123456789") != std::string::npos) { return false; }
+      if (text.empty() || text.size() > 3 || text.find_first_not_of("0123456789") != std::string::npos) {
+        return false;
+      }
       value = atoi(text.c_str());
     }
     if (value < 0 || value > 255) { return false; }

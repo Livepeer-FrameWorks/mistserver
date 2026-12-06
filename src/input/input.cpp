@@ -1190,8 +1190,7 @@ namespace Mist{
   bool Input::sourceHeldByFeedPause() {
     if (!pipeSource) { return false; }
     const IPC::sharedPage & statePage = Util::streamStatePage(streamName);
-    if (!statePage || statePage.len <= STRMSTATE_PROCESS_FEED_PAUSED_OFFSET ||
-        !statePage.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET]) {
+    if (!statePage || statePage.len <= STRMSTATE_PROCESS_FEED_PAUSED_OFFSET || !statePage.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET]) {
       return false;
     }
     return M && M.getMySourceTracks(getpid()).size();
@@ -1236,17 +1235,17 @@ namespace Mist{
       return true;
     };
     getNext();
-    if (thisPacket && !userSelect.count(thisIdx)){
+    if (thisPacket && !userSelect.count(thisIdx)) {
       userSelect[thisIdx].reload(streamName, thisIdx, COMM_STATUS_ACTSOURCEDNT);
     }
-    while (thisPacket && config->is_active && userSelect[thisIdx]){
+    while (thisPacket && config->is_active && userSelect[thisIdx]) {
       if (!keepFeeding()) { return; }
       bufferLivePacket(thisPacket);
       // A pipe source is left unread while the feed is paused, so its writer waits on the full
       // pipe. The pause is a flag on the stream state page that nothing signals, so it is polled at
       // the interval the realtime file input polls it at.
       bool held = false;
-      while (config->is_active && sourceHeldByFeedPause()){
+      while (config->is_active && sourceHeldByFeedPause()) {
         held = true;
         activityCounter = Util::bootSecs();
         if (!keepFeeding()) { return; }
@@ -1254,11 +1253,11 @@ namespace Mist{
       }
       if (held) { meta.restartJitter(); }
       getNext();
-      if (!thisPacket){
+      if (!thisPacket) {
         Util::logExitReason(ER_CLEAN_EOF, "no more data");
         break;
       }
-      if (thisPacket && !userSelect.count(thisIdx)){
+      if (thisPacket && !userSelect.count(thisIdx)) {
         userSelect[thisIdx].reload(streamName, thisIdx, COMM_STATUS_ACTSOURCEDNT);
       }
     }

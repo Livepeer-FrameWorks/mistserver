@@ -643,28 +643,28 @@ namespace Mist{
     bool wasHeld = false;
     while (config->is_active){
       bool held = false;
-      if (pipeSource){
+      if (pipeSource) {
         std::lock_guard<std::mutex> guard(threadClaimMutex);
         held = sourceHeldByFeedPause();
         // The packets read after a hold arrive late by its length; the track threads buffer under
         // this lock, so the jitter measurement restarts before any of them.
         if (wasHeld && !held) { meta.restartJitter(); }
         wasHeld = held;
-        if (held){
+        if (held) {
           // The track threads have nothing to parse until the pipe is read again; a held pipe is
           // not a source that went quiet.
-          for (std::map<size_t, uint64_t>::iterator it = threadTimer.begin(); it != threadTimer.end(); ++it){
+          for (std::map<size_t, uint64_t>::iterator it = threadTimer.begin(); it != threadTimer.end(); ++it) {
             it->second = Util::bootSecs();
           }
         }
       }
-      if (held){
+      if (held) {
         // The pipe stays unread while the feed is paused, so its writer waits on the full pipe. The
         // pause is a flag on the stream state page that nothing signals, so it is polled at the
         // interval the realtime file input polls it at.
         noDataSince = Util::bootSecs();
         Util::sleep(10);
-      }else if (!udpMode){
+      } else if (!udpMode) {
         uint64_t prePos = readPos;
         reader.readSome(assembler.packetSize(), *this);
         if (readPos == prePos){
@@ -714,16 +714,16 @@ namespace Mist{
           // The last PES of each track ends only with the input. finish() completes one PES per
           // track, so the track threads first take every PES a later one completed, then the last
           // one, and buffer all of it before they stop with the input.
-          const auto waitForTrackThreads = [&](){
-            while (true){
+          const auto waitForTrackThreads = [&]() {
+            while (true) {
               bool pending = false;
               {
                 std::lock_guard<std::mutex> guard(threadClaimMutex);
-                for (std::map<size_t, uint64_t>::iterator it = threadTimer.begin(); it != threadTimer.end(); ++it){
-                  if (liveStream.hasPacket(it->first)){pending = true;}
+                for (std::map<size_t, uint64_t>::iterator it = threadTimer.begin(); it != threadTimer.end(); ++it) {
+                  if (liveStream.hasPacket(it->first)) { pending = true; }
                 }
               }
-              if (!pending){return;}
+              if (!pending) { return; }
               Util::sleep(10);
             }
           };
