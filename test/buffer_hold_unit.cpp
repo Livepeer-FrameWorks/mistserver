@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <inttypes.h>
+#include <set>
 #include <string>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -301,13 +303,51 @@ int main() {
     positions.push_back({8, track, (uint64_t)std::string::npos});
     uint64_t targetDurationMs = 99;
     try {
-      uint64_t lead = holdingReadersLeadMs(reader, positions, targetDurationMs);
+      uint64_t lead = holdingReadersLeadMs(reader, positions, std::set<size_t>(), targetDurationMs);
       if (lead != 0 || targetDurationMs != 0) {
         return fail("a track the buffer has not loaded must not count towards the hold lead");
       }
     } catch (const std::exception & e) {
       fprintf(stderr, "holdingReadersLeadMs threw %s\n", e.what());
       return fail("the hold lead must not read a track the buffer has not loaded");
+    }
+  }
+
+  // A recorder with no data ahead on a track that only got data at the start (the metadata track
+  // of an RTMP push) has read all of it, but lags on video all the same: that record says nothing
+  // about its lead. At the live point of a process output it waits on that producer instead.
+  {
+    const std::string stream = "bhm" + std::to_string(getpid());
+    DTSC::Meta meta;
+    meta.reInit(stream, true);
+    const size_t video = meta.addTrack();
+    meta.setType(video, "video");
+    meta.setCodec(video, "H264");
+    meta.setID(video, 1);
+    for (uint64_t ms = 0; ms <= 60000; ms += 2000) { meta.update(ms, 0, video, 1000, 0, true, 0); }
+    const size_t metadata = meta.addTrack();
+    meta.setType(metadata, "meta");
+    meta.setCodec(metadata, "JSON");
+    meta.setID(metadata, 2);
+    meta.update(0, 0, metadata, 100, 0, true, 0);
+    std::vector<BufferHoldTracker::Position> positions;
+    positions.push_back({7, video, 3}); // read up to 6 s
+    positions.push_back({7, metadata, (uint64_t)std::string::npos});
+    uint64_t targetDurationMs = 0;
+    const uint64_t lead = holdingReadersLeadMs(meta, positions, std::set<size_t>(), targetDurationMs);
+    if (lead != 54000) {
+      fprintf(stderr, "lead %" PRIu64 "\n", lead);
+      return fail("a recorder at the live point of a sparse source track still lags by its video");
+    }
+    std::set<size_t> processTracks;
+    processTracks.insert(metadata);
+    if (holdingReadersLeadMs(meta, positions, processTracks, targetDurationMs) != 0) {
+      return fail("a recorder at the live point of a process output waits on its producer");
+    }
+    // Before it read the metadata packet, the recorder sits at that track's only key.
+    positions[1].keyNum = 0;
+    if (holdingReadersLeadMs(meta, positions, std::set<size_t>(), targetDurationMs) != 54000) {
+      return fail("a recorder at the last key of a sparse source track still lags by its video");
     }
   }
 

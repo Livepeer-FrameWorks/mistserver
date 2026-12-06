@@ -1321,7 +1321,9 @@ namespace Mist{
 
   /// How far the source leads the slowest holding reader (see holdingReadersLeadMs).
   uint64_t InputBuffer::holdingReaderLeadMs(uint64_t & targetDurationMs) const {
-    return holdingReadersLeadMs(M, bufferHolds.positions(), targetDurationMs);
+    std::set<size_t> processTracks;
+    for (const auto & producer : processTrackProducers) { processTracks.insert(producer.first); }
+    return holdingReadersLeadMs(M, bufferHolds.positions(), processTracks, targetDurationMs);
   }
 
   /// Ends the scan of the holding readers and pauses or resumes the feed of a processing stream

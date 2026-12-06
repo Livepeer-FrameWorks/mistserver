@@ -217,8 +217,8 @@ namespace Mist {
   };
 
   /// How far the feed leads one holding reader: the smallest lead over the
-  /// tracks it reads. A reader waiting at the live point of any track (for a
-  /// recorder typically a rendition still being produced) is waiting on a
+  /// tracks it reads. A reader waiting at the live point of a track a process
+  /// produces (for a recorder typically a rendition) is waiting on that
   /// producer, not lagging behind the source, and pausing the feed would starve
   /// that producer. That producer's own reader paces the feed instead.
   /// trackLeads maps each of its tracks to lastms minus the read position.
@@ -236,8 +236,13 @@ namespace Mist {
   /// for how one reader's tracks combine). targetDurationMs receives the
   /// largest target duration among the held tracks (the biggest fragment,
   /// rounded up to whole seconds). Tracks this process has not loaded are skipped.
+  /// processTracks are the tracks a process produces. A reader with no data
+  /// ahead of it on any other track (at its live point, or at its last key) has
+  /// read all of it, which says nothing about how far behind it is: a track that
+  /// gets data only now and then (the metadata track of an RTMP push) has none
+  /// ahead of a recorder that lags far behind on video. Such a record is skipped.
   inline uint64_t holdingReadersLeadMs(const DTSC::Meta & M, const std::vector<BufferHoldTracker::Position> & positions,
-                                       uint64_t & targetDurationMs) {
+                                       const std::set<size_t> & processTracks, uint64_t & targetDurationMs) {
     targetDurationMs = 0;
     std::map<uint64_t, std::map<size_t, uint64_t>> recorders;
     for (const BufferHoldTracker::Position & p : positions) {
@@ -255,10 +260,13 @@ namespace Mist {
         } else if (p.keyNum < keys.getEndValid()) {
           readerMs = keys.getTime(p.keyNum);
         }
+      }
+      uint64_t trackLead = lastMs > readerMs ? lastMs - readerMs : 0;
+      if (!trackLead && !processTracks.count(p.track)) { continue; }
+      if (!BufferHoldTracker::atLivePoint(p.keyNum)) {
         uint64_t target = (M.biggestFragment(p.track) / 1000 + 1) * 1000;
         if (target > targetDurationMs) { targetDurationMs = target; }
       }
-      uint64_t trackLead = lastMs > readerMs ? lastMs - readerMs : 0;
       std::map<size_t, uint64_t> & leads = recorders[p.reader];
       if (!leads.count(p.track) || trackLead < leads[p.track]) { leads[p.track] = trackLead; }
     }

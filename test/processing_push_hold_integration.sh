@@ -6,8 +6,15 @@
 # wait for the recording: it may not end while the recording is further behind than the hold
 # window, and the recording must still contain the whole source.
 #
+# MIST_PUSH_HOLD_MODE=tail: as held, but the source is small enough that everything after the first
+# pause fits in the socket buffers between the publisher and Mist, and goes at 16x: the publisher
+# writes its tail and closes the connection while the feed is still paused. Mist reads that tail
+# after the pause, and the recording must still contain the whole source.
+#
 # MIST_PUSH_HOLD_MODE=unheld: only an inconsequential Thumbs process reads the stream, so nothing
 # holds the feed and the push goes at its own pace.
+#
+# The recording takes the default track selection, which includes the push's metadata track.
 set -eu
 
 if [ "$#" -ne 10 ]; then
@@ -45,6 +52,13 @@ mode=${MIST_PUSH_HOLD_MODE:-held}
 source_duration=120
 push_speed=8
 sink_speed=2
+video_bitrate=400k
+audio_bitrate=96k
+if [ "$mode" = "tail" ]; then
+  push_speed=16
+  video_bitrate=60k
+  audio_bitrate=32k
+fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/mist-processing-push-hold.XXXXXX")
 ipc_root="$work/ipc"
@@ -104,8 +118,8 @@ source_media="$work/source.mp4"
 "$ffmpeg" -hide_banner -loglevel error -y \
   -f lavfi -i testsrc2=size=320x180:rate=25:duration="$source_duration" \
   -f lavfi -i sine=frequency=997:sample_rate=48000:duration="$source_duration" \
-  -c:v libx264 -pix_fmt yuv420p -preset veryfast -b:v 400k -g 50 -keyint_min 50 -bf 0 -sc_threshold 0 \
-  -c:a aac -b:a 96k -movflags +faststart "$source_media"
+  -c:v libx264 -pix_fmt yuv420p -preset veryfast -b:v "$video_bitrate" -g 50 -keyint_min 50 -bf 0 -sc_threshold 0 \
+  -c:a aac -b:a "$audio_bitrate" -movflags +faststart "$source_media"
 source_bytes=$(wc -c <"$source_media" | tr -d ' ')
 sink_rate=$(awk -v b="$source_bytes" -v d="$source_duration" -v s="$sink_speed" 'BEGIN { printf "%d", b / d * s }')
 
@@ -156,8 +170,7 @@ fi
 
 # The sink reads nothing until the buffer logs that it paused the feed for the recording (or 60 s
 # passed, which fails the hold check below), then drains at sink_speed x the source bitrate. It
-# writes unbuffered, so the recording's size shows how far the sink got at any moment. The recording
-# leaves out the RTMP metadata track: a recorder waiting at its live point counts as caught up.
+# writes unbuffered, so the recording's size shows how far the sink got at any moment.
 recording="$work/recording.mkv"
 throttle="$work/throttle.py"
 cat >"$throttle" <<'EOF'
@@ -183,14 +196,15 @@ with open(dst, 'wb', buffering=0) as o:
             time.sleep(ahead)
 EOF
 recording_timeout=$((source_duration / sink_speed + 120))
-("$timeout_program" "$recording_timeout" env TMP="$ipc_root" MIST_CONTROL=1 "$output_ebml" -s "$stream" -- \
-  "-?video=all&audio=all&meta=none" 2>"$work/output.log" | "$python" "$throttle" "$recording" "$sink_rate" "$work/controller.log" || true) &
+("$timeout_program" "$recording_timeout" env TMP="$ipc_root" MIST_CONTROL=1 "$output_ebml" -s "$stream" -- - 2>"$work/output.log" | "$python" "$throttle" "$recording" "$sink_rate" "$work/controller.log" || true) &
 recorder_pid=$!
 
 publisher_status=0
 wait "$publisher_pid" || publisher_status=$?
 publisher_pid=
 push_took=$(($(date +%s) - push_started))
+pauses_at_push_end=$(grep -c 'Processing feed paused' "$work/controller.log" || true)
+resumes_at_push_end=$(grep -c 'Processing feed resumed' "$work/controller.log" || true)
 recorded_at_push_end=0
 if [ -f "$recording" ]; then recorded_at_push_end=$(wc -c <"$recording" | tr -d ' '); fi
 wait "$recorder_pid" || true
@@ -217,7 +231,14 @@ recorded_bytes=$(wc -c <"$recording" | tr -d ' ')
 # window), so when the push ends the recording is at most that far behind: past 50% of a 120 s
 # source. A push that ignores the pause ends long before the sink got there.
 recorded_percent=$((recorded_at_push_end * 100 / recorded_bytes))
-if [ "$recorded_percent" -lt 50 ]; then
+if [ "$mode" = "tail" ]; then
+  # The socket buffers take the tail, so the push ends early by design here: it has to have ended
+  # while the feed was paused for this mode to test anything.
+  if [ "$pauses_at_push_end" -le "$resumes_at_push_end" ]; then
+    echo "the push ended after ${push_took}s outside a feed pause; it never left its tail unread" >&2
+    exit 1
+  fi
+elif [ "$recorded_percent" -lt 50 ]; then
   echo "the push ended after ${push_took}s with the recording at ${recorded_percent}% of its size; the push ignored the feed pause" >&2
   exit 1
 fi
@@ -227,6 +248,25 @@ recorded_packets=$("$ffprobe" -v error -select_streams v:0 -count_packets \
   -show_entries stream=nb_read_packets -of default=nw=1:nk=1 "$recording")
 if [ "$recorded_packets" -ne "$source_packets" ]; then
   echo "recording holds $recorded_packets video packets; source has $source_packets" >&2
+  # Name the stretches of source time the recording misses, in recording time (it starts at 0).
+  "$ffprobe" -v error -select_streams v:0 -show_entries packet=pts_time -of csv=p=0 "$source_media" >"$work/source.pts"
+  "$ffprobe" -v error -select_streams v:0 -show_entries packet=pts_time -of csv=p=0 "$recording" >"$work/recording.pts"
+  "$python" - "$work/source.pts" "$work/recording.pts" >&2 <<'EOF'
+import sys
+src = sorted(round(float(x), 2) for x in open(sys.argv[1]) if x.strip())
+rec = sorted(round(float(x), 2) for x in open(sys.argv[2]) if x.strip())
+base = src[0] - rec[0]
+have = set(round(t + base, 2) for t in rec)
+missing = [t for t in src if t not in have]
+runs = []
+for t in missing:
+    if runs and t - runs[-1][1] <= 0.05:
+        runs[-1][1] = t
+    else:
+        runs.append([t, t])
+print("recording spans %.2f..%.2f s, source %.2f..%.2f s" % (rec[0], rec[-1], src[0], src[-1]))
+print("missing source frames: " +", ".join("%.2f..%.2f s" % (a, b) for a, b in runs))
+EOF
   exit 1
 fi
 echo "the push waited for the recording: it ended after ${push_took}s with the recording at ${recorded_percent}%, which kept all $recorded_packets video packets"
