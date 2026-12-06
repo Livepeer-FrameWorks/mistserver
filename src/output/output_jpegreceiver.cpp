@@ -15,7 +15,7 @@
 namespace Mist {
   OutJPEGReceiver::OutJPEGReceiver(Socket::Connection & conn, Util::Config & _cfg, JSON::Value & _capa)
     : Output(conn, _cfg, _capa), trkIdx(INVALID_TRACK_ID), codec_H264(0), codec_JPEG(0), context_H264(0),
-      context_JPEG(0), frame_JPEG(0), offset(0), isKey(false) {
+      context_JPEG(0), frame_JPEG(0), frame_H264(0), convert(0), offset(0), isKey(false) {
     wantRequest = true;
     parseData = false;
     // Initialise libav JPEG decoder
@@ -76,6 +76,8 @@ namespace Mist {
   OutJPEGReceiver::~OutJPEGReceiver() {
     // Free libav H264 encoder and JPEG decoder
     av_frame_free(&frame_JPEG);
+    av_frame_free(&frame_H264);
+    sws_freeContext(convert);
     avcodec_free_context(&context_JPEG);
     avcodec_free_context(&context_H264);
     if (trkIdx != INVALID_TRACK_ID && M) { meta.abandonTrack(trkIdx); }
@@ -254,13 +256,62 @@ namespace Mist {
       }
       INFO_MSG("Using %s H264 encoder", codec_H264->name);
     }
-    frame_JPEG->pict_type = AV_PICTURE_TYPE_P;
-    int ret = avcodec_send_frame(context_H264, frame_JPEG);
+    AVFrame *frame = encoderFrame();
+    if (!frame) { return false; }
+    frame->pict_type = AV_PICTURE_TYPE_P;
+    int ret = avcodec_send_frame(context_H264, frame);
     if (ret < 0) {
       printError("Unable to send frame to the encoder", ret);
       return false;
     }
     return true;
+  }
+
+  /// \brief The decoded frame in the encoder's pixel format and size.
+  /// A camera sends 4:2:2 or 4:4:4 JPEG as readily as 4:2:0, in full range, and may change its size
+  /// mid-stream; the encoder was opened once for 8-bit 4:2:0 at the first frame's size. Every frame is
+  /// converted, so none reaches it with another layout.
+  /// \return the frame to encode, or null if it cannot be converted
+  AVFrame *OutJPEGReceiver::encoderFrame() {
+    const AVPixelFormat source = (AVPixelFormat)frame_JPEG->format;
+    convert = sws_getCachedContext(convert, frame_JPEG->width, frame_JPEG->height, source, context_H264->width,
+                                   context_H264->height, context_H264->pix_fmt, SWS_BICUBIC, 0, 0, 0);
+    if (!convert) {
+      FAIL_MSG("Cannot convert %dx%d %s JPEG frames for the encoder", frame_JPEG->width, frame_JPEG->height,
+               av_get_pix_fmt_name(source));
+      return 0;
+    }
+    // JPEG is full range unless the frame says otherwise; the H264 track is limited range.
+    const bool fullRange = frame_JPEG->color_range != AVCOL_RANGE_MPEG;
+    int *inverse, *table, srcRange, dstRange, brightness, contrast, saturation;
+    if (sws_getColorspaceDetails(convert, &inverse, &srcRange, &table, &dstRange, &brightness, &contrast, &saturation) >= 0) {
+      sws_setColorspaceDetails(convert, inverse, fullRange, table, 0, brightness, contrast, saturation);
+    }
+    if (!frame_H264) {
+      frame_H264 = av_frame_alloc();
+      if (!frame_H264) {
+        FAIL_MSG("Could not allocate the encoder frame");
+        return 0;
+      }
+      frame_H264->format = context_H264->pix_fmt;
+      frame_H264->width = context_H264->width;
+      frame_H264->height = context_H264->height;
+      int ret = av_frame_get_buffer(frame_H264, 0);
+      if (ret < 0) {
+        printError("Could not allocate the encoder frame", ret);
+        av_frame_free(&frame_H264);
+        return 0;
+      }
+    }
+    int ret = av_frame_make_writable(frame_H264);
+    if (ret < 0) {
+      printError("Could not write the encoder frame", ret);
+      return 0;
+    }
+    sws_scale(convert, frame_JPEG->data, frame_JPEG->linesize, 0, frame_JPEG->height, frame_H264->data, frame_H264->linesize);
+    frame_H264->color_range = AVCOL_RANGE_MPEG;
+    frame_H264->pts = frame_JPEG->pts;
+    return frame_H264;
   }
 
   /// \brief Retrieves a H264 packet contained in context_H264
