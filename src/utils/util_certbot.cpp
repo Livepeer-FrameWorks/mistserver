@@ -57,7 +57,7 @@ static std::string token;
 
 /// Sends a command to the controller, with the token that allows it if there is one. Without one,
 /// only a controller that trusts local clients (MIST_API_TRUST_LOCAL=1) takes the command.
-static void sendCommand(JSON::Value cmd){
+static void sendCommand(JSON::Value cmd) {
   if (token.size()) { cmd["certbot_token"] = token; }
   Util::sendUDPApi(cmd);
 }
@@ -82,12 +82,13 @@ int main(int argc, char **argv){
   Util::Config conf(argv[0]);
   conf.parseArgs(argc, argv);
 
-  if (getenv("RENEWED_LINEAGE") || (getenv("CERTBOT_VALIDATION") && getenv("CERTBOT_TOKEN"))){
+  if (getenv("RENEWED_LINEAGE") || (getenv("CERTBOT_VALIDATION") && getenv("CERTBOT_TOKEN"))) {
     token = Util::readCertbotToken();
-    if (!token.size()){
+    if (!token.size()) {
       WARN_MSG("Could not read %s, so the request is sent without a token: only a controller that trusts local "
                "clients takes it. Is " APPNAME " running, and is certbot being ran as root or under the same "
-               "system user " APPNAME " is running under?", Util::certbotTokenPath().c_str());
+               "system user " APPNAME " is running under?",
+               Util::certbotTokenPath().c_str());
     }
   }
 

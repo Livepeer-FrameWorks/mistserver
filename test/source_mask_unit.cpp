@@ -15,7 +15,7 @@ namespace {
       ++failures;
     }
   }
-}// namespace
+} // namespace
 
 int main() {
   expect("an unset mask keeps the track", TRACK_VALID_ALL, JSON::Value(), TRACK_VALID_ALL);

@@ -138,7 +138,8 @@ void startSessionWarmup(const std::string & keyframeTS, uint64_t width, uint64_t
       MEDIUM_MSG("Livepeer session warm-up of %zu bytes accepted by %s in %" PRIu64 " ms", keyframeTS.size(),
                  HTTP::logTarget(target.getUrl()).c_str(), Util::bootMS() - began);
     } else {
-      MEDIUM_MSG("Livepeer session warm-up to %s failed after %" PRIu64 " ms: %" PRIu32 " %s", HTTP::logTarget(target.getUrl()).c_str(),
+      MEDIUM_MSG("Livepeer session warm-up to %s failed after %" PRIu64 " ms: %" PRIu32 " %s",
+                 HTTP::logTarget(target.getUrl()).c_str(),
                  Util::bootMS() - began, warmup.getStatusCode(), warmup.getStatusText().c_str());
     }
   });
@@ -994,7 +995,9 @@ void uploadThread(size_t myNum){
         uplTime = Util::getMicros(uplTime);
         statTotalExternalUs.fetch_add(uplTime, std::memory_order_relaxed);
         if (upper.getStatusCode() == 200){
-          MEDIUM_MSG("Uploaded %zu bytes (time %" PRIu64 "-%" PRIu64 " = %" PRIu64 " ms) to %s in %.2f ms", mySeg.data.size(), mySeg.time, mySeg.time+mySeg.segDuration, mySeg.segDuration, HTTP::logTarget(target.getUrl()).c_str(), uplTime/1000.0);
+          MEDIUM_MSG("Uploaded %zu bytes (time %" PRIu64 "-%" PRIu64 " = %" PRIu64 " ms) to %s in %.2f ms",
+                     mySeg.data.size(), mySeg.time, mySeg.time + mySeg.segDuration, mySeg.segDuration,
+                     HTTP::logTarget(target.getUrl()).c_str(), uplTime / 1000.0);
           was422 = false;
           consecutive422 = 0;
           prevURL.clear();
@@ -1085,7 +1088,9 @@ void uploadThread(size_t myNum){
           // up. The rejecting broadcaster never gets it again (see livepeerRejectionStep).
           ++statFailN200;
           ++consecutive422;
-          WARN_MSG("Rejected upload of %zu bytes to %s after %.2f ms: %" PRIu32 " %s", mySeg.data.size(), HTTP::logTarget(target.getUrl()).c_str(), uplTime/1000.0, upper.getStatusCode(), upper.getStatusText().c_str());
+          WARN_MSG("Rejected upload of %zu bytes to %s after %.2f ms: %" PRIu32 " %s", mySeg.data.size(),
+                   HTTP::logTarget(target.getUrl()).c_str(), uplTime / 1000.0, upper.getStatusCode(),
+                   upper.getStatusText().c_str());
           if (Mist::livepeerShouldFallback(consecutive422)) {
             procExit.log(ER_FORMAT_SPECIFIC, 2,
                          "Livepeer: %" PRIu32 " consecutive segment rejections (422) — falling back", consecutive422);
@@ -1108,7 +1113,8 @@ void uploadThread(size_t myNum){
           ++statFailN200;
           uint64_t elapsedMs = Util::bootMS() - segFirstSendMs;
           WARN_MSG("No result for seg %s from %s after %.2f ms (%" PRIu64 " of %" PRIu64 " ms budget used): %" PRIu32 " %s",
-                   JSON::Value(mySeg.keyNo).asString().c_str(), HTTP::logTarget(target.getUrl()).c_str(), uplTime / 1000.0, elapsedMs,
+                   JSON::Value(mySeg.keyNo).asString().c_str(), HTTP::logTarget(target.getUrl()).c_str(),
+                   uplTime / 1000.0, elapsedMs,
                    deadlineMs, upper.getStatusCode(), upper.getStatusText().c_str());
           if (Mist::livepeerSegmentBudgetSpent(elapsedMs, deadlineMs)) {
             uint32_t misses = consecutiveBudgetMisses.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -1137,7 +1143,9 @@ void uploadThread(size_t myNum){
         } else {
           // Failure due to non-200/422/503 status code
           ++statFailN200;
-          WARN_MSG("Failed to upload %zu bytes to %s in %.2f ms: %" PRIu32 " %s", mySeg.data.size(), HTTP::logTarget(target.getUrl()).c_str(), uplTime/1000.0, upper.getStatusCode(), upper.getStatusText().c_str());
+          WARN_MSG("Failed to upload %zu bytes to %s in %.2f ms: %" PRIu32 " %s", mySeg.data.size(),
+                   HTTP::logTarget(target.getUrl()).c_str(), uplTime / 1000.0, upper.getStatusCode(),
+                   upper.getStatusText().c_str());
           if (Mist::livepeerFatalUploadStatus(upper.getStatusCode())) {
             procExit.log(ER_FORMAT_SPECIFIC, 2, "Livepeer upload fatal HTTP status %" PRIu32 " %s",
                          upper.getStatusCode(), upper.getStatusText().c_str());
@@ -1151,7 +1159,8 @@ void uploadThread(size_t myNum){
         uplTime = Util::getMicros(uplTime);
         statTotalExternalUs.fetch_add(uplTime, std::memory_order_relaxed);
         ++statFailTimeout;
-        WARN_MSG("Failed to upload %zu bytes to %s in %.2f ms", mySeg.data.size(), HTTP::logTarget(target.getUrl()).c_str(), uplTime/1000.0);
+        WARN_MSG("Failed to upload %zu bytes to %s in %.2f ms", mySeg.data.size(),
+                 HTTP::logTarget(target.getUrl()).c_str(), uplTime / 1000.0);
       }
       //Error handling
       attempts++;

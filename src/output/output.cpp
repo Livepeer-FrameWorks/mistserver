@@ -2680,7 +2680,9 @@ namespace Mist{
               if (key == writtenKeyIntervals.end()) {
                 writtenKeyIntervals[thisIdx] = std::make_pair(thisTime, 0);
               } else if (thisTime > key->second.first) {
-                if (thisTime - key->second.first > key->second.second) { key->second.second = thisTime - key->second.first; }
+                if (thisTime - key->second.first > key->second.second) {
+                  key->second.second = thisTime - key->second.first;
+                }
                 key->second.first = thisTime;
               }
             }
@@ -4103,8 +4105,7 @@ namespace Mist{
       const std::string type = track["type"].asString();
       const std::string codec = track["codec"].asString();
       const uint64_t keyInterval = writtenKeyIntervals.count(trackIdx) ? writtenKeyIntervals[trackIdx].second : 0;
-      if (!processingRecordingTrackCutShort(true, type, codec, span->second.second, end,
-                                            processingTrackEndToleranceMs(keyInterval))) {
+      if (!processingRecordingTrackCutShort(true, type, codec, span->second.second, end, processingTrackEndToleranceMs(keyInterval))) {
         continue;
       }
       std::string name = type + " track " + std::to_string(trackIdx) + " (" + codec;
@@ -4115,8 +4116,7 @@ namespace Mist{
       name += ")";
       Util::exitReason[0] = 0;
       outputFailed = true;
-      Util::logExitReason(ER_TRACK_CUT_SHORT,
-                          "%s ends at %" PRIu64 "ms, %" PRIu64 "ms before its source ends at %" PRIu64 "ms: its process stopped early",
+      Util::logExitReason(ER_TRACK_CUT_SHORT, "%s ends at %" PRIu64 "ms, %" PRIu64 "ms before its source ends at %" PRIu64 "ms: its process stopped early",
                           name.c_str(), span->second.second, end - span->second.second, end);
       return true;
     }

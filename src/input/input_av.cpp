@@ -28,19 +28,19 @@ namespace {
   /// HTTP::restrictToSource to every address it connects to, redirects included. libav's own
   /// network protocols resolve and connect without those rules.
   struct SourceIO {
-    HTTP::URIReader reader;
-    /// The position in the resource of the next byte libav reads.
-    int64_t pos = 0;
-    /// Where the part of the resource that was asked for ends, or -1 when it runs to the end.
-    int64_t end = -1;
-    /// For an AES-128 encrypted resource (an HLS segment): the cipher, the IV for the next block,
-    /// the encrypted bytes that are not decrypted yet and the decrypted bytes libav has not read.
-    AVAES *aes = 0;
-    uint8_t iv[16];
-    std::string encrypted;
-    std::string decrypted;
-    bool encryptedEnded = false;
-    ~SourceIO() { av_free(aes); }
+      HTTP::URIReader reader;
+      /// The position in the resource of the next byte libav reads.
+      int64_t pos = 0;
+      /// Where the part of the resource that was asked for ends, or -1 when it runs to the end.
+      int64_t end = -1;
+      /// For an AES-128 encrypted resource (an HLS segment): the cipher, the IV for the next block,
+      /// the encrypted bytes that are not decrypted yet and the decrypted bytes libav has not read.
+      AVAES *aes = 0;
+      uint8_t iv[16];
+      std::string encrypted;
+      std::string decrypted;
+      bool encryptedEnded = false;
+      ~SourceIO() { av_free(aes); }
   };
 
   /// Reads up to size bytes of the resource, never past its end. Returns 0 at the end.
@@ -216,7 +216,9 @@ namespace {
   }
 
 #if LIBAVFORMAT_VERSION_INT < AV_VERSION_INT(59, 10, 100)
-  void nestedCloseVoid(AVFormatContext *s, AVIOContext *pb) { nestedClose(s, pb); }
+  void nestedCloseVoid(AVFormatContext *s, AVIOContext *pb) {
+    nestedClose(s, pb);
+  }
 #endif
 
   /// The scheme of a source, or an empty string for a local path.
@@ -229,7 +231,7 @@ namespace {
     }
     return source.substr(0, colon);
   }
-}// namespace
+} // namespace
 
 namespace Mist{
   InputAV::InputAV(Util::Config *cfg) : Input(cfg){
@@ -268,7 +270,7 @@ namespace Mist{
     closeSource();
   }
 
-  void InputAV::closeSource(){
+  void InputAV::closeSource() {
     SourceIO *io = (SourceIO *)sourceIO;
     ::closeSource(io, sourcePB);
     sourceIO = 0;

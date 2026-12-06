@@ -1097,8 +1097,8 @@ static bool certbotChangeOnly(const JSON::Value & request) {
   int64_t port = 0;
   if (request.isMember("updateprotocol")) {
     const JSON::Value & update = request["updateprotocol"];
-    if (!update.isArray() || update.size() != 2 || !certbotFields(update[0u], fields, port) ||
-        !update[1u].isObject() || update[1u]["connector"] != update[0u]["connector"]) {
+    if (!update.isArray() || update.size() != 2 || !certbotFields(update[0u], fields, port) || !update[1u].isObject() ||
+        update[1u]["connector"] != update[0u]["connector"]) {
       return false;
     }
     JSON::Value before = update[0u];

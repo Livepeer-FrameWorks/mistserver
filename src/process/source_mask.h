@@ -39,4 +39,4 @@ namespace Mist {
       meta.validateTrack(ti->first, valid);
     }
   }
-}// namespace Mist
+} // namespace Mist
