@@ -614,6 +614,9 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('An RTMP push into a processing stream waits for a slow recording', processingpushholdtest,
            args: processingpushholdargs, env: {'MIST_PUSH_HOLD_MODE': 'held'},
            suite: 'Processing', timeout: 300, is_parallel: false)
+      test('An RTMP push that ends during a feed pause keeps the tail it left unread', processingpushholdtest,
+           args: processingpushholdargs, env: {'MIST_PUSH_HOLD_MODE': 'tail'},
+           suite: 'Processing', timeout: 300, is_parallel: false)
       test('An RTMP push into a processing stream that nothing holds goes at its own pace', processingpushholdtest,
            args: processingpushholdargs, env: {'MIST_PUSH_HOLD_MODE': 'unheld'},
            suite: 'Processing', timeout: 120, is_parallel: false)

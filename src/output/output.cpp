@@ -30,6 +30,7 @@
 #include <iomanip>
 #include <iterator> //std::distance
 #include <netdb.h>
+#include <poll.h>
 #include <semaphore.h>
 #include <sstream>
 #include <sys/file.h>
@@ -2385,6 +2386,7 @@ namespace Mist{
       // control. The pause is a flag on the stream state page that nothing signals, so it is
       // polled at the interval the realtime file input polls it at.
       if (pushHeldByFeedPause()) {
+        pushCatchingUp = true;
         lastRecv = Util::bootSecs();
         Util::wait(10);
         thisBootMs = Util::bootMS();
@@ -4099,6 +4101,25 @@ namespace Mist{
                "reading on",
                streamName.c_str(), capa["name"].asStringRef().c_str());
     }
+    return false;
+  }
+
+  /// Whether this push holds back what it would send its sender unasked, such as acknowledgements,
+  /// because data from a feed pause is still unread. A sender that finished during the pause has
+  /// closed its socket with its last data still queued in its own kernel: anything sent to that
+  /// socket makes its kernel reset the connection and drop that data, and the reset drops what
+  /// arrived here unread too. Once a read finds nothing pending, the sender has nothing queued
+  /// that could be lost and replies go out again; one that waits for them sends nothing meanwhile,
+  /// so it gets them then.
+  bool Output::pushRepliesDeferred() {
+    if (!pushCatchingUp) { return false; }
+    if (myConn && myConn.Received().size()) { return true; }
+    const int fd = myConn.getPureSocket();
+    if (fd != -1) {
+      struct pollfd state = {fd, POLLIN, 0};
+      if (poll(&state, 1, 0) > 0 && state.revents) { return true; }
+    }
+    pushCatchingUp = false;
     return false;
   }
 

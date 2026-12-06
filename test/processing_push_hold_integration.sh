@@ -6,10 +6,9 @@
 # wait for the recording: it may not end while the recording is further behind than the hold
 # window, and the recording must still contain the whole source.
 #
-# MIST_PUSH_HOLD_MODE=tail: as held, but the source is small enough that everything after the first
-# pause fits in the socket buffers between the publisher and Mist, and goes at 16x: the publisher
-# writes its tail and closes the connection while the feed is still paused. Mist reads that tail
-# after the pause, and the recording must still contain the whole source.
+# MIST_PUSH_HOLD_MODE=tail: as held, but the publisher's socket send buffer holds the whole (small)
+# source: it writes its tail and closes the connection while the feed is still paused. Mist reads
+# that tail after the pause, and the recording must still contain the whole source.
 #
 # MIST_PUSH_HOLD_MODE=unheld: only an inconsequential Thumbs process reads the stream, so nothing
 # holds the feed and the push goes at its own pace.
@@ -54,10 +53,11 @@ push_speed=8
 sink_speed=2
 video_bitrate=400k
 audio_bitrate=96k
+publisher_buffer=
 if [ "$mode" = "tail" ]; then
-  push_speed=16
   video_bitrate=60k
   audio_bitrate=32k
+  publisher_buffer="-send_buffer_size 4000000"
 fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/mist-processing-push-hold.XXXXXX")
@@ -136,7 +136,7 @@ wait_for 30 "the test controller and its RTMP connector" "$work/controller.log" 
 
 push_started=$(date +%s)
 "$ffmpeg" -hide_banner -loglevel error -readrate "$push_speed" -i "$source_media" -c copy \
-  -f flv "rtmp://127.0.0.1:$rtmp_port/live/$stream" >"$work/publisher.log" 2>&1 &
+  $publisher_buffer -f flv "rtmp://127.0.0.1:$rtmp_port/live/$stream" >"$work/publisher.log" 2>&1 &
 publisher_pid=$!
 wait_for 20 "the stream to become active" "$work/controller.log" "Stream $stream became active"
 
