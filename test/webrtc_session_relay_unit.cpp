@@ -27,27 +27,15 @@ static bool receiveWithin(Socket::UDPConnection & socket, uint32_t timeoutMs) {
 }
 
 int main() {
-  // Hosts without a route to 224.0.0.0/4 cannot relay to session processes at all; skip there.
-  int probe = socket(AF_INET, SOCK_DGRAM, 0);
+  // A send that fails (EPIPE on a route that cannot carry multicast) must fail the test, not end it.
+  signal(SIGPIPE, SIG_IGN);
   sockaddr_in group = {};
   group.sin_family = AF_INET;
-  group.sin_port = htons(9);
   inet_pton(AF_INET, "224.0.0.224", &group.sin_addr);
-  if (probe < 0 || connect(probe, (sockaddr *)&group, sizeof(group))) {
-    std::cerr << "SKIP: no route to 224.0.0.224: " << strerror(errno) << std::endl;
-    return 77;
-  }
-  signal(SIGPIPE, SIG_IGN);
-  if (send(probe, "probe", 5, 0) < 0) {
-    std::cerr << "SKIP: multicast route cannot send: " << strerror(errno) << std::endl;
-    close(probe);
-    return 77;
-  }
-  close(probe);
 
   // A session process listens on the group the way OutWebRTC::setupIncomingMainSocket binds it.
   Socket::UDPConnection session;
-  uint16_t port = session.bind(0, "224.0.0.224");
+  uint16_t port = Mist::bindWebRTCSessionSocket(session, 0);
   if (!port) { return fail("the session socket could not bind to 224.0.0.224"); }
   session.allocateDestination();
 
@@ -66,6 +54,10 @@ int main() {
   if (local.sin_addr.s_addr == htonl(INADDR_ANY)) {
     return fail(std::string("the relay sits bound to the wildcard address ") + localStr + ":" +
                 std::to_string(ntohs(local.sin_port)) + ", where it collects datagrams nobody reads");
+  }
+  // The relay is host-local: whatever interface the routing table picks for 224.0.0.0/4, it sends through loopback.
+  if (local.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
+    return fail(std::string("the relay sends from ") + localStr + " instead of through the loopback interface");
   }
   sockaddr_in peer = {};
   socklen_t peerLen = sizeof(peer);

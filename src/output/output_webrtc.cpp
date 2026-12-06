@@ -1586,7 +1586,7 @@ namespace Mist{
       return;
     }
 
-    udpPort = mainSocket.bind(config->getInteger("port"), "224.0.0.224");
+    udpPort = bindWebRTCSessionSocket(mainSocket, config->getInteger("port"));
     if (!udpPort){
       WARN_MSG("Cannot bind to multicast announce address: aborting");
       return;
