@@ -82,7 +82,7 @@ namespace TS{
                         uint64_t timeStamp, int64_t timeOffset, uint64_t bPos, bool alignment);
     std::set<size_t> getActiveTracks(bool mediaOnly = false);
     uint64_t getLastMs(size_t tid) const;
-    uint64_t newestAddedMs() const;
+    uint64_t newestAddedMs(size_t tid) const;
 
     void setRawDataParser(rawDataType parser);
     /// Names the process output this stream carries (a rendition), so its tracks are registered

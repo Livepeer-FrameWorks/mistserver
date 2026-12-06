@@ -1,10 +1,12 @@
 #pragma once
 
 #include <mist/dtsc.h>
+#include <mist/process_stream_state.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -232,6 +234,15 @@ namespace Mist {
     return lead;
   }
 
+  /// Where one holding reader is on one track, and how far the source leads it there.
+  struct HoldingReaderTrack {
+      uint64_t readerMs;
+      uint64_t leadMs;
+  };
+
+  /// The tracks of each holding reader (by reader), with where the reader is on them.
+  typedef std::map<uint64_t, std::map<size_t, HoldingReaderTrack>> HoldingReaderTracks;
+
   /// How far the source leads the slowest holding reader (see recorderLeadMs
   /// for how one reader's tracks combine). targetDurationMs receives the
   /// largest target duration among the held tracks (the biggest fragment,
@@ -241,9 +252,12 @@ namespace Mist {
   /// read all of it, which says nothing about how far behind it is: a track that
   /// gets data only now and then (the metadata track of an RTMP push) has none
   /// ahead of a recorder that lags far behind on video. Such a record is skipped.
+  /// readers, when given, receives every loaded track of each reader, skipped ones included.
   inline uint64_t holdingReadersLeadMs(const DTSC::Meta & M, const std::vector<BufferHoldTracker::Position> & positions,
-                                       const std::set<size_t> & processTracks, uint64_t & targetDurationMs) {
+                                       const std::set<size_t> & processTracks, uint64_t & targetDurationMs,
+                                       HoldingReaderTracks *readers = 0) {
     targetDurationMs = 0;
+    if (readers) { readers->clear(); }
     std::map<uint64_t, std::map<size_t, uint64_t>> recorders;
     for (const BufferHoldTracker::Position & p : positions) {
       // A recorder can select a track that is valid in the shared track list before this process
@@ -262,6 +276,10 @@ namespace Mist {
         }
       }
       uint64_t trackLead = lastMs > readerMs ? lastMs - readerMs : 0;
+      if (readers) {
+        std::map<size_t, HoldingReaderTrack> & tracks = (*readers)[p.reader];
+        if (!tracks.count(p.track) || readerMs < tracks[p.track].readerMs) { tracks[p.track] = {readerMs, trackLead}; }
+      }
       if (!trackLead && !processTracks.count(p.track)) { continue; }
       if (!BufferHoldTracker::atLivePoint(p.keyNum)) {
         uint64_t target = (M.biggestFragment(p.track) / 1000 + 1) * 1000;
@@ -278,6 +296,48 @@ namespace Mist {
     return lead;
   }
 
+  /// The holds the writers of the feed stop at (see FeedHolds): each holding reader with each of
+  /// its loaded tracks, at most capacity tracks in all. The page has room for the tracks of the
+  /// usual readers of a stream; when it is full, only whole readers are published, the ones the
+  /// source leads furthest first, as a reader with a track left out would stop a writer where
+  /// the buffer does not pause the feed. A track the reader has no data ahead on is published too,
+  /// so a writer counts it as soon as it adds data to it, instead of from the next scan on.
+  inline FeedHolds feedHolds(const HoldingReaderTracks & readers, const std::set<size_t> & processTracks,
+                             uint64_t thresholdMs, size_t capacity) {
+    FeedHolds holds;
+    if (!thresholdMs) { return holds; }
+    holds.thresholdMs = thresholdMs;
+    std::vector<std::pair<uint64_t, uint64_t>> byLead; // lead, reader
+    for (HoldingReaderTracks::const_iterator it = readers.begin(); it != readers.end(); ++it) {
+      std::map<size_t, uint64_t> counted;
+      for (std::map<size_t, HoldingReaderTrack>::const_iterator t = it->second.begin(); t != it->second.end(); ++t) {
+        if (t->second.leadMs || processTracks.count(t->first)) { counted[t->first] = t->second.leadMs; }
+      }
+      byLead.push_back(std::make_pair(recorderLeadMs(counted), it->first));
+    }
+    std::sort(byLead.begin(), byLead.end(), std::greater<std::pair<uint64_t, uint64_t>>());
+    uint8_t reader = 0;
+    for (const std::pair<uint64_t, uint64_t> & r : byLead) {
+      if (reader > 15) { break; }
+      const std::map<size_t, HoldingReaderTrack> & tracks = readers.at(r.second);
+      if (tracks.empty() || holds.tracks.size() + tracks.size() > capacity) { continue; }
+      std::vector<FeedHoldTrack> group;
+      for (std::map<size_t, HoldingReaderTrack>::const_iterator t = tracks.begin(); t != tracks.end(); ++t) {
+        FeedHoldTrack hold = {reader, processTracks.count(t->first) > 0, t->first, t->second.readerMs};
+        uint64_t entry;
+        if (!FeedHolds::pack(hold, entry)) {
+          group.clear();
+          break;
+        }
+        group.push_back(hold);
+      }
+      if (group.empty()) { continue; }
+      holds.tracks.insert(holds.tracks.end(), group.begin(), group.end());
+      ++reader;
+    }
+    return holds;
+  }
+
   /// The buffer may evict its first key only while every holding reader is
   /// already past it.
   inline bool keyRemovalAllowed(uint64_t firstKey, bool held, uint64_t minHeldKey) {
@@ -290,15 +350,6 @@ namespace Mist {
   inline uint64_t consumerHoldThreshold(uint64_t bufferTimeMs, uint64_t targetDurationMs) {
     if (bufferTimeMs <= 4 * targetDurationMs) { return bufferTimeMs / 2; }
     return bufferTimeMs - 2 * targetDurationMs;
-  }
-
-  /// Source time at which the writers of the feed stop reading their source: where the slowest
-  /// holding reader, sourceMs - leadMs, lags the feed by thresholdMs. A writer that stops there
-  /// leads that reader by the threshold, as the pause does, whatever its sender has queued for it.
-  /// Zero, no limit, when nothing holds the feed.
-  inline uint64_t feedLimitMs(uint64_t sourceMs, uint64_t leadMs, uint64_t thresholdMs) {
-    if (!thresholdMs) { return 0; }
-    return (sourceMs > leadMs ? sourceMs - leadMs : 0) + thresholdMs;
   }
 
   /// Hysteresis on the feed lead over the slowest holding reader: hold at the

@@ -1316,21 +1316,11 @@ namespace Mist{
     if (!streamStatus || streamStatus.len < 16) { return; }
     streamStatus.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET] = processControlledRealtime &&
       (!processOverrideResolved || consumerLag.held() || processingAdmissionPending(processOverride));
-    if (streamStatus.len >= STRMSTATE_PROCESS_FEED_LIMIT_OFFSET + sizeof(uint64_t)) {
-      const uint64_t limit = processControlledRealtime ? feedLimit : 0;
-      memcpy(streamStatus.mapped + STRMSTATE_PROCESS_FEED_LIMIT_OFFSET, &limit, sizeof(limit));
-    }
-  }
-
-  /// How far the source leads the slowest holding reader (see holdingReadersLeadMs).
-  uint64_t InputBuffer::holdingReaderLeadMs(uint64_t & targetDurationMs) const {
-    std::set<size_t> processTracks;
-    for (const auto & producer : processTrackProducers) { processTracks.insert(producer.first); }
-    return holdingReadersLeadMs(M, bufferHolds.positions(), processTracks, targetDurationMs);
+    (processControlledRealtime ? feedStops : FeedHolds()).write(streamStatus.mapped, streamStatus.len);
   }
 
   /// Ends the scan of the holding readers and pauses or resumes the feed of a processing stream
-  /// for the slowest of them.
+  /// for the slowest of them, and publishes where its writers stop (see FeedHolds).
   void InputBuffer::updateBufferHolds() {
     const uint64_t now = Util::bootMS();
     for (const size_t track : bufferHolds.observedTracks()) {
@@ -1344,16 +1334,17 @@ namespace Mist{
     bufferHolds.endScan(now);
     if (!processControlledRealtime) {
       consumerLag.reset();
-      feedLimit = 0;
+      feedStops = FeedHolds();
       return;
     }
+    std::set<size_t> processTracks;
+    for (const auto & producer : processTrackProducers) { processTracks.insert(producer.first); }
     uint64_t targetDurationMs = 0;
-    uint64_t lead = holdingReaderLeadMs(targetDurationMs);
+    HoldingReaderTracks readers;
+    uint64_t lead = holdingReadersLeadMs(M, bufferHolds.positions(), processTracks, targetDurationMs, &readers);
     bool wasHeld = consumerLag.held();
     uint64_t threshold = bufferHolds.heldTracks().size() ? consumerHoldThreshold(bufferTime, targetDurationMs) : 0;
-    uint64_t sourceMs = 0;
-    for (const size_t track : M.getValidTracks()) { sourceMs = std::max(sourceMs, M.getLastms(track)); }
-    feedLimit = feedLimitMs(sourceMs, lead, threshold);
+    feedStops = feedHolds(readers, processTracks, threshold, STRMSTATE_PROCESS_FEED_HOLDS_COUNT);
     if (consumerLag.update(lead, threshold) != wasHeld) {
       INFO_MSG("Processing feed %s: source leads the slowest reader by %" PRIu64 "ms (hold at %" PRIu64 "ms)",
                wasHeld ? "resumed" : "paused", lead, threshold);

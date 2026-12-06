@@ -327,12 +327,11 @@ namespace TS{
     last = timeStamp;
   }
 
-  /// The time of the newest PES any track was given through add(), parsed or not; 0 before any.
-  uint64_t Stream::newestAddedMs() const {
+  /// The time of the newest PES of a track given through add(), parsed or not; 0 before any.
+  uint64_t Stream::newestAddedMs(size_t tid) const {
     std::lock_guard<std::recursive_mutex> guard(tMutex);
-    uint64_t newest = 0;
-    for (const auto & it : addedMs) { newest = std::max(newest, it.second); }
-    return newest;
+    const auto it = addedMs.find(tid);
+    return it == addedMs.end() ? 0 : it->second;
   }
 
   bool Stream::isDataTrack(size_t tid) const{

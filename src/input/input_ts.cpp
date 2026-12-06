@@ -637,15 +637,16 @@ namespace Mist{
 
   /// The track threads parse and buffer what the main loop read only on their next pass, up to
   /// 100 ms later, so at the speed a pipe writer catches up at the buffered time trails the read one
-  /// by seconds. While the threads still have a whole PES to buffer, the newest PES the main loop
-  /// read counts, shifted as the threads shift its packets. Once they buffered all they can, only
-  /// what they buffered counts: a timestamp jump they have yet to compensate cannot hold the input
-  /// while they wait for the next PES to complete the jumped one.
-  bool InputTS::sourceReachedFeedLimit(const std::set<size_t> & tracks, uint64_t limitMs) {
-    if (Input::sourceReachedFeedLimit(tracks, limitMs)) { return true; }
-    if (!liveStream.hasPacket()) { return false; }
-    const int64_t readMs = (int64_t)liveStream.newestAddedMs() + timeStampOffset;
-    return readMs > 0 && (uint64_t)readMs >= limitMs;
+  /// by seconds. While the thread of a track still has a whole PES to buffer, the newest PES the
+  /// main loop read for it counts, shifted as the threads shift its packets. Once it buffered all
+  /// it can, only what it buffered counts: a timestamp jump it has yet to compensate cannot hold
+  /// the input while it waits for the next PES to complete the jumped one.
+  uint64_t InputTS::feedTrackReadMs(size_t track) {
+    const uint64_t bufferedMs = Input::feedTrackReadMs(track);
+    const size_t tid = M.getID(track);
+    if (!liveStream.hasPacket(tid)) { return bufferedMs; }
+    const int64_t readMs = (int64_t)liveStream.newestAddedMs(tid) + timeStampOffset;
+    return readMs > 0 && (uint64_t)readMs > bufferedMs ? (uint64_t)readMs : bufferedMs;
   }
 
   void InputTS::streamMainLoop(){

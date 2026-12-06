@@ -4081,24 +4081,28 @@ namespace Mist{
   /// threshold, as for a realtime file input; a push that kept reading would grow the buffer until
   /// it refuses frames. Process sinks are left out: their output is what the feed may wait for.
   /// Before any of its tracks is valid the push reads on, since processes start only once tracks are.
-  /// A push also stops at the feed limit the buffer published: a sender with a backlog, such as
-  /// what its socket buffers held through a pause, sends it at once, and the buffer notices the
-  /// lead it makes only on its next scan of its readers.
+  /// A push also stops where the buffer would pause the feed (FeedHolds): a sender with a backlog,
+  /// such as what its socket buffers held through a pause, sends it at once, and the buffer
+  /// notices the lead it makes only on its next scan of its readers.
   bool Output::pushHeldByFeedPause() {
     if (!isPushing() || Util::Config::binaryType.load(std::memory_order_relaxed) != Util::OUTPUT) { return false; }
     const bool paused = processingFeedPaused();
     if (!paused) { pushFeedPauseLogged = false; }
     bool anyValid = false;
-    uint64_t pushMs = 0;
     for (const auto & sel : userSelect) {
-      if (!M.trackValid(sel.first)) { continue; }
-      anyValid = true;
-      pushMs = std::max(pushMs, M.getLastms(sel.first));
+      if (M.trackValid(sel.first)) { anyValid = true; }
     }
     if (!anyValid) { return false; }
     if (!paused) {
-      const uint64_t limitMs = Util::processingFeedLimitMs(streamName);
-      return limitMs && pushMs >= limitMs && pushBackpressure();
+      const IPC::sharedPage & statePage = Util::streamStatePage(streamName);
+      FeedHolds holds;
+      if (!holds.read(statePage.mapped, statePage.len)) { return false; }
+      const bool reached = holds.reached([&](size_t track, uint64_t & ms) {
+        if (!M.trackLoaded(track) || !M.trackValid(track)) { return false; }
+        ms = M.getLastms(track);
+        return true;
+      });
+      return reached && pushBackpressure();
     }
     if (pushBackpressure()) { return true; }
     if (!pushFeedPauseLogged) {

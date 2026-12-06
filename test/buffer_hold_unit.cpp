@@ -22,6 +22,21 @@ namespace {
     return 1;
   }
 
+  /// Whether a writer whose stream has these newest track times stops at the holds.
+  bool stops(const Mist::FeedHolds & holds, const std::map<size_t, uint64_t> & trackMs) {
+    return holds.reached([&](size_t track, uint64_t & ms) {
+      std::map<size_t, uint64_t>::const_iterator it = trackMs.find(track);
+      if (it == trackMs.end()) { return false; }
+      ms = it->second;
+      return true;
+    });
+  }
+
+  Mist::FeedHoldTrack hold(uint8_t reader, size_t track, uint64_t readerMs, bool process = false) {
+    Mist::FeedHoldTrack t = {reader, process, track, readerMs};
+    return t;
+  }
+
   void scan(Mist::BufferHoldTracker & t, size_t user, size_t track, uint64_t keyNum, uint64_t now) {
     t.beginScan();
     t.observe(user, 100 + user, track, keyNum, now);
@@ -252,17 +267,114 @@ int main() {
   lag.update(50000, 44000);
   if (lag.update(50000, 0)) { return fail("without holding readers there is nothing to wait for"); }
 
-  // Feed limit: a writer stops where the slowest reader lags it by the threshold, which is where
-  // the lead reaches the threshold and the hold starts.
-  if (feedLimitMs(60000, 10000, 44000) != 94000) { return fail("the limit is the reader position plus the threshold"); }
+  // Feed holds: a writer stops where the buffer pauses the feed, once the source leads a holding
+  // reader by the threshold on every track of it that counts.
   {
-    ConsumerLagHold atLimit;
-    const uint64_t sourceMs = 60000, readerMs = 50000, limit = feedLimitMs(sourceMs, sourceMs - readerMs, 44000);
-    if (atLimit.update(limit - 1 - readerMs, 44000)) { return fail("a writer short of the limit must not be held"); }
-    if (!atLimit.update(limit - readerMs, 44000)) { return fail("a writer at the limit must be where the feed holds"); }
+    const size_t video = 0, audio = 1, rendition = 2;
+    FeedHolds holds;
+    holds.thresholdMs = 44000;
+    holds.tracks.push_back(hold(0, video, 24000));
+    holds.tracks.push_back(hold(0, audio, 24000));
+    std::map<size_t, uint64_t> ms;
+    // A sender of a file track by track: its video reached the end of the file, far past the hold,
+    // while its audio trails by tens of seconds. The reader needs that audio, so the writer reads
+    // on until the audio reaches the hold too, and no further.
+    ms[video] = 120000;
+    ms[audio] = 63000;
+    if (stops(holds, ms)) { return fail("a writer whose trailing track is short of the hold must read on"); }
+    ms[audio] = 67999;
+    if (stops(holds, ms)) { return fail("a trailing track 1 ms short of the hold must not stop the writer"); }
+    ms[audio] = 68000;
+    if (!stops(holds, ms)) { return fail("a writer whose trailing track reached the hold must stop"); }
+    // An interleaved sender stops as its tracks reach the hold together.
+    ms[video] = 67999;
+    if (stops(holds, ms)) { return fail("a leading track short of the hold must not stop the writer"); }
+    // A track the reader has no data ahead on (it ended before the reader got there, or gets data
+    // only now and then) does not count, so it cannot leave the writer unlimited.
+    ms[video] = 68000;
+    ms[audio] = 20000;
+    if (!stops(holds, ms)) { return fail("an ended track must not keep the writer from the hold"); }
+    ms[audio] = 24000;
+    if (!stops(holds, ms)) { return fail("a track the reader read all of must not keep the writer from the hold"); }
+    ms[video] = 67999;
+    if (stops(holds, ms)) { return fail("an ended track must not stop the writer short of the hold"); }
+    // Nor does a track the writer does not know.
+    ms.erase(audio);
+    ms[video] = 68000;
+    if (!stops(holds, ms)) { return fail("a track the writer does not know must not keep it from the hold"); }
+    // A reader waiting at the live point of a process output waits on its producer, which needs the
+    // feed; one the producer is ahead on by the threshold too lags on all of it.
+    holds.tracks.push_back(hold(0, rendition, 60000, true));
+    ms[rendition] = 60000;
+    if (stops(holds, ms)) { return fail("a reader waiting on a producer must not stop the writer"); }
+    ms.erase(rendition);
+    if (stops(holds, ms)) { return fail("a reader waiting on a producer the writer does not know must not stop it"); }
+    ms[rendition] = 104000;
+    if (!stops(holds, ms)) {
+      return fail("a reader the source leads by the threshold on every track stops the writer");
+    }
+    // Each reader counts on its own: one that reads only video stops the writer at its own hold.
+    holds.tracks.push_back(hold(1, video, 30000));
+    ms[rendition] = 60000;
+    ms[video] = 73999;
+    if (stops(holds, ms)) { return fail("no reader is at its hold yet"); }
+    ms[video] = 74000;
+    if (!stops(holds, ms)) { return fail("a reader at its hold stops the writer whatever the other readers"); }
+    holds.thresholdMs = 0;
+    if (stops(holds, ms)) { return fail("without holding readers nothing stops the writer"); }
+
+    // The holds travel through the state page; a page too short to carry them holds nothing.
+    holds.thresholdMs = 44000;
+    std::vector<char> page(STRMSTATE_PAGE_LEN, 0x55);
+    if (!holds.write(page.data(), page.size())) { return fail("the holds must fit the state page"); }
+    FeedHolds read;
+    if (!read.read(page.data(), page.size()) || read.thresholdMs != 44000 || read.tracks.size() != holds.tracks.size()) {
+      return fail("the holds must read back from the state page");
+    }
+    for (size_t i = 0; i < holds.tracks.size(); ++i) {
+      const FeedHoldTrack & a = holds.tracks[i];
+      const FeedHoldTrack & b = read.tracks[i];
+      if (a.reader != b.reader || a.process != b.process || a.track != b.track || a.readerMs != b.readerMs) {
+        return fail("a hold must read back as written");
+      }
+    }
+    if (read.read(page.data(), STRMSTATE_PROCESS_FEED_HOLDS_OFFSET) || read.thresholdMs || !read.tracks.empty()) {
+      return fail("a page too short for the holds must hold nothing");
+    }
+    // A shorter table clears what a longer one left behind.
+    FeedHolds one;
+    one.thresholdMs = 44000;
+    one.tracks.push_back(hold(0, video, 1000));
+    one.write(page.data(), page.size());
+    if (!read.read(page.data(), page.size()) || read.tracks.size() != 1) {
+      return fail("a table must not keep the entries of a longer one");
+    }
+
+    // The buffer publishes every reader with all its tracks, those it has no data ahead on too,
+    // the reader the source leads furthest first, and only whole readers that fit.
+    HoldingReaderTracks readers;
+    readers[500][video] = {30000, 20000};
+    readers[500][audio] = {30000, 0}; // read all of it
+    readers[600][video] = {10000, 40000};
+    readers[600][audio] = {10000, 35000};
+    readers[700][video] = {5000, 45000};
+    readers[700][rendition] = {20000, 0}; // waits on the producer
+    std::set<size_t> processTracks;
+    processTracks.insert(rendition);
+    FeedHolds published = feedHolds(readers, processTracks, 44000, 8);
+    if (published.thresholdMs != 44000 || published.tracks.size() != 6) {
+      return fail("every reader that fits must be published with all its tracks");
+    }
+    if (published.tracks[0].readerMs != 10000 || published.tracks[2].readerMs != 30000 ||
+        published.tracks[5].track != rendition || !published.tracks[5].process || published.tracks[5].reader != 2) {
+      return fail("readers must be published furthest behind first, waiting ones last");
+    }
+    published = feedHolds(readers, processTracks, 44000, 3);
+    if (published.tracks.size() != 2 || published.tracks[0].readerMs != 10000 || published.tracks[1].readerMs != 10000) {
+      return fail("a reader that does not fit as a whole must be left out");
+    }
+    if (!feedHolds(readers, processTracks, 0, 8).tracks.empty()) { return fail("nothing holds without a threshold"); }
   }
-  if (feedLimitMs(5000, 9000, 44000) != 44000) { return fail("a lead past the source time must not wrap the limit"); }
-  if (feedLimitMs(60000, 10000, 0)) { return fail("without holding readers there is no feed limit"); }
 
   // The unconstrained ramp stops once the feed leads the recorder by the
   // threshold: simulate one-second ticks where the recorder writes at 4x and
@@ -346,10 +458,16 @@ int main() {
     positions.push_back({7, video, 3}); // read up to 6 s
     positions.push_back({7, metadata, (uint64_t)std::string::npos});
     uint64_t targetDurationMs = 0;
-    const uint64_t lead = holdingReadersLeadMs(meta, positions, std::set<size_t>(), targetDurationMs);
+    HoldingReaderTracks readers;
+    const uint64_t lead = holdingReadersLeadMs(meta, positions, std::set<size_t>(), targetDurationMs, &readers);
     if (lead != 54000) {
       fprintf(stderr, "lead %" PRIu64 "\n", lead);
       return fail("a recorder at the live point of a sparse source track still lags by its video");
+    }
+    // The writers learn of both tracks, the one the recorder read all of too.
+    if (readers.size() != 1 || readers[7].size() != 2 || readers[7][video].readerMs != 6000 ||
+        readers[7][video].leadMs != 54000 || readers[7][metadata].readerMs != 0 || readers[7][metadata].leadMs != 0) {
+      return fail("the reader positions must cover every loaded track of the recorder");
     }
     std::set<size_t> processTracks;
     processTracks.insert(metadata);

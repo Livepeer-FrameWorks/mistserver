@@ -76,7 +76,6 @@ namespace Mist{
     void resolveProcessGraphOnce(const JSON::Value & procs, const std::string & decisionKey);
     void publishProcessGraph(const ProcessGraph & graph, const std::set<size_t> & readyTracks);
     void publishFeedPaused();
-    uint64_t holdingReaderLeadMs(uint64_t & targetDurationMs) const;
     void updateBufferHolds();
     // This is used for an ugly fix to prevent metadata from disappearing in some cases.
     std::map<size_t, std::string> initData;
@@ -167,7 +166,7 @@ namespace Mist{
     // nearly the whole buffer window.
     BufferHoldTracker bufferHolds;
     ConsumerLagHold consumerLag;
-    uint64_t feedLimit = 0; ///< source time the writers of the feed stop at (feedLimitMs), 0 = none
+    FeedHolds feedStops; ///< where the writers of the feed stop reading their source
     // The pids of the running processes that are not inconsequential, rebuilt every user scan.
     std::set<pid_t> consequentialProcessPids;
     // Whether each configured process (its runningProcs key) is inconsequential.
