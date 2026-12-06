@@ -178,6 +178,9 @@ test('Controller state pages with another layout are recreated', controllerstate
 dtscresumetest = executable('dtscresumetest', 'dtsc_resume_unit.cpp', header_tgts, dependencies: libmist_dep)
 dtscbitratetest = executable('dtscbitratetest', 'dtsc_bitrate_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Tracks report a bitrate before their first fragment closes', dtscbitratetest, suite: 'DTSC')
+dtscjittersourcetest = executable('dtscjittersourcetest', 'dtsc_jitter_source_clock_unit.cpp', header_tgts,
+                                  dependencies: libmist_dep)
+test('Process tracks measure jitter against their source, not its silences', dtscjittersourcetest, suite: 'DTSC')
 dtscoutputkeytest = executable('dtscoutputkeytest', 'dtsc_output_key_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Process outputs resume by output key only', dtscoutputkeytest, suite: 'DTSC')
 dtscreservedoutputtest = executable('dtscreservedoutputtest', 'dtsc_reserved_output_unit.cpp', header_tgts,
@@ -651,6 +654,9 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('A ts-exec source into a processing stream that nothing holds goes at its own pace', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'unheld'},
            suite: 'Processing', timeout: 120, is_parallel: false)
+      test('Thumbs tracks of a ts-exec source that goes silent for 25 s do not count the silence as their jitter',
+           processingpipeholdtest, args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts-silent'},
+           suite: 'Processing', timeout: 180, is_parallel: false)
       test('An h264-exec source into a processing stream waits for a slow recording and ends with every frame',
            processingpipeholdtest, args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'h264'},
            suite: 'Processing', timeout: 420, is_parallel: false)

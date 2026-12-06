@@ -3657,11 +3657,26 @@ namespace DTSC{
     lastTime = 0;
     curJitter = 0;
     x = 0;
+    fromSource = false;
+    sourceMs = 0;
+  }
+
+  /// Measures the next packet against `_sourceMs` instead of the wall clock. Measurements against
+  /// the wall clock say nothing about lateness relative to a source, so the first call starts the
+  /// measurement over.
+  void jitterTimer::setSourceClock(uint64_t _sourceMs) {
+    if (!fromSource) {
+      *this = jitterTimer();
+      fromSource = true;
+    }
+    sourceMs = _sourceMs;
   }
 
   uint64_t jitterTimer::addPack(uint64_t t){
     if (veryUglyJitterOverride){return veryUglyJitterOverride;}
-    uint64_t curMs = Util::bootMS();
+    uint64_t curMs = fromSource ? sourceMs : Util::bootMS();
+    // A source clock goes back when the source tracks are replaced; measure from there on.
+    if (x && curMs < trueTime[(x + 1) % 8]) { x = 0; }
     if (!x){
       // First call, set the whole array to this packet
       for (int i = 0; i < 8; ++i){
@@ -4100,9 +4115,10 @@ namespace DTSC{
     theJitters.clear();
   }
 
-  /// Starts the jitter measurement of one track over from its next packet (see restartJitter()).
-  void Meta::restartJitter(size_t trackIdx) {
-    theJitters.erase(trackIdx);
+  /// Measures the jitter of a track from its next packet on against `sourceMs`, the newest time of
+  /// the source its writer had available, instead of the wall clock.
+  void Meta::setJitterSourceClock(size_t trackIdx, uint64_t sourceMs) {
+    theJitters[trackIdx].setSourceClock(sourceMs);
   }
 
   /// Wipes internal structures, also marking as outdated and deleting memory structures if in

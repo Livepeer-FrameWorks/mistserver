@@ -26,6 +26,12 @@
 # its source ended, as a retried processing job does. No consequential reader is left on the
 # buffer the first source leaves playing out, so the new start must not be refused for it.
 #
+# MIST_PIPE_HOLD_MODE=ts-silent: a ts-exec: source at real time, with Thumbs attached, that goes
+# silent for 25 s mid-stream and then goes on where it stopped. The silence outlasts the input's
+# 15 s track-thread timeout. Thumbs had nothing to work on during the silence, so its tracks arrive
+# late by it: that may not count as their jitter, which would keep their readers that far from the
+# live point.
+#
 # MIST_PIPE_HOLD_MODE=ts-buffer-killed, mkv-buffer-killed: as ts and mkv, but the buffer is killed
 # with SIGKILL during the first feed pause. That leaves its stream state page behind with the pause
 # flag set, so the held input has to notice that the buffer is gone and stop.
@@ -71,7 +77,7 @@ source_speed=8
 sink_speed=1
 source_streams="-c copy"
 case "$mode" in
-  ts | unheld | ts-buffer-killed | restart)
+  ts | unheld | ts-buffer-killed | restart | ts-silent)
     input=$input_ts
     scheme=ts-exec
     muxer=mpegts
@@ -135,6 +141,7 @@ cleanup() {
     wait "$controller_pid" >/dev/null 2>&1 || true
   fi
   pkill -f "$work/source" >/dev/null 2>&1 || true
+  pkill -f "$work/half" >/dev/null 2>&1 || true
   rm -rf -- "/tmp/mist_thumbs/$stream"
   if [ "${MIST_KEEP_TEST_ARTIFACTS:-}" = "1" ]; then
     echo "preserved test artifacts in $work" >&2
@@ -185,11 +192,37 @@ source_media="$work/source.mp4"
 source_bytes=$(wc -c <"$source_media" | tr -d ' ')
 sink_rate=$(awk -v b="$source_bytes" -v d="$source_duration" -v s="$sink_speed" 'BEGIN { printf "%d", b / d * s }')
 source_url="$scheme:$ffmpeg -hide_banner -loglevel error -nostdin -readrate $source_speed -i $source_media $source_streams -f $muxer pipe:1"
+allowed_commands=$ffmpeg
+always_on=false
+process_controlled=true
+silence=25
+if [ "$mode" = "ts-silent" ]; then
+  # The source is the first and the second 20 s of the media at real time with the silence between,
+  # with the timestamps of the media throughout.
+  "$ffmpeg" -hide_banner -loglevel error -y -i "$source_media" -t 40 -c copy -f segment -segment_time 20 \
+    -segment_format mpegts "$work/half%d.ts"
+  cat >"$work/source.sh" <<EOF
+#!/bin/sh
+"$ffmpeg" -hide_banner -loglevel error -nostdin -readrate 1 -i "$work/half0.ts" -c copy -copyts -f mpegts pipe:1
+echo silent >>"$work/source.state"
+sleep $silence
+echo resumed >>"$work/source.state"
+"$ffmpeg" -hide_banner -loglevel error -nostdin -readrate 1 -i "$work/half1.ts" -c copy -copyts -f mpegts pipe:1
+echo ended >>"$work/source.state"
+EOF
+  chmod +x "$work/source.sh"
+  source_url="ts-exec:$work/source.sh"
+  allowed_commands="$work/source.sh"
+  # An input that is not always on stops after 20 s without data.
+  always_on=true
+  # A plain live stream: Thumbs goes on with the source after the silence.
+  process_controlled=false
+fi
 
 api_port=$("$python" "$(dirname "$0")/test_ports.py" 1 $$)
 config="$work/config.json"
 printf '%s\n' \
-  "{\"account\":{\"test\":{\"password\":\"098f6bcd4621d373cade4e832627b4f6\"}},\"auto_push\":null,\"bandwidth\":{\"exceptions\":[\"::1\",\"127.0.0.0/8\"]},\"config\":{\"accesslog\":\"LOG\",\"controller\":{\"interface\":\"127.0.0.1\",\"port\":$api_port,\"username\":null},\"debug\":4,\"defaultStream\":null,\"prometheus\":\"\",\"protocols\":[],\"serverid\":null,\"sessionInputMode\":15,\"sessionOutputMode\":15,\"sessionStreamInfoMode\":1,\"sessionUnspecifiedMode\":0,\"sessionViewerMode\":14,\"tknMode\":15,\"triggers\":null,\"trustedproxy\":[]},\"extwriters\":null,\"jwks\":null,\"push_settings\":{\"maxspeed\":0,\"wait\":3},\"streamkeys\":null,\"streams\":{\"$stream\":{\"name\":\"$stream\",\"source\":\"$source_url\",\"process_controlled_realtime\":true,\"processes\":[{\"process\":\"Thumbs\",\"track_select\":\"video=H264\",\"inconsequential\":true,\"thumb_width\":80,\"thumb_height\":80,\"grid_cols\":3,\"grid_rows\":2,\"jpeg_quality\":80,\"interval\":2000,\"restart_type\":\"fixed\"}]}},\"variables\":null}" \
+  "{\"account\":{\"test\":{\"password\":\"098f6bcd4621d373cade4e832627b4f6\"}},\"auto_push\":null,\"bandwidth\":{\"exceptions\":[\"::1\",\"127.0.0.0/8\"]},\"config\":{\"accesslog\":\"LOG\",\"controller\":{\"interface\":\"127.0.0.1\",\"port\":$api_port,\"username\":null},\"debug\":4,\"defaultStream\":null,\"prometheus\":\"\",\"protocols\":[],\"serverid\":null,\"sessionInputMode\":15,\"sessionOutputMode\":15,\"sessionStreamInfoMode\":1,\"sessionUnspecifiedMode\":0,\"sessionViewerMode\":14,\"tknMode\":15,\"triggers\":null,\"trustedproxy\":[]},\"extwriters\":null,\"jwks\":null,\"push_settings\":{\"maxspeed\":0,\"wait\":3},\"streamkeys\":null,\"streams\":{\"$stream\":{\"name\":\"$stream\",\"source\":\"$source_url\",\"always_on\":$always_on,\"process_controlled_realtime\":$process_controlled,\"processes\":[{\"process\":\"Thumbs\",\"track_select\":\"video=H264\",\"inconsequential\":true,\"thumb_width\":80,\"thumb_height\":80,\"grid_cols\":3,\"grid_rows\":2,\"jpeg_quality\":80,\"interval\":2000,\"restart_type\":\"fixed\"}]}},\"variables\":null}" \
   >"$config"
 
 UDP_API=udp://127.0.0.1:0 TMP="$ipc_root" MIST_CONTROL=1 "$controller" -c "$config" -C r -L "$work/controller.log" &
@@ -198,12 +231,60 @@ wait_for 30 "the test controller" "$work/controller.log" 'Controller started'
 
 # The source command comes from configuration, so only a program MIST_ALLOWED_COMMANDS names runs.
 source_started=$(date +%s)
-TMP="$ipc_root" MIST_CONTROL=1 MIST_ALLOWED_COMMANDS="$ffmpeg" "$input" --debug 4 -s "$stream" "$source_url" \
+TMP="$ipc_root" MIST_CONTROL=1 MIST_ALLOWED_COMMANDS="$allowed_commands" "$input" --debug 4 -s "$stream" "$source_url" \
   >"$work/input.log" 2>&1 &
 input_pid=$!
 # The buffer starts its processes once the source's tracks are valid. A recorder started before
 # the buffer is up would start the configured source a second time.
 wait_for 30 "the stream buffer to start its processes" "$work/input.log" 'Processing rate changed'
+
+# Samples the keep-away (measured jitter) of every track twice a second: "index type codec source ms".
+start_keepaway_sampler() {
+  while :; do
+    TMP="$ipc_root" "$keepaway_probe" "$stream" >>"$work/keepaway.txt" 2>/dev/null || true
+    sleep 0.5
+  done &
+  sampler_pid=$!
+}
+
+# highest_keepaway <derived|source>: the highest keep-away sampled on a track a process derived from
+# another, or on a source track.
+highest_keepaway() {
+  awk -v want="$1" '($4 != "-") == (want == "derived") && $5 > max { max = $5 } END { print max + 0 }' \
+    "$work/keepaway.txt" 2>/dev/null || echo 0
+}
+
+if [ "$mode" = "ts-silent" ]; then
+  start_keepaway_sampler
+  wait_for 60 "the source to go silent" "$work/source.state" silent
+  sprites_before=$(grep -c 'Buffered sprite sheet' "$work/input.log" || true)
+  wait_for $((silence + 10)) "the source to resume" "$work/source.state" resumed
+  wait_for 60 "the source to end" "$work/source.state" ended
+  # Thumbs writes every 2 s of source; the last sprite of the source takes up to that long.
+  sleep 3
+  kill -TERM "$sampler_pid" >/dev/null 2>&1 || true
+  wait "$sampler_pid" >/dev/null 2>&1 || true
+  sampler_pid=
+  sprites_after=$(grep -c 'Buffered sprite sheet' "$work/input.log" || true)
+  thumbs_keepaway=$(highest_keepaway derived)
+  source_keepaway=$(highest_keepaway source)
+  echo "after ${silence}s of silence: Thumbs tracks' highest keep-away ${thumbs_keepaway}ms, source tracks'" \
+    "${source_keepaway}ms; Thumbs wrote $((sprites_after - sprites_before)) sprite sheets after the silence began" >&2
+  if ! grep -q 'thread timeout' "$work/input.log"; then
+    echo "the silence did not outlast the input's track-thread timeout" >&2
+    exit 1
+  fi
+  if [ "$sprites_after" -le "$sprites_before" ]; then
+    echo "Thumbs wrote nothing after the silence" >&2
+    exit 1
+  fi
+  if [ "$thumbs_keepaway" -ge 5000 ]; then
+    echo "the source's silence counted as jitter of the Thumbs tracks (keep-away up to ${thumbs_keepaway}ms)" >&2
+    exit 1
+  fi
+  echo "Thumbs tracks stayed within ${thumbs_keepaway}ms of the live point through ${silence}s of source silence"
+  exit 0
+fi
 
 case "$mode" in
   unheld | h264-unheld | restart) unheld=1 ;;
@@ -292,12 +373,7 @@ case "$mode" in
     ;;
 esac
 
-# Samples the keep-away (measured jitter) of every track twice a second: "index type codec source ms".
-while :; do
-  TMP="$ipc_root" "$keepaway_probe" "$stream" >>"$work/keepaway.txt" 2>/dev/null || true
-  sleep 0.5
-done &
-sampler_pid=$!
+start_keepaway_sampler
 
 # A source that ends is read to its end within the recording's own time limit.
 wait_input_exit "$recording_timeout" "the $scheme input still runs ${recording_timeout}s after it started"
@@ -309,7 +385,7 @@ recorder_pid=
 kill -TERM "$sampler_pid" >/dev/null 2>&1 || true
 wait "$sampler_pid" >/dev/null 2>&1 || true
 sampler_pid=
-thumbs_keepaway=$(awk '$4 != "-" && $5 > max { max = $5 } END { print max + 0 }' "$work/keepaway.txt" 2>/dev/null || echo 0)
+thumbs_keepaway=$(highest_keepaway derived)
 # Every pause lasts longer than 5 s, so a jitter that large on a Thumbs track is a pause.
 thumbs_jitter_raised=$(sed -n 's/.*MistProcThumbs.*Jitter increased from [0-9]* to \([0-9]*\) ms.*/\1/p' "$work/input.log" |
   awk '$1 >= 5000 { n++ } END { print n + 0 }')

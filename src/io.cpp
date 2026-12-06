@@ -13,8 +13,10 @@
 #include <mist/stream.h>
 #include <mist/timing.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
+#include <mutex>
 #include <signal.h>
 #include <sstream>
 #ifdef __linux__
@@ -25,6 +27,10 @@
 namespace Mist{
 
   static Comms::Users uList;
+
+  /// In a process: what each of its readers reads, see publishProcessSource().
+  static std::mutex processSourcesMutex;
+  static std::map<const InOutBase *, InOutBase::ReadTracks> processSources;
 
   InOutBase::InOutBase() : M(meta){
     mainSelTrackCache = INVALID_TRACK_ID;
@@ -421,7 +427,7 @@ namespace Mist{
     if (packTrack == INVALID_TRACK_ID){return;}
 
     if (Util::Config::binaryType.load(std::memory_order_relaxed) == Util::PROCESS) {
-      restartJitterAfterFeedPause(packTrack, aMeta);
+      measureJitterAgainstSource(packTrack, aMeta);
     }
 
     if (aMeta.hasEmbeddedFrames(packTrack)){
@@ -671,22 +677,62 @@ namespace Mist{
     }
   }
 
-  /// A process writes what it made from the stream it reads. While the buffer paused the feed of
-  /// that stream, the process had nothing new to work on, so the packets it writes after a pause
-  /// arrive late by it: that is no jitter of its tracks and must not push their readers away from
-  /// the live point. The jitter measurement of a track restarts with its first packet after a
-  /// pause: when the feed was paused at its previous packet, or paused since then.
-  void InOutBase::restartJitterAfterFeedPause(uint32_t packTrack, DTSC::Meta & aMeta) {
-    const IPC::sharedPage & state = Util::streamStatePage(streamName);
-    if (!state || state.len < STRMSTATE_PROCESS_FEED_PAUSES_OFFSET + sizeof(uint32_t)) { return; }
-    FeedPauseSeen now;
-    memcpy(&now.pauses, state.mapped + STRMSTATE_PROCESS_FEED_PAUSES_OFFSET, sizeof(now.pauses));
-    now.paused = state.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET];
-    const auto seen = feedPausesSeen.find(packTrack);
-    if (seen != feedPausesSeen.end() && (seen->second.paused || seen->second.pauses != now.pauses)) {
-      aMeta.restartJitter(packTrack);
+  /// In a process: called by a reader of the process to record which tracks of which stream it
+  /// reads, for measureJitterAgainstSource().
+  void InOutBase::publishProcessSource() {
+    std::set<size_t> tracks;
+    for (const auto & it : userSelect) {
+      if (it.first != INVALID_TRACK_ID) { tracks.insert(it.first); }
     }
-    feedPausesSeen[packTrack] = now;
+    if (tracks == publishedSource.tracks && streamName == publishedSource.stream) { return; }
+    publishedSource.stream = streamName;
+    publishedSource.tracks = tracks;
+    std::lock_guard<std::mutex> guard(processSourcesMutex);
+    processSources[this] = publishedSource;
+  }
+
+  /// A process writes what it makes from the tracks it reads, so its tracks can only be as late as
+  /// its source made them. A source that went silent, or whose feed the buffer paused, leaves the
+  /// process nothing to work on: what it writes next arrives late by that gap, which is lateness
+  /// of the source (measured on the source tracks) and no jitter of the tracks of the process.
+  /// Their jitter is therefore measured against the newest source time the process had available
+  /// instead of the wall clock. A live source advances at real time, so the delay of the
+  /// processing itself and its variation still count.
+  void InOutBase::measureJitterAgainstSource(uint32_t packTrack, DTSC::Meta & aMeta) {
+    std::map<const InOutBase *, ReadTracks> sources;
+    {
+      std::lock_guard<std::mutex> guard(processSourcesMutex);
+      sources = processSources;
+    }
+    bool known = false;
+    uint64_t newestMs = 0;
+    for (const auto & source : sources) {
+      if (source.first == this) { continue; }
+      DTSC::Meta *srcMeta = &aMeta;
+      if (source.second.stream != aMeta.getStreamName()) {
+        srcMeta = &sourceMetas[source.second.stream];
+        if (*srcMeta) {
+          srcMeta->reloadReplacedPagesIfNeeded();
+        } else {
+          srcMeta->reInit(source.second.stream, false);
+        }
+        if (!*srcMeta) { continue; }
+      }
+      const std::set<size_t> valid = srcMeta->getValidTracks();
+      for (const size_t track : source.second.tracks) {
+        if (track == packTrack || !valid.count(track)) { continue; }
+        known = true;
+        newestMs = std::max(newestMs, srcMeta->getLastms(track));
+      }
+    }
+    // Without a reader the process gets nothing new: the clock stays where the source last was.
+    if (known) { aMeta.setJitterSourceClock(packTrack, newestMs); }
+  }
+
+  InOutBase::~InOutBase() {
+    if (publishedSource.stream.empty()) { return; }
+    std::lock_guard<std::mutex> guard(processSourcesMutex);
+    processSources.erase(this);
   }
 
   ///Handles updating track metadata from a new keyframe, if applicable

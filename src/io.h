@@ -8,12 +8,20 @@
 #include <mist/shared_memory.h>
 
 #include <map>
+#include <set>
 
 namespace Mist{
   ///\brief Class containing all basic input and output functions.
   class InOutBase{
   public:
     InOutBase();
+    ~InOutBase();
+
+    /// The tracks of a stream that a reader in a process reads.
+    struct ReadTracks {
+        std::string stream;
+        std::set<size_t> tracks;
+    };
 
     bool isBuffered(size_t idx, uint32_t keyNum, DTSC::Meta & aMeta);
     uint32_t bufferedOnPage(size_t idx, uint32_t keyNum, DTSC::Meta & aMeta);
@@ -44,12 +52,11 @@ namespace Mist{
     /// data loss is visible without flooding the log per packet.
     bool shouldLogPacketDrop(uint32_t packTrack);
     void markFrameRefused(uint8_t reason);
-    void restartJitterAfterFeedPause(uint32_t packTrack, DTSC::Meta & aMeta);
-    struct FeedPauseSeen {
-        uint32_t pauses = 0; ///< feed pauses the buffer counted
-        bool paused = false; ///< whether the feed was paused
-    };
-    std::map<uint32_t, FeedPauseSeen> feedPausesSeen; ///< per written track: the feed at its last packet
+    void publishProcessSource();
+    void measureJitterAgainstSource(uint32_t packTrack, DTSC::Meta & aMeta);
+    ReadTracks publishedSource; ///< what this reader in a process last published as its source
+    /// The streams other than its own that the readers of this process read, for its writer.
+    std::map<std::string, DTSC::Meta> sourceMetas;
     uint8_t backLivePage(uint32_t packTrack, IPC::sharedPage & page, uint64_t pageSize, uint64_t begin, uint64_t end, bool isKeyframe);
     PacketDropLogLimiter packetDropLogLimiter;
     bool standAlone;

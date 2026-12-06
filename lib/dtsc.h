@@ -391,7 +391,10 @@ namespace DTSC{
     uint64_t peaks[8]; ///< Highest jitter observed in each time window
     uint64_t maxJitter; ///< Highest jitter ever observed by this jitterTimer
     uint64_t lastTime; ///< Last packet used for a measurement point
+    bool fromSource; ///< Whether sourceMs is the clock packets are measured against, instead of the wall clock
+    uint64_t sourceMs; ///< Newest source time the writer of the track had available
     jitterTimer();
+    void setSourceClock(uint64_t sourceMs);
     uint64_t addPack(uint64_t t);
   };
 
@@ -419,7 +422,7 @@ namespace DTSC{
 
     void clear();
     void restartJitter();
-    void restartJitter(size_t trackIdx);
+    void setJitterSourceClock(size_t trackIdx, uint64_t sourceMs);
 
     void minimalFrom(const Meta &src);
 

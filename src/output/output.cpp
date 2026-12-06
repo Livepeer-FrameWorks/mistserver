@@ -2977,6 +2977,7 @@ namespace Mist{
   /// \returns 0 if a packet was filled, suggested wait time in milliseconds otherwise
   size_t Output::prepareNext(){
     lastReadAttemptWasAtLivePoint = false;
+    if (Util::Config::binaryType.load(std::memory_order_relaxed) == Util::PROCESS) { publishProcessSource(); }
     size_t bufSize = buffer.size();
     if (!bufSize){
       thisPacket.null();

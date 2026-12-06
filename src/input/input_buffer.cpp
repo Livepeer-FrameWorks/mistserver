@@ -1314,17 +1314,8 @@ namespace Mist{
 
   void InputBuffer::publishFeedPaused() {
     if (!streamStatus || streamStatus.len < 16) { return; }
-    const bool paused = processControlledRealtime &&
+    streamStatus.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET] = processControlledRealtime &&
       (!processOverrideResolved || consumerLag.held() || processingAdmissionPending(processOverride));
-    // Processes count the pauses, as one can start and end between two packets they write.
-    if (paused && !streamStatus.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET] &&
-        streamStatus.len >= STRMSTATE_PROCESS_FEED_PAUSES_OFFSET + sizeof(uint32_t)) {
-      uint32_t pauses;
-      memcpy(&pauses, streamStatus.mapped + STRMSTATE_PROCESS_FEED_PAUSES_OFFSET, sizeof(pauses));
-      ++pauses;
-      memcpy(streamStatus.mapped + STRMSTATE_PROCESS_FEED_PAUSES_OFFSET, &pauses, sizeof(pauses));
-    }
-    streamStatus.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET] = paused;
     if (streamStatus.len >= STRMSTATE_PROCESS_FEED_LIMIT_OFFSET + sizeof(uint64_t)) {
       const uint64_t limit = processControlledRealtime ? feedLimit : 0;
       memcpy(streamStatus.mapped + STRMSTATE_PROCESS_FEED_LIMIT_OFFSET, &limit, sizeof(limit));
