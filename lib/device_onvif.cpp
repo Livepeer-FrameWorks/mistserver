@@ -3508,6 +3508,9 @@ namespace ONVIF {
       socket.reset(new Socket::UDPConnection(false, AF_INET));
       socket->data.allocate(65536);
       socket->SetDestination("239.255.255.250", 3702);
+      // Discovery is best effort on every interface: one that cannot carry multicast (a VPN tunnel, a
+      // reject route) refuses each probe, and that is logged once per interface below, not per send.
+      socket->setIgnoreSendErrors(true);
       // Set socket options before binding
       int sock = socket->getSock();
       int reuse = 1;
@@ -3562,7 +3565,11 @@ namespace ONVIF {
           }
         }
         // Send probe multiple times per interface to increase robustness (matches sync behavior)
+        const unsigned int sentBefore = socket->dataUp();
         for (int attempt = 0; attempt < 3; ++attempt) { socket->SendNow(probeMsg); }
+        if (socket->dataUp() == sentBefore) {
+          MEDIUM_MSG("ONVIF: discovery probe could not leave through %s: %s", currentIface.c_str(), strerror(errno));
+        }
       }
       return true;
     } catch (const std::exception & e) {

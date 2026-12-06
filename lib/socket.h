@@ -382,6 +382,7 @@ namespace Socket{
     bool connectDestination();
     void setBlocking(bool blocking);
     void setIgnoreSendErrors(bool ign);
+    unsigned int dataUp() const { return up; } ///< Bytes sent so far.
     void allocateDestination(bool setPktInfo = true);
     void setAddresses(void * dest, size_t destLen, void * loc, size_t locLen);
     void SetDestination(std::string hostname, uint32_t port);
