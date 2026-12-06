@@ -1801,6 +1801,15 @@ void Socket::Connection::send(const char *data, size_t len) {
     }
   }
 
+  // What a non-blocking send queued goes out first: a connection switched to blocking since then
+  // would otherwise send the new data ahead of it.
+  if (blocking && upBuffer.size()) {
+    std::string queued = upBuffer.remove(upBuffer.bytes());
+    upBuffer.clear();
+    send(queued.data(), queued.size());
+    if (!connected()) { return; }
+  }
+
   // Let's not write nothing, shall we?
   if (!len) { return; }
 

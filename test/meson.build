@@ -58,6 +58,9 @@ test('A closed connection is noticed without reading from it', socketpeerclosedt
 socketfailedsendtest = executable('socketfailedsendtest', 'socket_failed_send_unit.cpp', header_tgts,
                                   dependencies: libmist_dep)
 test('A write to a peer that is gone closes the connection and queues nothing', socketfailedsendtest, suite: 'Sockets')
+socketsendordertest = executable('socketsendordertest', 'socket_send_order_unit.cpp', header_tgts,
+                                 dependencies: [libmist_dep, dependency('threads')])
+test('Bytes a connection queued go out before a later blocking send', socketsendordertest, suite: 'Sockets')
 
 udpsendsockettest = executable('udpsendsockettest', 'udp_send_socket_unit.cpp', header_tgts,
                                dependencies: libmist_dep)
