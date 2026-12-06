@@ -167,6 +167,7 @@ namespace Mist{
     // nearly the whole buffer window.
     BufferHoldTracker bufferHolds;
     ConsumerLagHold consumerLag;
+    uint64_t feedLimit = 0; ///< source time the writers of the feed stop at (feedLimitMs), 0 = none
     // The pids of the running processes that are not inconsequential, rebuilt every user scan.
     std::set<pid_t> consequentialProcessPids;
     // Whether each configured process (its runningProcs key) is inconsequential.

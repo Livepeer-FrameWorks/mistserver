@@ -631,6 +631,19 @@ namespace Mist{
     return (udpCon.getSock() != -1);
   }
 
+  /// The track threads parse and buffer what the main loop read only on their next pass, up to
+  /// 100 ms later, so at the speed a pipe writer catches up at the buffered time trails the read one
+  /// by seconds. While the threads still have a whole PES to buffer, the newest PES the main loop
+  /// read counts, shifted as the threads shift its packets. Once they buffered all they can, only
+  /// what they buffered counts: a timestamp jump they have yet to compensate cannot hold the input
+  /// while they wait for the next PES to complete the jumped one.
+  bool InputTS::sourceReachedFeedLimit(const std::set<size_t> & tracks, uint64_t limitMs) {
+    if (Input::sourceReachedFeedLimit(tracks, limitMs)) { return true; }
+    if (!liveStream.hasPacket()) { return false; }
+    const int64_t readMs = (int64_t)liveStream.newestAddedMs() + timeStampOffset;
+    return readMs > 0 && (uint64_t)readMs >= limitMs;
+  }
+
   void InputTS::streamMainLoop(){
     Comms::Connections statComm;
     uint64_t startTime = Util::bootSecs();

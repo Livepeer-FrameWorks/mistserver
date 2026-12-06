@@ -292,6 +292,15 @@ namespace Mist {
     return bufferTimeMs - 2 * targetDurationMs;
   }
 
+  /// Source time at which the writers of the feed stop reading their source: where the slowest
+  /// holding reader, sourceMs - leadMs, lags the feed by thresholdMs. A writer that stops there
+  /// leads that reader by the threshold, as the pause does, whatever its sender has queued for it.
+  /// Zero, no limit, when nothing holds the feed.
+  inline uint64_t feedLimitMs(uint64_t sourceMs, uint64_t leadMs, uint64_t thresholdMs) {
+    if (!thresholdMs) { return 0; }
+    return (sourceMs > leadMs ? sourceMs - leadMs : 0) + thresholdMs;
+  }
+
   /// Hysteresis on the feed lead over the slowest holding reader: hold at the
   /// threshold, release once the reader has caught up to half of it.
   class ConsumerLagHold {

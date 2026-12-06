@@ -39,6 +39,7 @@ namespace Mist{
     void readPMT();
     bool openStreamSource();
     void streamMainLoop();
+    bool sourceReachedFeedLimit(const std::set<size_t> & tracks, uint64_t limitMs);
     void finish();
     TS::Assembler assembler;
     Util::ResizeablePointer liveReadBuffer;

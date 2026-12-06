@@ -96,6 +96,7 @@ namespace Mist {
     /// source can wait out a processing feed pause without losing data.
     bool pipeSource = false;
     bool sourceHeldByFeedPause();
+    virtual bool sourceReachedFeedLimit(const std::set<size_t> & tracks, uint64_t limitMs);
     void releaseDrainingBuffer();
     bool isAlwaysOn();
 

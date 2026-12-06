@@ -1187,13 +1187,27 @@ namespace Mist{
   /// process-controlled stream for a lagging reader. Only a pipe source waits: its writer blocks on
   /// the full pipe and loses nothing, where a network source would lose what it cannot send. Before
   /// any of its tracks is valid the input reads on, since processes start only once tracks are.
+  /// The input also stops at the feed limit the buffer published: a writer that waited on the
+  /// pipe sends what it fell behind on at once, and the buffer notices the lead that makes only
+  /// on its next scan of its readers.
   bool Input::sourceHeldByFeedPause() {
-    if (!pipeSource) { return false; }
+    if (!pipeSource || !M) { return false; }
+    const std::set<size_t> tracks = M.getMySourceTracks(getpid());
+    if (tracks.empty()) { return false; }
     const IPC::sharedPage & statePage = Util::streamStatePage(streamName);
-    if (!statePage || statePage.len <= STRMSTATE_PROCESS_FEED_PAUSED_OFFSET || !statePage.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET]) {
-      return false;
+    if (statePage && statePage.len > STRMSTATE_PROCESS_FEED_PAUSED_OFFSET && statePage.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET]) {
+      return true;
     }
-    return M && M.getMySourceTracks(getpid()).size();
+    const uint64_t limitMs = Util::processingFeedLimitMs(streamName);
+    return limitMs && sourceReachedFeedLimit(tracks, limitMs);
+  }
+
+  /// Whether what this input read from its source reaches the feed limit, here what it buffered on
+  /// its tracks. An input that buffers what it read later, as the TS track threads do, knows more.
+  bool Input::sourceReachedFeedLimit(const std::set<size_t> & tracks, uint64_t limitMs) {
+    uint64_t sourceMs = 0;
+    for (const size_t track : tracks) { sourceMs = std::max(sourceMs, M.getLastms(track)); }
+    return sourceMs >= limitMs;
   }
 
   void Input::streamMainLoop(){

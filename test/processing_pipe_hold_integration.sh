@@ -252,6 +252,15 @@ if [ "$pauses" -lt 1 ]; then
   echo "slow sink never exercised the processing feed hold" >&2
   exit 1
 fi
+# The input stops reading where the buffer pauses the feed, so each pause finds the source at most
+# one read past the hold threshold. An input that reads what its writer fell behind on until the
+# buffer's next scan of its readers (every 250 ms) leads by all of that.
+overshoot=$(sed -n 's/.*Processing feed paused: source leads the slowest reader by \([0-9]*\)ms (hold at \([0-9]*\)ms).*/\1 \2/p' \
+  "$work/input.log" | awk '$1 - $2 > 1000 { print $1 "ms over a hold at " $2 "ms"; exit }')
+if [ -n "$overshoot" ]; then
+  echo "the feed paused with the source leading the recording by $overshoot; the input read past the hold" >&2
+  exit 1
+fi
 # The feed pauses once the source leads the recording by the hold threshold (under the 50 s buffer
 # window), so when the source ends the recording is at most that far behind: past 50% of a 120 s
 # source. An input that reads on through the pause ends long before the sink got there.

@@ -82,6 +82,7 @@ namespace TS{
                         uint64_t timeStamp, int64_t timeOffset, uint64_t bPos, bool alignment);
     std::set<size_t> getActiveTracks(bool mediaOnly = false);
     uint64_t getLastMs(size_t tid) const;
+    uint64_t newestAddedMs() const;
 
     void setRawDataParser(rawDataType parser);
     /// Names the process output this stream carries (a rendition), so its tracks are registered
@@ -124,10 +125,13 @@ namespace TS{
 
     std::map<size_t, size_t> rolloverCount;
     std::map<size_t, uint64_t> lastms;
+    std::map<size_t, size_t> addedRolloverCount; ///< rolloverCount, for the PES headers add() saw
+    std::map<size_t, uint64_t> addedMs; ///< per track, the time of the newest PES header add() saw
 
     bool m2ts = false;
     std::map<size_t, ::AC3::Header> ac3Headers;
     void parsePES(size_t tid, uint32_t codec, bool finished = false);
+    void noteAddedTime(size_t tid, const Packet & pack);
   };
 
   class Assembler{

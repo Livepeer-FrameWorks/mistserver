@@ -3,8 +3,10 @@
 #
 # MIST_PUSH_HOLD_MODE=held: a recording of the stream writes through a sink that reads nothing
 # until the buffer paused the feed for it, then drains at 2x the source bitrate. The push has to
-# wait for the recording: it may not end while the recording is further behind than the hold
-# window, and the recording must still contain the whole source.
+# wait for the recording: Mist may not take in its end while the recording is further behind than
+# the hold window, the feed may never lead the recording by more than that window, and the
+# recording must still contain the whole source. The publisher itself ends early: its socket
+# buffers and Mist's take what the feed did not, megabytes on Linux.
 #
 # MIST_PUSH_HOLD_MODE=tail: as held, but the publisher's socket send buffer holds the whole (small)
 # source: it writes its tail and closes the connection while the feed is still paused. Mist reads
@@ -207,6 +209,19 @@ pauses_at_push_end=$(grep -c 'Processing feed paused' "$work/controller.log" || 
 resumes_at_push_end=$(grep -c 'Processing feed resumed' "$work/controller.log" || true)
 recorded_at_push_end=0
 if [ -f "$recording" ]; then recorded_at_push_end=$(wc -c <"$recording" | tr -d ' '); fi
+if [ "$mode" = "held" ]; then
+  # The push ends for Mist once its RTMP connection read the deleteStream after the last frame;
+  # what the recording holds then shows how far the feed led it at its end.
+  while ! grep -q "MistOutRTMP:$stream .*Client handler shutting down" "$work/controller.log"; do
+    if ! kill -0 "$recorder_pid" 2>/dev/null; then
+      echo "the recording ended before Mist took in the end of the push" >&2
+      exit 1
+    fi
+    if [ -f "$recording" ]; then recorded_at_push_end=$(wc -c <"$recording" | tr -d ' '); fi
+    sleep 0.1
+  done
+  push_took=$(($(date +%s) - push_started))
+fi
 wait "$recorder_pid" || true
 if [ "$publisher_status" -ne 0 ]; then
   echo "the push failed with status $publisher_status" >&2
@@ -226,10 +241,20 @@ if ! grep -q 'Processing feed paused: source leads the slowest reader' "$work/co
   echo "slow sink never exercised the processing feed hold" >&2
   exit 1
 fi
+# The push stops reading where the buffer pauses the feed, so each pause finds the source at most
+# one read past the hold threshold. A push that reads its sender's backlog until the buffer's next
+# scan of its readers (every 250 ms) leads by whatever that backlog held.
+overshoot=$(sed -n 's/.*Processing feed paused: source leads the slowest reader by \([0-9]*\)ms (hold at \([0-9]*\)ms).*/\1 \2/p' \
+  "$work/controller.log" | awk '$1 - $2 > 1000 { print $1 "ms over a hold at " $2 "ms"; exit }')
+if [ -n "$overshoot" ]; then
+  echo "the feed paused with the source leading the recording by $overshoot; the push read past the hold" >&2
+  exit 1
+fi
 recorded_bytes=$(wc -c <"$recording" | tr -d ' ')
 # The feed pauses once the source leads the recording by the hold threshold (under the 50 s buffer
-# window), so when the push ends the recording is at most that far behind: past 50% of a 120 s
-# source. A push that ignores the pause ends long before the sink got there.
+# window), so when Mist takes in the end of the push the recording is at most that far behind: past
+# 50% of a 120 s source. A push that ignores the pause, or reads past it, ends long before the sink
+# got there.
 recorded_percent=$((recorded_at_push_end * 100 / recorded_bytes))
 if [ "$mode" = "tail" ]; then
   # The socket buffers take the tail, so the push ends early by design here: it has to have ended

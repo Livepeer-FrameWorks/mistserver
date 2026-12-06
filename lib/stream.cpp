@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <fcntl.h>
 #include <semaphore.h>
 #include <stdlib.h>
@@ -1243,6 +1244,19 @@ uint16_t Util::getStreamBootProgress(const std::string & streamname) {
   const IPC::sharedPage & streamStatus = streamStatePage(streamname);
   if (!streamStatus || streamStatus.len <= STRMSTATE_BOOT_ACTIVITY_OFFSET) { return 0; }
   return ((uint16_t)(uint8_t)streamStatus.mapped[1] << 8) | (uint8_t)streamStatus.mapped[STRMSTATE_BOOT_ACTIVITY_OFFSET];
+}
+
+/// The source time a writer of a process-controlled stream stops reading its source at, until the
+/// buffer moves it on: where the slowest holding reader lags the feed by the hold threshold. The
+/// buffer publishes it with each scan of its readers, so a writer stops there within one read
+/// instead of taking in whatever arrives until the buffer pauses the feed on its next scan. Zero
+/// when nothing holds the feed.
+uint64_t Util::processingFeedLimitMs(const std::string & streamname) {
+  const IPC::sharedPage & statePage = streamStatePage(streamname);
+  if (!statePage || statePage.len < STRMSTATE_PROCESS_FEED_LIMIT_OFFSET + sizeof(uint64_t)) { return 0; }
+  uint64_t limitMs = 0;
+  memcpy(&limitMs, statePage.mapped + STRMSTATE_PROCESS_FEED_LIMIT_OFFSET, sizeof(limitMs));
+  return limitMs;
 }
 
 /// Writes the status byte and clears the progress-percentage byte. Creates

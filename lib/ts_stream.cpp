@@ -10,6 +10,7 @@
 #include "opus.h"
 #include "timing.h"
 
+#include <algorithm>
 #include <mutex>
 #include <stdint.h>
 #include <sys/stat.h>
@@ -242,6 +243,8 @@ namespace TS{
     seenUnitStart.clear();
     lastms.clear();
     rolloverCount.clear();
+    addedMs.clear();
+    addedRolloverCount.clear();
   }
 
   void Stream::clear(){
@@ -271,6 +274,8 @@ namespace TS{
     }
   }
 
+  uint64_t decodePTS(const char *data);
+
   void Stream::add(char *newPack, uint64_t bytePos){
     Packet newPacket;
     newPacket.FromPointer(newPack);
@@ -295,8 +300,39 @@ namespace TS{
       if (unitStart && isData){
         pesPositions[tid].push_back(bytePos);
         ++(seenUnitStart[tid]);
+        if (pidToCodec[tid] != PRIVATE) { noteAddedTime(tid, newPack); }
       }
     }
+  }
+
+  /// Notes the time of a PES that starts in this packet, as parsePES will give it, so the reader of
+  /// the stream knows how far its data reaches before the track threads parsed it. A header that
+  /// does not fit the packet with its timestamps is left for parsePES, and so is undescribed
+  /// private data, which no media track buffers.
+  void Stream::noteAddedTime(size_t tid, const Packet & pack) {
+    const char *pes = pack.getPayload();
+    const int len = pack.getPayloadLength();
+    if (len < 14 || pes[0] || pes[1] || pes[2] != 0x01 || !((pes[7] >> 6) & 0x02)) { return; }
+    uint64_t timeStamp = decodePTS(pes + 9);
+    if (((pes[7] & 0xC0) >> 6) & 0x01) {
+      if (len < 19) { return; }
+      timeStamp = std::min(timeStamp, decodePTS(pes + 14));
+    }
+    timeStamp += addedRolloverCount[tid] * TS_PTS_ROLLOVER;
+    uint64_t & last = addedMs[tid];
+    if (timeStamp < last && (timeStamp % TS_PTS_ROLLOVER) < 0.1 * TS_PTS_ROLLOVER && (last % TS_PTS_ROLLOVER) > 0.9 * TS_PTS_ROLLOVER) {
+      ++addedRolloverCount[tid];
+      timeStamp += TS_PTS_ROLLOVER;
+    }
+    last = timeStamp;
+  }
+
+  /// The time of the newest PES any track was given through add(), parsed or not; 0 before any.
+  uint64_t Stream::newestAddedMs() const {
+    std::lock_guard<std::recursive_mutex> guard(tMutex);
+    uint64_t newest = 0;
+    for (const auto & it : addedMs) { newest = std::max(newest, it.second); }
+    return newest;
   }
 
   bool Stream::isDataTrack(size_t tid) const{
@@ -1449,5 +1485,7 @@ namespace TS{
     psCache = 0;
     pesPositions.erase(tid);
     outPackets.erase(tid);
+    addedMs.erase(tid);
+    addedRolloverCount.erase(tid);
   }
 }// namespace TS

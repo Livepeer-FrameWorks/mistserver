@@ -252,6 +252,18 @@ int main() {
   lag.update(50000, 44000);
   if (lag.update(50000, 0)) { return fail("without holding readers there is nothing to wait for"); }
 
+  // Feed limit: a writer stops where the slowest reader lags it by the threshold, which is where
+  // the lead reaches the threshold and the hold starts.
+  if (feedLimitMs(60000, 10000, 44000) != 94000) { return fail("the limit is the reader position plus the threshold"); }
+  {
+    ConsumerLagHold atLimit;
+    const uint64_t sourceMs = 60000, readerMs = 50000, limit = feedLimitMs(sourceMs, sourceMs - readerMs, 44000);
+    if (atLimit.update(limit - 1 - readerMs, 44000)) { return fail("a writer short of the limit must not be held"); }
+    if (!atLimit.update(limit - readerMs, 44000)) { return fail("a writer at the limit must be where the feed holds"); }
+  }
+  if (feedLimitMs(5000, 9000, 44000) != 44000) { return fail("a lead past the source time must not wrap the limit"); }
+  if (feedLimitMs(60000, 10000, 0)) { return fail("without holding readers there is no feed limit"); }
+
   // The unconstrained ramp stops once the feed leads the recorder by the
   // threshold: simulate one-second ticks where the recorder writes at 4x and
   // the source advances at the effective speed.
