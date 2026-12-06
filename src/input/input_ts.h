@@ -27,6 +27,7 @@ namespace Mist{
     virtual bool publishesTracks(){return false;}
     virtual void dataCallback(const char *ptr, size_t size);
     virtual size_t getDataCallbackPos() const;
+    void restartTrackJitter(size_t idx) { meta.restartJitter(idx); }
   protected:
     // Private Functions
     bool checkArguments();

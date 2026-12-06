@@ -30,11 +30,13 @@
 # silent for 25 s mid-stream and then goes on where it stopped. The silence outlasts the input's
 # 15 s track-thread timeout. Thumbs had nothing to work on during the silence, so its tracks arrive
 # late by it: that may not count as their jitter, which would keep their readers that far from the
-# live point.
+# live point. The source tracks have nothing to buffer during the silence either: their track
+# threads stop and start again with the source, and that restarts their jitter measurement.
 #
 # MIST_PIPE_HOLD_MODE=ts-silent-processing: as ts-silent, in a process-controlled stream. The silence
 # is no end of the source, so Thumbs goes on with the source after it and writes sprite sheets up to
-# its end.
+# its end. The source tracks are kept through the silence for their input, which buffers them
+# through its own metadata; the silence counts as their jitter there no more than in a plain stream.
 #
 # MIST_PIPE_HOLD_MODE=ts-buffer-killed, mkv-buffer-killed: as ts and mkv, but the buffer is killed
 # with SIGKILL during the first feed pause. That leaves its stream state page behind with the pause
@@ -312,8 +314,12 @@ if [ -n "$silent_source" ]; then
     echo "the source's silence counted as jitter of the Thumbs tracks (keep-away up to ${thumbs_keepaway}ms)" >&2
     exit 1
   fi
-  echo "Thumbs tracks stayed within ${thumbs_keepaway}ms of the live point through ${silence}s of source silence;" \
-    "Thumbs wrote sprite sheets up to ${newest_sprite}ms"
+  if [ "$source_keepaway" -ge 5000 ]; then
+    echo "the source's silence counted as jitter of the source tracks (keep-away up to ${source_keepaway}ms)" >&2
+    exit 1
+  fi
+  echo "Thumbs and source tracks stayed within ${thumbs_keepaway}ms and ${source_keepaway}ms of the live point" \
+    "through ${silence}s of source silence; Thumbs wrote sprite sheets up to ${newest_sprite}ms"
   exit 0
 fi
 

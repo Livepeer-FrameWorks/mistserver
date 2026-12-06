@@ -422,6 +422,7 @@ namespace DTSC{
 
     void clear();
     void restartJitter();
+    void restartJitter(size_t trackIdx);
     void setJitterSourceClock(size_t trackIdx, uint64_t sourceMs);
 
     void minimalFrom(const Meta &src);

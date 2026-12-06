@@ -103,6 +103,11 @@ void parseThread(Mist::InputTS *input){
         Util::sleep(100);
         continue;
       }
+      // A thread also takes up a track the buffer kept after the previous thread for it stopped,
+      // when the source was silent for THREAD_TIMEOUT. Its first packet arrives late by that
+      // silence, which is no jitter of the track: the measurement starts over as for a new track.
+      std::lock_guard<std::mutex> guard(threadClaimMutex);
+      input->restartTrackJitter(idx);
     }
     while (liveStream.hasPacket(tid)){
       liveStream.getPacket(tid, pack);

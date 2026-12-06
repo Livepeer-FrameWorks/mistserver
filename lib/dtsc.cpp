@@ -4115,6 +4115,13 @@ namespace DTSC{
     theJitters.clear();
   }
 
+  /// Starts the jitter measurement of one track over from its next packet. An input calls this when
+  /// it takes up a track again after its source went silent for it: the next packet arrives late by
+  /// that silence, which says nothing about how late packets arrive while the source sends.
+  void Meta::restartJitter(size_t trackIdx) {
+    theJitters.erase(trackIdx);
+  }
+
   /// Measures the jitter of a track from its next packet on against `sourceMs`, the newest time of
   /// the source its writer had available, instead of the wall clock.
   void Meta::setJitterSourceClock(size_t trackIdx, uint64_t sourceMs) {
