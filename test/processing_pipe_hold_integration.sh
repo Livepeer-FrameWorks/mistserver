@@ -32,6 +32,10 @@
 # late by it: that may not count as their jitter, which would keep their readers that far from the
 # live point.
 #
+# MIST_PIPE_HOLD_MODE=ts-silent-processing: as ts-silent, in a process-controlled stream. The silence
+# is no end of the source, so Thumbs goes on with the source after it and writes sprite sheets up to
+# its end.
+#
 # MIST_PIPE_HOLD_MODE=ts-buffer-killed, mkv-buffer-killed: as ts and mkv, but the buffer is killed
 # with SIGKILL during the first feed pause. That leaves its stream state page behind with the pause
 # flag set, so the held input has to notice that the buffer is gone and stop.
@@ -77,7 +81,7 @@ source_speed=8
 sink_speed=1
 source_streams="-c copy"
 case "$mode" in
-  ts | unheld | ts-buffer-killed | restart | ts-silent)
+  ts | unheld | ts-buffer-killed | restart | ts-silent | ts-silent-processing)
     input=$input_ts
     scheme=ts-exec
     muxer=mpegts
@@ -196,7 +200,11 @@ allowed_commands=$ffmpeg
 always_on=false
 process_controlled=true
 silence=25
-if [ "$mode" = "ts-silent" ]; then
+case "$mode" in
+  ts-silent*) silent_source=1 ;;
+  *) silent_source= ;;
+esac
+if [ -n "$silent_source" ]; then
   # The source is the first and the second 20 s of the media at real time with the silence between,
   # with the timestamps of the media throughout.
   "$ffmpeg" -hide_banner -loglevel error -y -i "$source_media" -t 40 -c copy -f segment -segment_time 20 \
@@ -215,8 +223,10 @@ EOF
   allowed_commands="$work/source.sh"
   # An input that is not always on stops after 20 s without data.
   always_on=true
-  # A plain live stream: Thumbs goes on with the source after the silence.
-  process_controlled=false
+  if [ "$mode" = "ts-silent" ]; then process_controlled=false; fi
+  # The newest video time of the source, which Thumbs reaches once it covered the source to its end.
+  source_end_ms=$("$ffprobe" -v error -select_streams v:0 -show_entries packet=pts_time -of csv=p=0 "$work/half1.ts" |
+    awk '$1 * 1000 > max { max = $1 * 1000 } END { printf "%d", max }')
 fi
 
 api_port=$("$python" "$(dirname "$0")/test_ports.py" 1 $$)
@@ -254,22 +264,38 @@ highest_keepaway() {
     "$work/keepaway.txt" 2>/dev/null || echo 0
 }
 
-if [ "$mode" = "ts-silent" ]; then
+# newest_sprite_ms: the source time of the newest sprite sheet Thumbs wrote.
+newest_sprite_ms() {
+  sed -n 's/.*Buffered sprite sheet: [0-9]* bytes at \([0-9]*\)ms.*/\1/p' "$work/input.log" 2>/dev/null |
+    awk '$1 > max { max = $1 } END { print max + 0 }'
+}
+
+if [ -n "$silent_source" ]; then
   start_keepaway_sampler
   wait_for 60 "the source to go silent" "$work/source.state" silent
   sprites_before=$(grep -c 'Buffered sprite sheet' "$work/input.log" || true)
   wait_for $((silence + 10)) "the source to resume" "$work/source.state" resumed
   wait_for 60 "the source to end" "$work/source.state" ended
-  # Thumbs writes every 2 s of source; the last sprite of the source takes up to that long.
-  sleep 3
+  # Thumbs writes every 2 s; its sheets reach the last keyframe of the source (one every 2 s)
+  # within a few seconds of its end.
+  covered_from=$((source_end_ms - 3000))
+  attempt=0
+  while [ "$attempt" -lt 30 ]; do
+    if [ "$(newest_sprite_ms)" -ge "$covered_from" ]; then break; fi
+    attempt=$((attempt + 1))
+    sleep 0.5
+  done
+  sleep 1
   kill -TERM "$sampler_pid" >/dev/null 2>&1 || true
   wait "$sampler_pid" >/dev/null 2>&1 || true
   sampler_pid=
   sprites_after=$(grep -c 'Buffered sprite sheet' "$work/input.log" || true)
+  newest_sprite=$(newest_sprite_ms)
   thumbs_keepaway=$(highest_keepaway derived)
   source_keepaway=$(highest_keepaway source)
   echo "after ${silence}s of silence: Thumbs tracks' highest keep-away ${thumbs_keepaway}ms, source tracks'" \
-    "${source_keepaway}ms; Thumbs wrote $((sprites_after - sprites_before)) sprite sheets after the silence began" >&2
+    "${source_keepaway}ms; Thumbs wrote $((sprites_after - sprites_before)) sprite sheets after the silence began," \
+    "the newest at ${newest_sprite}ms of a source ending at ${source_end_ms}ms" >&2
   if ! grep -q 'thread timeout' "$work/input.log"; then
     echo "the silence did not outlast the input's track-thread timeout" >&2
     exit 1
@@ -278,11 +304,16 @@ if [ "$mode" = "ts-silent" ]; then
     echo "Thumbs wrote nothing after the silence" >&2
     exit 1
   fi
+  if [ "$mode" = "ts-silent-processing" ] && [ "$newest_sprite" -lt "$covered_from" ]; then
+    echo "Thumbs stopped at ${newest_sprite}ms of a source that went on to ${source_end_ms}ms after its silence" >&2
+    exit 1
+  fi
   if [ "$thumbs_keepaway" -ge 5000 ]; then
     echo "the source's silence counted as jitter of the Thumbs tracks (keep-away up to ${thumbs_keepaway}ms)" >&2
     exit 1
   fi
-  echo "Thumbs tracks stayed within ${thumbs_keepaway}ms of the live point through ${silence}s of source silence"
+  echo "Thumbs tracks stayed within ${thumbs_keepaway}ms of the live point through ${silence}s of source silence;" \
+    "Thumbs wrote sprite sheets up to ${newest_sprite}ms"
   exit 0
 fi
 

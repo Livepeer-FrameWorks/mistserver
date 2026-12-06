@@ -653,6 +653,20 @@ namespace Mist{
     globalStreamName = streamName;
     unsigned long long threadCheckTimer = Util::bootSecs();
     bool wasHeld = false;
+    // The buffer of a process-controlled stream takes the moment no source is connected to it any
+    // more for the end of the source, and lets its processes finish then. A track thread stops
+    // after THREAD_TIMEOUT without data, and a source that is only silent comes back on a new one,
+    // so this loop stays connected as the source of each track the input registered for as long as
+    // it reads the source.
+    std::map<size_t, Comms::Users> sourceHolds;
+    bool holdSourceTracks = false;
+    if (!rawMode) {
+      const std::string baseName = streamName.substr(0, streamName.find_first_of("+ "));
+      char confPage[NAME_BUFFER_SIZE];
+      snprintf(confPage, NAME_BUFFER_SIZE, SHM_STREAM_CONF, baseName.c_str());
+      Util::DTSCShmReader configuration(confPage);
+      holdSourceTracks = configuration.getScan().getMember("process_controlled_realtime").asBool();
+    }
     while (config->is_active){
       bool held = false;
       if (pipeSource) {
@@ -843,6 +857,18 @@ namespace Mist{
               // Spawn thread here.
               std::thread thisThread(parseThread, this);
               thisThread.detach();
+            }
+          }
+          if (holdSourceTracks && meta) {
+            for (const size_t idx : meta.getMySourceTracks(getpid())) {
+              if (!sourceHolds.count(idx)) { sourceHolds[idx].reload(streamName, idx, COMM_STATUS_ACTSOURCEDNT); }
+            }
+            for (std::map<size_t, Comms::Users>::iterator it = sourceHolds.begin(); it != sourceHolds.end(); ++it) {
+              if (it->second.getStatus() & COMM_STATUS_REQDISCONNECT) {
+                config->is_active = false;
+                Util::logExitReason(ER_CLEAN_LIVE_BUFFER_REQ, "buffer requested shutdown");
+                return;
+              }
             }
           }
         }

@@ -657,6 +657,9 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('Thumbs tracks of a ts-exec source that goes silent for 25 s do not count the silence as their jitter',
            processingpipeholdtest, args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts-silent'},
            suite: 'Processing', timeout: 180, is_parallel: false)
+      test('Thumbs goes on to the end of a ts-exec source in a processing stream that goes silent for 25 s',
+           processingpipeholdtest, args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts-silent-processing'},
+           suite: 'Processing', timeout: 180, is_parallel: false)
       test('An h264-exec source into a processing stream waits for a slow recording and ends with every frame',
            processingpipeholdtest, args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'h264'},
            suite: 'Processing', timeout: 420, is_parallel: false)
