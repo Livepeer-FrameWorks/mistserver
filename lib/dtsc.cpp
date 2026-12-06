@@ -4100,6 +4100,11 @@ namespace DTSC{
     theJitters.clear();
   }
 
+  /// Starts the jitter measurement of one track over from its next packet (see restartJitter()).
+  void Meta::restartJitter(size_t trackIdx) {
+    theJitters.erase(trackIdx);
+  }
+
   /// Wipes internal structures, also marking as outdated and deleting memory structures if in
   /// master mode.
   void Meta::clear(){

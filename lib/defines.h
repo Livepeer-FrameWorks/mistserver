@@ -320,7 +320,8 @@ static inline void prime_stackframe() {}
 #define STRMSTATE_CAPACITY_SPEED_SUM_OFFSET 96 // u64 sum Q16.16 clean proc capacity
 // u64 source time (ms) at which a writer of a process-controlled stream stops reading its source, 0 = none
 #define STRMSTATE_PROCESS_FEED_LIMIT_OFFSET 104
-#define STRMSTATE_PAGE_LEN 112
+#define STRMSTATE_PROCESS_FEED_PAUSES_OFFSET 112 // u32 how often the buffer paused the feed
+#define STRMSTATE_PAGE_LEN 120
 
 #define FRAME_REFUSED_NONE 0
 #define FRAME_REFUSED_PAGE_FULL 1 // a frame did not fit its data page, for a reason that can differ per attempt

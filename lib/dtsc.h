@@ -419,6 +419,7 @@ namespace DTSC{
 
     void clear();
     void restartJitter();
+    void restartJitter(size_t trackIdx);
 
     void minimalFrom(const Meta &src);
 

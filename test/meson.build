@@ -98,6 +98,8 @@ test('Livepeer responses cannot complete out of segment order', livepeerordertes
 
 livepeerprocstateprobe = executable('livepeerprocstateprobe', 'livepeer_proc_state_probe.cpp', header_tgts,
                                     dependencies: libmist_dep)
+metakeepawayprobe = executable('metakeepawayprobe', 'meta_keepaway_probe.cpp', header_tgts,
+                               dependencies: libmist_dep)
 
 configsignaltest = executable('configsignaltest', 'config_signal_unit.cpp', header_tgts,
                               dependencies: libmist_dep)
@@ -634,7 +636,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                                 exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInH264'),
                                 exec_tgts.get('MistInBuffer'),
                                 exec_tgts.get('MistProcThumbs'), exec_tgts.get('MistOutEBML'),
-                                exec_tgts.get('MistUtilNuke'), timeout_program, python_program]
+                                exec_tgts.get('MistUtilNuke'), timeout_program, python_program, metakeepawayprobe]
       test('A ts-exec source into a processing stream waits for a slow recording', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts'},
            suite: 'Processing', timeout: 420, is_parallel: false)

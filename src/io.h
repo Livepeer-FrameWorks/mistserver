@@ -44,6 +44,12 @@ namespace Mist{
     /// data loss is visible without flooding the log per packet.
     bool shouldLogPacketDrop(uint32_t packTrack);
     void markFrameRefused(uint8_t reason);
+    void restartJitterAfterFeedPause(uint32_t packTrack, DTSC::Meta & aMeta);
+    struct FeedPauseSeen {
+        uint32_t pauses = 0; ///< feed pauses the buffer counted
+        bool paused = false; ///< whether the feed was paused
+    };
+    std::map<uint32_t, FeedPauseSeen> feedPausesSeen; ///< per written track: the feed at its last packet
     uint8_t backLivePage(uint32_t packTrack, IPC::sharedPage & page, uint64_t pageSize, uint64_t begin, uint64_t end, bool isKeyframe);
     PacketDropLogLimiter packetDropLogLimiter;
     bool standAlone;

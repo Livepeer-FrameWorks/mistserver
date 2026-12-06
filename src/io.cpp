@@ -420,6 +420,10 @@ namespace Mist{
     // Do nothing if the trackid is invalid
     if (packTrack == INVALID_TRACK_ID){return;}
 
+    if (Util::Config::binaryType.load(std::memory_order_relaxed) == Util::PROCESS) {
+      restartJitterAfterFeedPause(packTrack, aMeta);
+    }
+
     if (aMeta.hasEmbeddedFrames(packTrack)){
       aMeta.storeFrame(packTrack, packTime, packData, packDataSize);
       return;
@@ -665,6 +669,24 @@ namespace Mist{
     if (state.mapped[STRMSTATE_FRAME_REFUSED_OFFSET] == FRAME_REFUSED_NONE) {
       state.mapped[STRMSTATE_FRAME_REFUSED_OFFSET] = reason;
     }
+  }
+
+  /// A process writes what it made from the stream it reads. While the buffer paused the feed of
+  /// that stream, the process had nothing new to work on, so the packets it writes after a pause
+  /// arrive late by it: that is no jitter of its tracks and must not push their readers away from
+  /// the live point. The jitter measurement of a track restarts with its first packet after a
+  /// pause: when the feed was paused at its previous packet, or paused since then.
+  void InOutBase::restartJitterAfterFeedPause(uint32_t packTrack, DTSC::Meta & aMeta) {
+    const IPC::sharedPage & state = Util::streamStatePage(streamName);
+    if (!state || state.len < STRMSTATE_PROCESS_FEED_PAUSES_OFFSET + sizeof(uint32_t)) { return; }
+    FeedPauseSeen now;
+    memcpy(&now.pauses, state.mapped + STRMSTATE_PROCESS_FEED_PAUSES_OFFSET, sizeof(now.pauses));
+    now.paused = state.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET];
+    const auto seen = feedPausesSeen.find(packTrack);
+    if (seen != feedPausesSeen.end() && (seen->second.paused || seen->second.pauses != now.pauses)) {
+      aMeta.restartJitter(packTrack);
+    }
+    feedPausesSeen[packTrack] = now;
   }
 
   ///Handles updating track metadata from a new keyframe, if applicable

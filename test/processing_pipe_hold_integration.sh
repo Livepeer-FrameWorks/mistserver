@@ -7,7 +7,9 @@
 # source bitrate. The input has to stop reading the pipe while the feed is paused, so ffmpeg blocks
 # on it: the source may not end while the recording is further behind than the hold window, and the
 # recording must still contain the whole source. Each pause outlasts the input's 20 s no-data and
-# 15 s track-thread timeouts, which a held pipe must not trip.
+# 15 s track-thread timeouts, which a held pipe must not trip. Thumbs has nothing to work on during
+# a pause, so its tracks arrive late by it: that may not count as their jitter, which would keep
+# their readers that far from the live point.
 #
 # MIST_PIPE_HOLD_MODE=mkv: as ts, with an mkv-exec: source read by MistInEBML, whose packets go
 # through the generic live input loop.
@@ -29,8 +31,8 @@
 # flag set, so the held input has to notice that the buffer is gone and stop.
 set -eu
 
-if [ "$#" -ne 12 ]; then
-  echo "usage: $0 ffmpeg ffprobe MistController MistInTS MistInEBML MistInH264 MistInBuffer MistProcThumbs MistOutEBML MistUtilNuke timeout python3" >&2
+if [ "$#" -ne 13 ]; then
+  echo "usage: $0 ffmpeg ffprobe MistController MistInTS MistInEBML MistInH264 MistInBuffer MistProcThumbs MistOutEBML MistUtilNuke timeout python3 metakeepawayprobe" >&2
   exit 2
 fi
 if [ "${MIST_RUN_MEDIA_TESTS:-}" != "1" ]; then
@@ -50,8 +52,9 @@ output_ebml=$9
 util_nuke=${10}
 timeout_program=${11}
 python=${12}
+keepaway_probe=${13}
 for program in "$ffmpeg" "$ffprobe" "$controller" "$input_ts" "$input_ebml" "$input_h264" "$input_buffer" "$process_thumbs" \
-  "$output_ebml" "$util_nuke" "$timeout_program" "$python"; do
+  "$output_ebml" "$util_nuke" "$timeout_program" "$python" "$keepaway_probe"; do
   if [ ! -x "$program" ]; then
     echo "required executable is unavailable: $program" >&2
     exit 77
@@ -97,10 +100,15 @@ stream="pipehold$$"
 controller_pid=
 input_pid=
 recorder_pid=
+sampler_pid=
 
 cleanup() {
   status=$?
   trap - EXIT HUP INT TERM
+  if [ -n "$sampler_pid" ]; then
+    kill -TERM "$sampler_pid" >/dev/null 2>&1 || true
+    wait "$sampler_pid" >/dev/null 2>&1 || true
+  fi
   if [ "$status" -ne 0 ]; then
     echo "processing pipe hold integration failed; logs follow:" >&2
     for log in "$work"/*.log; do
@@ -284,6 +292,13 @@ case "$mode" in
     ;;
 esac
 
+# Samples the keep-away (measured jitter) of every track twice a second: "index type codec source ms".
+while :; do
+  TMP="$ipc_root" "$keepaway_probe" "$stream" >>"$work/keepaway.txt" 2>/dev/null || true
+  sleep 0.5
+done &
+sampler_pid=$!
+
 # A source that ends is read to its end within the recording's own time limit.
 wait_input_exit "$recording_timeout" "the $scheme input still runs ${recording_timeout}s after it started"
 source_took=$(($(date +%s) - source_started))
@@ -291,6 +306,14 @@ recorded_at_source_end=0
 if [ -f "$recording" ]; then recorded_at_source_end=$(wc -c <"$recording" | tr -d ' '); fi
 wait "$recorder_pid" || true
 recorder_pid=
+kill -TERM "$sampler_pid" >/dev/null 2>&1 || true
+wait "$sampler_pid" >/dev/null 2>&1 || true
+sampler_pid=
+thumbs_keepaway=$(awk '$4 != "-" && $5 > max { max = $5 } END { print max + 0 }' "$work/keepaway.txt" 2>/dev/null || echo 0)
+# Every pause lasts longer than 5 s, so a jitter that large on a Thumbs track is a pause.
+thumbs_jitter_raised=$(sed -n 's/.*MistProcThumbs.*Jitter increased from [0-9]* to \([0-9]*\) ms.*/\1/p' "$work/input.log" |
+  awk '$1 >= 5000 { n++ } END { print n + 0 }')
+echo "Thumbs tracks: highest keep-away ${thumbs_keepaway}ms; jitter raised past 5 s $thumbs_jitter_raised times" >&2
 
 pauses=$(grep -c 'Processing feed paused: source leads the slowest reader' "$work/input.log" || true)
 resumes=$(grep -c 'Processing feed resumed' "$work/input.log" || true)
@@ -343,6 +366,11 @@ if [ "$recorded_percent" -lt 50 ]; then
 fi
 if [ "$recorded_packets" -ne "$source_packets" ]; then
   echo "recording holds $recorded_packets video packets; source has $source_packets" >&2
+  exit 1
+fi
+# Each pause lasts tens of seconds; Thumbs writes every 2 s of source when it has data.
+if [ "$thumbs_jitter_raised" -ne 0 ] || [ "$thumbs_keepaway" -ge 5000 ]; then
+  echo "a feed pause counted as jitter of the Thumbs tracks (keep-away up to ${thumbs_keepaway}ms)" >&2
   exit 1
 fi
 echo "the $scheme input waited for the recording through $pauses feed pauses and kept all $recorded_packets video packets"
