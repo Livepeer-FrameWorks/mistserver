@@ -121,6 +121,9 @@ namespace Mist{
     virtual void connStats(uint64_t now, Comms::Connections &statComm);
     inline virtual bool keepGoing(){return config->is_active && (noSignalling || myConn);}
     virtual void onIdle();
+    /// WebRTC media is RTP over UDP: what is not read is dropped.
+    virtual bool pushBackpressure() { return false; }
+
   private:
     bool noSignalling;
     bool controlling;

@@ -94,6 +94,9 @@ namespace Mist{
     void selectAllTracks();
     bool processingControlledRealtime() const;
     bool processingFeedPaused() const;
+    bool pushHeldByFeedPause();
+    virtual bool pushBackpressure();
+    bool pushFeedPauseLogged = false; ///< This push logged that it cannot follow the current feed pause.
     mutable IPC::sharedPage streamConfPage; ///< the configuration page processingControlledRealtime read
     mutable Util::RelAccX streamConf;
     mutable std::string streamConfName;

@@ -444,6 +444,15 @@ namespace Mist{
     }
   }
 
+  /// A push interleaved on the RTSP connection waits on TCP flow control; one with any track over
+  /// RTP/UDP loses what is not read.
+  bool OutRTSP::pushBackpressure() {
+    for (const auto & trk : sdpState.tracks) {
+      if (trk.second.channel == -1) { return false; }
+    }
+    return Output::pushBackpressure();
+  }
+
   /// Disconnects the user
   bool OutRTSP::onFinish(){
     if (myConn){myConn.close();}

@@ -2381,6 +2381,17 @@ namespace Mist{
       bool processControlledRealtimeEnded = processingControlledRealtimeSelectionEnded(processingBuffer());
       if (processControlledRealtimeEnded && maxWait > 50) { maxWait = 50; }
 
+      // A push held by the feed pause leaves its connection unread, so its sender waits on flow
+      // control. The pause is a flag on the stream state page that nothing signals, so it is
+      // polled at the interval the realtime file input polls it at.
+      if (pushHeldByFeedPause()) {
+        lastRecv = Util::bootSecs();
+        Util::wait(10);
+        thisBootMs = Util::bootMS();
+        stats();
+        continue;
+      }
+
       size_t task = evLp.await(maxWait);
       thisBootMs = Util::bootMS();
       stats();
@@ -4048,6 +4059,47 @@ namespace Mist{
     const IPC::sharedPage & statePage = Util::streamStatePage(streamName);
     return statePage && statePage.len > STRMSTATE_PROCESS_FEED_PAUSED_OFFSET &&
       statePage.mapped[STRMSTATE_PROCESS_FEED_PAUSED_OFFSET];
+  }
+
+  /// Whether this push stops reading its sender while the buffer pauses the feed: its media arrives
+  /// on the connection, a stream socket or a pipe, so the sender waits on flow control and nothing
+  /// is lost. A protocol whose media comes in over UDP answers false: what it does not read, the
+  /// kernel or the protocol's own latency window drops.
+  bool Output::pushBackpressure() {
+    const int sock = myConn.getPureSocket();
+    if (sock == -1) { return (bool)myConn; }
+    int type = 0;
+    socklen_t len = sizeof(type);
+    return !getsockopt(sock, SOL_SOCKET, SO_TYPE, &type, &len) && type == SOCK_STREAM;
+  }
+
+  /// Whether this push into a process-controlled stream waits for the buffer to resume its feed. The
+  /// buffer pauses the feed while the source leads its slowest consequential reader by the hold
+  /// threshold, as for a realtime file input; a push that kept reading would grow the buffer until
+  /// it refuses frames. Process sinks are left out: their output is what the feed may wait for.
+  /// Before any of its tracks is valid the push reads on, since processes start only once tracks are.
+  bool Output::pushHeldByFeedPause() {
+    if (!isPushing() || Util::Config::binaryType.load(std::memory_order_relaxed) != Util::OUTPUT) { return false; }
+    if (!processingFeedPaused()) {
+      pushFeedPauseLogged = false;
+      return false;
+    }
+    bool anyValid = false;
+    for (const auto & sel : userSelect) {
+      if (M.trackValid(sel.first)) {
+        anyValid = true;
+        break;
+      }
+    }
+    if (!anyValid) { return false; }
+    if (pushBackpressure()) { return true; }
+    if (!pushFeedPauseLogged) {
+      pushFeedPauseLogged = true;
+      WARN_MSG("The processing feed of %s is paused, but this %s push cannot be slowed without losing data; "
+               "reading on",
+               streamName.c_str(), capa["name"].asStringRef().c_str());
+    }
+    return false;
   }
 
   /// Fails a processing recording of a stream that misses a frame, unless it already failed by

@@ -22,6 +22,8 @@ namespace Mist{
   protected:
     virtual void connStats(uint64_t now, Comms::Connections &statComm);
     inline virtual bool keepGoing() { return config->is_active; }
+    /// RIST media is UDP: what is not read is dropped.
+    virtual bool pushBackpressure() { return false; }
     //virtual std::string getConnectedHost(){
     //  return srtConn.remotehost;
     //}

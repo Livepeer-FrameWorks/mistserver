@@ -25,6 +25,9 @@ namespace Mist{
     virtual bool dropPushTrack(uint32_t trackId, const std::string & dropReason);
   private:
     virtual bool isRecording();
+    /// SRT runs in live mode: what the receiver leaves unread, the sender drops once it is older
+    /// than the latency window.
+    virtual bool pushBackpressure() { return false; }
     HTTP::URL target;
     int64_t timeStampOffset;
     uint64_t lastTimeStamp;

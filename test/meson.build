@@ -606,6 +606,17 @@ if ffmpeg_program.found() and ffprobe_program.found()
            processingholdtest, args: processingholdargs,
            env: {'MIST_HOLD_BUFFER_MS': '10000', 'MIST_HOLD_SOURCE_DURATION': '60'},
            suite: 'Processing', timeout: 300, is_parallel: false)
+      processingpushholdtest = find_program('processing_push_hold_integration.sh')
+      processingpushholdargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
+                                exec_tgts.get('MistInBuffer'), exec_tgts.get('MistOutRTMP'),
+                                exec_tgts.get('MistProcThumbs'), exec_tgts.get('MistOutEBML'),
+                                exec_tgts.get('MistUtilNuke'), timeout_program, python_program]
+      test('An RTMP push into a processing stream waits for a slow recording', processingpushholdtest,
+           args: processingpushholdargs, env: {'MIST_PUSH_HOLD_MODE': 'held'},
+           suite: 'Processing', timeout: 300, is_parallel: false)
+      test('An RTMP push into a processing stream that nothing holds goes at its own pace', processingpushholdtest,
+           args: processingpushholdargs, env: {'MIST_PUSH_HOLD_MODE': 'unheld'},
+           suite: 'Processing', timeout: 120, is_parallel: false)
       processingdraintest = find_program('processing_drain_integration.sh')
       processingdrainargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                              exec_tgts.get('MistInMP4'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
