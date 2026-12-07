@@ -1075,6 +1075,18 @@ if host_machine.system() != 'windows'
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke'),
                  exec_tgts.get('MistUtilLog')],
        suite: 'Comms', timeout: 300, is_parallel: false)
+  if exec_tgts.has_key('MistUtilSandbox')
+    foreach name, mode : {
+      'The sandbox helper confines reads, writes, the network and inherited descriptors': 'helper',
+      'Hardware device nodes stay usable in the sandbox of configured commands': 'devices',
+      'Configured commands run in their sandbox, which only refuses them when it is required': 'mist',
+    }
+      test(name, find_program('python3'),
+           args: [files('configured_sandbox_integration.py'), mode, meson.project_build_root()],
+           depends: [exec_tgts.get('MistUtilSandbox'), exec_tgts.get('MistController'), exec_tgts.get('MistInTS')],
+           suite: 'Controller', timeout: 120, is_parallel: false)
+    endforeach
+  endif
   test('Only allowed programs run from the configuration', find_program('python3'),
        args: [files('configured_command_integration.py'), meson.project_build_root()],
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'),

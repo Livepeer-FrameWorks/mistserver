@@ -132,7 +132,7 @@ namespace Mist{
       pipeSource = true;
       std::deque<std::string> args;
       Util::shellSplit(config->getString("input").substr(9), args);
-      if (!Util::Procs::mayRunConfigured(args)) {
+      if (!Util::Procs::prepareConfigured(args)) {
         Util::logExitReason(ER_EXEC_FAILURE, "this command is not allowed as a source");
         return false;
       }

@@ -1172,7 +1172,7 @@ namespace Mist{
     }
     ffargs.clear();
     Util::shellSplit(ffcmd, ffargs);
-    return Util::Procs::mayRunConfigured(ffargs);
+    return Util::Procs::prepareConfigured(ffargs);
   }
 
   void OutENC::Run() {

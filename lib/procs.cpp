@@ -31,6 +31,12 @@
 #if defined(__APPLE__) || defined(__MACH__)
 extern char **environ;
 #endif
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
+#include "config.h"
+
+#include <unistd.h>
 
 std::set<pid_t> plist;
 std::map<pid_t, int> exitCodeMap;
@@ -447,6 +453,47 @@ bool Util::Procs::mayRunConfigured(const std::deque<std::string> & argDeq) {
   }
   FAIL_MSG("Not running a configured command: MIST_ALLOWED_COMMANDS does not list '%s'", argDeq.size() ? argDeq[0].c_str() : "");
   return false;
+}
+
+/// Checks a command from configuration with mayRunConfigured, and puts MistUtilSandbox in front of
+/// it when the environment configures a sandbox for such commands (MIST_CONFIGURED_READ_PATHS,
+/// MIST_CONFIGURED_WRITE_PATHS or MIST_CONFIGURED_NET; see util_sandbox.cpp). On a kernel without
+/// Landlock, or without the helper next to this program, the command runs unconfined with one
+/// warning, unless MIST_CONFIGURED_SANDBOX is "required": then it does not run.
+/// \return whether the command may be started, as args now are.
+bool Util::Procs::prepareConfigured(std::deque<std::string> & args) {
+  if (!mayRunConfigured(args)) { return false; }
+  if (!getenv("MIST_CONFIGURED_READ_PATHS") && !getenv("MIST_CONFIGURED_WRITE_PATHS") && !getenv("MIST_CONFIGURED_NET")) {
+    return true;
+  }
+  const char *mode = getenv("MIST_CONFIGURED_SANDBOX");
+  const bool required = mode && !strcmp(mode, "required");
+  static std::mutex warnMutex;
+  static bool warned = false;
+  std::string missing;
+#if defined(__linux__) && defined(SYS_landlock_create_ruleset)
+  const long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, 1U /* LANDLOCK_CREATE_RULESET_VERSION */);
+  if (abi < 1) { missing = std::string("the kernel has no Landlock (") + strerror(errno) + ")"; }
+#else
+  missing = "configured commands can only be confined on Linux";
+#endif
+  const std::string helper = Util::getMyPath() + "MistUtilSandbox";
+  if (missing.empty() && access(helper.c_str(), X_OK)) { missing = helper + " is missing"; }
+  if (!missing.empty()) {
+    if (required) {
+      FAIL_MSG("Not running %s: a sandbox is required, but %s", args[0].c_str(), missing.c_str());
+      return false;
+    }
+    std::lock_guard<std::mutex> guard(warnMutex);
+    if (!warned) { WARN_MSG("Configured commands run without their sandbox: %s", missing.c_str()); }
+    warned = true;
+    return true;
+  }
+  args.push_front("--");
+  args.push_front("1");
+  args.push_front("--policy-version");
+  args.push_front(helper);
+  return true;
 }
 
 pid_t Util::Procs::StartPiped(const char *const *argv) {

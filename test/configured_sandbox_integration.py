@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Commands from the configuration run confined by the sandbox the environment sets.
+
+MIST_CONFIGURED_READ_PATHS, MIST_CONFIGURED_WRITE_PATHS and MIST_CONFIGURED_NET make Mist start a
+configured command through MistUtilSandbox, which confines it with Landlock before it runs.
+  helper    MistUtilSandbox on its own: reads and writes outside the granted folders, TCP (and UDP
+            where the kernel can restrict it) are refused; what is granted works; descriptors the
+            caller leaves open do not reach the command; a missing program is reported.
+  devices   the device nodes of hardware encoders stay usable: every sandboxed command may open and
+            ioctl the basic device nodes and every GPU, capture and accelerator node the machine has,
+            and only those. On a machine with a GPU node, a sandboxed program opens it and queries
+            its driver.
+  mist      a ts-exec source of MistInTS: confined when a sandbox is configured, exactly as before
+            when none is; a required sandbox refuses the command when the helper is missing, an
+            optional one lets it run with a warning.
+Linux with Landlock only; elsewhere the test skips.
+"""
+import ctypes
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+mode, build = sys.argv[1], Path(sys.argv[2]).resolve()
+helper = build / 'MistUtilSandbox'
+
+
+def landlock_abi():
+    if not sys.platform.startswith('linux'):
+        return 0
+    libc = ctypes.CDLL(None, use_errno=True)
+    return max(libc.syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint32(1)), 0)
+
+
+ABI = landlock_abi()
+if not ABI or not helper.exists():
+    print('SKIP: needs Linux with Landlock and MistUtilSandbox (ABI %d)' % ABI)
+    sys.exit(77)
+
+work = Path(tempfile.mkdtemp(prefix='mist-sandbox-'))
+inside, outside = work / 'inside', work / 'outside'
+inside.mkdir()
+outside.mkdir()
+(inside / 'readable').write_text('inside\n')
+(outside / 'secret').write_text('outside\n')
+SYSTEM = '/usr:/lib:/lib64:/bin:/etc'
+python = shutil.which('python3')
+
+
+def sandboxed(command, read=None, write=None, net=None, devices=None, pass_fds=(), extra=()):
+    env = dict(os.environ)
+    for key in ('MIST_CONFIGURED_READ_PATHS', 'MIST_CONFIGURED_WRITE_PATHS', 'MIST_CONFIGURED_NET',
+                'MIST_CONFIGURED_DEVICES'):
+        env.pop(key, None)
+    env['MIST_CONFIGURED_READ_PATHS'] = SYSTEM + ':' + str(inside) + (':' + read if read else '')
+    if write:
+        env['MIST_CONFIGURED_WRITE_PATHS'] = write
+    if net:
+        env['MIST_CONFIGURED_NET'] = net
+    if devices is not None:
+        env['MIST_CONFIGURED_DEVICES'] = devices
+    return subprocess.run([str(helper), *extra, '--policy-version', '1', '--', *command], env=env, pass_fds=pass_fds,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+
+
+def ok(result, what):
+    assert result.returncode == 0, (what, 'was refused', result.returncode, result.stdout, result.stderr)
+
+
+def refused(result, what):
+    assert result.returncode != 0, (what, 'was allowed', result.stdout)
+
+
+def helper_mode():
+    ok(sandboxed(['cat', str(inside / 'readable')]), 'reading a granted file')
+    refused(sandboxed(['cat', str(outside / 'secret')]), 'reading outside the granted folders')
+    refused(sandboxed(['sh', '-c', 'echo x > %s' % (outside / 'new')]), 'writing outside the granted folders')
+    assert not (outside / 'new').exists()
+    ok(sandboxed(['sh', '-c', 'echo x > %s' % (inside / 'new')], write=str(inside)), 'writing in a granted folder')
+
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    listener.listen(4)
+    port = listener.getsockname()[1]
+    connect = [python, '-c', 'import socket; socket.create_connection(("127.0.0.1", %d), 5)' % port]
+    refused(sandboxed(connect), 'a TCP connection with network none')
+    ok(sandboxed(connect, net='any'), 'a TCP connection with network any')
+    listener.close()
+    rules = sandboxed(['true'], extra=('--print',)).stdout
+    if 'udp restricted' in rules:
+        send = [python, '-c', 'import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("127.0.0.1", 9))']
+        refused(sandboxed(send), 'a UDP datagram with network none')
+        ok(sandboxed(send, net='any'), 'a UDP datagram with network any')
+    else:
+        print('note: Landlock ABI %d leaves UDP open: %s' % (ABI, rules.strip().splitlines()[-1]))
+
+    # A number no program here opens by itself, so only inheritance can put it in the command.
+    opened = os.open(str(inside / 'readable'), os.O_RDONLY)
+    leaked = 57
+    os.dup2(opened, leaked)
+    os.close(opened)
+    lister = [python, '-c', 'import os; print(" ".join(os.listdir("/proc/self/fd")))']
+    control = subprocess.run(lister, pass_fds=(leaked,), stdout=subprocess.PIPE, text=True, timeout=30)
+    assert str(leaked) in control.stdout.split(), ('positive control: the descriptor was not inherited', control.stdout)
+    listing = sandboxed(lister, read='/proc', pass_fds=(leaked,))
+    os.close(leaked)
+    ok(listing, 'listing descriptors')
+    assert str(leaked) not in listing.stdout.split(), ('an inherited descriptor reached the command', leaked,
+                                                       listing.stdout)
+    missing = sandboxed(['no-such-program-in-the-sandbox'])
+    assert missing.returncode == 127 and 'cannot execute' in missing.stderr, (missing.returncode, missing.stderr)
+    print('PASS the helper confines reads, writes, the network and descriptors (Landlock ABI %d)' % ABI)
+
+
+def devices_mode():
+    rules = sandboxed(['true'], extra=('--print',)).stdout.splitlines()
+    devices = {line.split()[1]: int(line.split()[2], 16) for line in rules if line.startswith('device ')}
+    for node in ('/dev/null', '/dev/zero', '/dev/urandom'):
+        assert node in devices, ('a basic device node is not granted', node, rules)
+    ioctl = 1 << 15
+    hardware = [p for pattern in ('/dev/dri/*', '/dev/nvidia*', '/dev/nvidia-caps/*', '/dev/video*', '/dev/media*',
+                                  '/dev/accel/*', '/dev/dma_heap/*', '/dev/kfd')
+                for p in map(str, Path('/').glob(pattern.lstrip('/'))) if Path(p).is_char_device()]
+    for node in hardware:
+        assert node in devices, ('a hardware device node is not granted', node, rules)
+        if ABI >= 5:
+            assert devices[node] & ioctl, ('a hardware device node cannot take ioctls', node, hex(devices[node]))
+    assert not any(node.startswith('/dev/shm') for node in devices), ('stream memory is granted', rules)
+    print('granted device nodes: %s' % ' '.join(sorted(devices)))
+    gpu = next((node for node in hardware if node.startswith('/dev/dri/')), None)
+    if gpu:
+        # DRM_IOCTL_VERSION asks the driver for its name: an ioctl a hardware encoder makes too.
+        query = [python, '-c', 'import fcntl, os, struct\n'
+                 'fd = os.open("%s", os.O_RDWR)\n'
+                 'fcntl.ioctl(fd, 0xC0406400, bytearray(64))\n'
+                 'print("driver answered")' % gpu]
+        ok(sandboxed(query, read='/proc'), 'opening and querying ' + gpu)
+        refused(sandboxed(query, read='/proc', devices='/dev/null'), 'a GPU node left out of MIST_CONFIGURED_DEVICES')
+        print('a sandboxed program opened %s and its driver answered' % gpu)
+    else:
+        print('note: this machine has no GPU node to open')
+    print('PASS hardware device nodes stay usable in the sandbox, and nothing else of /dev')
+
+
+def mist_mode():
+    from controller_capacity_lifecycle_integration import Fixture
+    f = Fixture(build / 'MistController', None)
+    f.env['UDP_API'] = 'udp://127.0.0.1:0'
+    f.env['MIST_ALLOWED_COMMANDS'] = 'sh'
+    success = False
+    try:
+        def ran(binary, policy, marker):
+            marker.unlink(missing_ok=True)
+            env = dict(f.env, **policy)
+            log = f.root / 'input.log'
+            child = subprocess.Popen([str(binary), '-s', f.stream, 'ts-exec:sh -c "touch %s; sleep 5"' % marker],
+                                     env=env, cwd=f.root, stdin=subprocess.DEVNULL, stdout=log.open('w'),
+                                     stderr=subprocess.STDOUT)
+            f.children.append(child)
+            deadline = time.monotonic() + 4
+            while not marker.exists() and child.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.2)
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+            return marker.exists(), log.read_text(errors='replace')
+
+        target = inside / 'marker'
+        policy = {'MIST_CONFIGURED_READ_PATHS': SYSTEM}
+        assert ran(build / 'MistInTS', {}, target)[0], 'positive control: without a sandbox the command did not run'
+        assert not ran(build / 'MistInTS', policy, target)[0], 'a sandboxed command wrote outside its write paths'
+        assert ran(build / 'MistInTS', dict(policy, MIST_CONFIGURED_WRITE_PATHS=str(inside)), target)[0], \
+            'a sandboxed command could not write in its write path'
+        # The same input without MistUtilSandbox next to it.
+        lone = work / 'lone'
+        lone.mkdir()
+        shutil.copy2(build / 'MistInTS', lone / 'MistInTS')
+        made, log = ran(lone / 'MistInTS', dict(policy, MIST_CONFIGURED_SANDBOX='required'), target)
+        assert not made and 'a sandbox is required' in log, ('a required sandbox let a command run without it', log[-800:])
+        made, log = ran(lone / 'MistInTS', policy, target)
+        assert made and 'run without their sandbox' in log, ('an optional sandbox did not run the command with a warning',
+                                                            log[-800:])
+        print('PASS Mist starts configured commands confined, and refuses them only when a sandbox is required')
+        success = True
+    finally:
+        f.close(failed=not success)
+
+
+try:
+    {'helper': helper_mode, 'devices': devices_mode, 'mist': mist_mode}[mode]()
+finally:
+    shutil.rmtree(work, ignore_errors=True)

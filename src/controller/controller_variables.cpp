@@ -292,7 +292,7 @@ namespace Controller{
     // Rewrite target command
     std::deque<std::string> args;
     Util::shellSplit(target, args);
-    if (!Util::Procs::mayRunConfigured(args)) { return true; }
+    if (!Util::Procs::prepareConfigured(args)) { return true; }
     VarExec & ve = varExecs[name];
     // Run and get stdout
     int fdOut = -1;

@@ -36,7 +36,7 @@ namespace Mist{
       if (config->getString("target").substr(0, 9) == "mkv-exec:"){
         std::deque<std::string> args;
         Util::shellSplit(config->getString("target").substr(9), args);
-        if (!Util::Procs::mayRunConfigured(args)) {
+        if (!Util::Procs::prepareConfigured(args)) {
           Util::logExitReason(ER_EXEC_FAILURE, "this command is not allowed as a target");
           onFail("This command is not allowed as a target", true);
           return;

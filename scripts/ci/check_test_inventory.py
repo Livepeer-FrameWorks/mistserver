@@ -181,6 +181,12 @@ required.update({
     'The FFMPEG process builds a layer with a path longer than 255 bytes',
     'The FFMPEG process does not run ffmpeg where it is not allowed',
 })
+if sys.platform.startswith('linux'):
+    required.update({
+        'The sandbox helper confines reads, writes, the network and inherited descriptors',
+        'Hardware device nodes stay usable in the sandbox of configured commands',
+        'Configured commands run in their sandbox, which only refuses them when it is required',
+    })
 missing = sorted(required - names)
 assert not missing, 'required regression tests are absent: ' + ', '.join(missing)
 output = build / 'meson-logs' / 'ingest-capacity-test-inventory.json'

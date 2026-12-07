@@ -39,6 +39,7 @@ namespace Util{
     static pid_t StartPiped(const std::deque<std::string> & argDeq, int *fdIn, int *fdOut, int *fdErr,
                             const std::deque<std::string> & env);
     static bool mayRunConfigured(const std::deque<std::string> & argDeq);
+    static bool prepareConfigured(std::deque<std::string> & args);
     static void Stop(pid_t name);
     static void hangup(pid_t name);
     static void Murder(pid_t name);

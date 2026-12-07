@@ -13,6 +13,10 @@ utils = [
     {'name': 'Foghorn',   'file': 'foghorn'},
 ]
 
+if host_machine.system() == 'linux'
+  utils += {'name': 'Sandbox', 'file': 'sandbox'}
+endif
+
 if get_option('LOAD_BALANCE')
   utils += {'name': 'Load', 'file': 'load'}
 endif

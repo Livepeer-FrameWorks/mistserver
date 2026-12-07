@@ -200,7 +200,7 @@ namespace Triggers{
       std::deque<std::string> args;
       args.push_back(value);
       args.push_back(trigger);
-      if (!Util::Procs::mayRunConfigured(args)) {
+      if (!Util::Procs::prepareConfigured(args)) {
         submitTriggerStat(trigger, tStartMs, false);
         return failedResult(defaultResponse, onFail);
       }
