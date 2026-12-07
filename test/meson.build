@@ -1091,12 +1091,18 @@ if host_machine.system() != 'windows'
       'Hardware device nodes stay usable in the sandbox of configured commands': 'devices',
       'Configured commands run in their sandbox, which only refuses them when it is required': 'mist',
       'With the network off the sandbox also refuses MPTCP sockets': 'mptcp',
+      'The sandbox acts on kernels without Landlock or with older Landlock as its policy says': 'abi',
     }
       test(name, find_program('python3'),
            args: [files('configured_sandbox_integration.py'), mode, meson.project_build_root()],
            depends: [exec_tgts.get('MistUtilSandbox'), exec_tgts.get('MistController'), exec_tgts.get('MistInTS')],
            suite: 'Controller', timeout: 120, is_parallel: false)
     endforeach
+    sandboxthreadstest = executable('sandboxthreadstest', 'sandbox_threads_unit.cpp', header_tgts,
+                                    dependencies: libmist_dep)
+    test('Many threads start configured commands through their sandbox at once', sandboxthreadstest,
+         args: [meson.project_build_root()], depends: [exec_tgts.get('MistUtilSandbox')],
+         suite: 'Controller', timeout: 120, is_parallel: false)
   endif
   test('Only allowed programs run from the configuration', find_program('python3'),
        args: [files('configured_command_integration.py'), meson.project_build_root()],

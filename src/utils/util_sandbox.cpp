@@ -13,6 +13,8 @@
 ///    remove in.
 ///  - MIST_CONFIGURED_NET: "any" allows network access; anything else allows none (TCP always, UDP
 ///    where the kernel can restrict it, and MPTCP sockets and io_uring through a seccomp filter).
+///  - MIST_CONFIGURED_SANDBOX_TEST_ABI: for tests only, acts as if the kernel had this older
+///    Landlock ABI, or none with 0.
 ///  - MIST_CONFIGURED_DEVICES: colon-separated glob patterns of device nodes the command may open
 ///    for reading and writing and send ioctls to. Unset, these are the basic character devices and
 ///    the nodes of GPUs, video capture and accelerators, so hardware encoding and decoding keep
@@ -218,7 +220,14 @@ int main(int argc, char *argv[]) {
     return REFUSED;
   }
 
-  const long abi = createRuleset(0, 0, CREATE_RULESET_VERSION);
+  long abi = createRuleset(0, 0, CREATE_RULESET_VERSION);
+  // Tests act as if the kernel had an older Landlock, or none (0); never a newer one.
+  const char *testAbi = getenv("MIST_CONFIGURED_SANDBOX_TEST_ABI");
+  const bool olderAbi = testAbi && *testAbi && atol(testAbi) < abi;
+  if (olderAbi) {
+    abi = atol(testAbi);
+    if (abi < 1) { errno = EOPNOTSUPP; }
+  }
   if (abi < 1) {
     FAIL_MSG("Sandbox: the kernel has no Landlock (%s); not running %s", strerror(errno), arg < argc ? argv[arg] : "");
     return REFUSED;
@@ -243,7 +252,8 @@ int main(int argc, char *argv[]) {
   // the ruleset that names them, and then only TCP is restricted.
   long ruleset = -1;
   bool udp = false;
-  if (netNone) {
+  // An older ABI than the kernel's only stands in for an older kernel when it leaves UDP open too.
+  if (netNone && (!olderAbi || abi >= 10)) {
     RulesetAttr withUdp = attr;
     withUdp.net |= NET_BIND_UDP | NET_SEND_UDP;
     ruleset = createRuleset(&withUdp, sizeof(withUdp), 0);

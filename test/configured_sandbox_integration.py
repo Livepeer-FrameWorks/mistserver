@@ -14,6 +14,9 @@ configured command through MistUtilSandbox, which confines it with Landlock befo
             when none is; a required sandbox refuses the command when the helper is missing, an
             optional one lets it run with a warning.
   mptcp     with network off, MPTCP sockets (which Landlock's TCP rules do not see) are refused too.
+  abi       MIST_CONFIGURED_SANDBOX_TEST_ABI makes the helper act as if the kernel had an older
+            Landlock or none: it refuses without Landlock and where the ABI cannot keep the network
+            off, restricts TCP only on ABI 4, and Mist warns or refuses as the policy says.
 Linux with Landlock only; elsewhere the test skips.
 """
 import ctypes
@@ -38,9 +41,11 @@ def landlock_abi():
 
 
 ABI = landlock_abi()
-if not ABI or not helper.exists():
-    print('SKIP: needs Linux with Landlock and MistUtilSandbox (ABI %d)' % ABI)
+if not ABI:
+    # The CI inventory accepts this skip only with this exact reason (check_test_inventory.py).
+    print('SKIP: the kernel has no Landlock')
     sys.exit(77)
+assert helper.exists(), ('MistUtilSandbox is missing from the build', helper)
 
 work = Path(tempfile.mkdtemp(prefix='mist-sandbox-'))
 inside, outside = work / 'inside', work / 'outside'
@@ -208,7 +213,74 @@ def mptcp_mode():
     print('PASS with network off the sandbox refuses MPTCP sockets as well')
 
 
+def abi_mode():
+    def at(abi, command, **kwargs):
+        env_before = os.environ.get('MIST_CONFIGURED_SANDBOX_TEST_ABI')
+        os.environ['MIST_CONFIGURED_SANDBOX_TEST_ABI'] = str(abi)
+        try:
+            return sandboxed(command, **kwargs)
+        finally:
+            if env_before is None:
+                os.environ.pop('MIST_CONFIGURED_SANDBOX_TEST_ABI')
+            else:
+                os.environ['MIST_CONFIGURED_SANDBOX_TEST_ABI'] = env_before
+
+    none = at(0, ['true'])
+    assert none.returncode == 126 and 'no Landlock' in none.stderr, ('without Landlock the helper must refuse',
+                                                                     none.returncode, none.stderr)
+    low = at(3, ['true'])
+    assert low.returncode == 126 and 'cannot restrict network' in low.stderr, (
+        'ABI 3 cannot keep the network off, so the helper must refuse', low.returncode, low.stderr)
+    ok(at(3, ['cat', str(inside / 'readable')], net='any'), 'reading a granted file at ABI 3')
+    refused(at(3, ['cat', str(outside / 'secret')], net='any'), 'reading outside at ABI 3')
+    tcp = at(4, ['true'], extra=('--print',))
+    assert tcp.returncode == 0 and 'udp open' in tcp.stdout, ('ABI 4 restricts TCP only', tcp.stdout, tcp.stderr)
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    listener.listen(4)
+    connect = [python, '-c', 'import socket; socket.create_connection(("127.0.0.1", %d), 5)' % listener.getsockname()[1]]
+    refused(at(4, connect), 'a TCP connection at ABI 4 with network none')
+    listener.close()
+    print('PASS the helper refuses without Landlock and where an older ABI cannot keep the network off')
+
+    # Mist itself with no Landlock: an optional sandbox runs the command with a warning, a required
+    # one refuses it.
+    from controller_capacity_lifecycle_integration import Fixture
+    f = Fixture(build / 'MistController', None)
+    f.env['MIST_ALLOWED_COMMANDS'] = 'sh'
+    success = False
+    try:
+        marker = inside / 'marker'
+        for required in (False, True):
+            marker.unlink(missing_ok=True)
+            env = dict(f.env, MIST_CONFIGURED_READ_PATHS=SYSTEM, MIST_CONFIGURED_SANDBOX_TEST_ABI='0')
+            if required:
+                env['MIST_CONFIGURED_SANDBOX'] = 'required'
+            log = f.root / 'input.log'
+            child = subprocess.Popen([str(build / 'MistInTS'), '-s', f.stream,
+                                      'ts-exec:sh -c "touch %s; sleep 5"' % marker], env=env, cwd=f.root,
+                                     stdin=subprocess.DEVNULL, stdout=log.open('w'), stderr=subprocess.STDOUT)
+            f.children.append(child)
+            deadline = time.monotonic() + 4
+            while not marker.exists() and child.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            child.terminate()
+            child.wait(timeout=10)
+            text = log.read_text(errors='replace')
+            if required:
+                assert not marker.exists() and 'no Landlock' in text, ('a required sandbox ran without Landlock',
+                                                                        text[-600:])
+            else:
+                assert marker.exists() and 'run without their sandbox' in text, (
+                    'an optional sandbox must run the command with a warning without Landlock', text[-600:])
+        print('PASS without Landlock Mist warns for an optional sandbox and refuses a required one')
+        success = True
+    finally:
+        f.close(failed=not success)
+
+
 try:
-    {'helper': helper_mode, 'devices': devices_mode, 'mist': mist_mode, 'mptcp': mptcp_mode}[mode]()
+    {'helper': helper_mode, 'devices': devices_mode, 'mist': mist_mode, 'mptcp': mptcp_mode,
+     'abi': abi_mode}[mode]()
 finally:
     shutil.rmtree(work, ignore_errors=True)

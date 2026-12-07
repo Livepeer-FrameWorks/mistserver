@@ -472,7 +472,13 @@ bool Util::Procs::prepareConfigured(std::deque<std::string> & args) {
   static bool warned = false;
   std::string missing;
 #if defined(__linux__) && defined(SYS_landlock_create_ruleset)
-  const long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, 1U /* LANDLOCK_CREATE_RULESET_VERSION */);
+  long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, 1U /* LANDLOCK_CREATE_RULESET_VERSION */);
+  // Tests act as if the kernel had no Landlock with 0 (see util_sandbox.cpp).
+  const char *testAbi = getenv("MIST_CONFIGURED_SANDBOX_TEST_ABI");
+  if (testAbi && *testAbi && atol(testAbi) < 1) {
+    abi = 0;
+    errno = EOPNOTSUPP;
+  }
   if (abi < 1) { missing = std::string("the kernel has no Landlock (") + strerror(errno) + ")"; }
 #else
   missing = "configured commands can only be confined on Linux";

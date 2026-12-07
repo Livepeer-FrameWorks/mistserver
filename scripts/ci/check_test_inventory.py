@@ -188,6 +188,8 @@ if sys.platform.startswith('linux'):
         'Hardware device nodes stay usable in the sandbox of configured commands',
         'Configured commands run in their sandbox, which only refuses them when it is required',
         'With the network off the sandbox also refuses MPTCP sockets',
+        'The sandbox acts on kernels without Landlock or with older Landlock as its policy says',
+        'Many threads start configured commands through their sandbox at once',
     })
 missing = sorted(required - names)
 assert not missing, 'required regression tests are absent: ' + ', '.join(missing)
