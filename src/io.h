@@ -21,6 +21,7 @@ namespace Mist{
     struct ReadTracks {
         std::string stream;
         std::set<size_t> tracks;
+        uint64_t readMs = 0; ///< source time this reader has read up to, 0 before its first packet
     };
 
     bool isBuffered(size_t idx, uint32_t keyNum, DTSC::Meta & aMeta);
@@ -52,7 +53,7 @@ namespace Mist{
     /// data loss is visible without flooding the log per packet.
     bool shouldLogPacketDrop(uint32_t packTrack);
     void markFrameRefused(uint8_t reason);
-    void publishProcessSource();
+    void publishProcessSource(uint64_t readMs);
     void measureJitterAgainstSource(uint32_t packTrack, DTSC::Meta & aMeta);
     ReadTracks publishedSource; ///< what this reader in a process last published as its source
     /// The streams other than its own that the readers of this process read, for its writer.

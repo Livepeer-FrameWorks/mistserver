@@ -679,14 +679,17 @@ namespace Mist{
 
   /// In a process: called by a reader of the process to record which tracks of which stream it
   /// reads, for measureJitterAgainstSource().
-  void InOutBase::publishProcessSource() {
+  void InOutBase::publishProcessSource(uint64_t readMs) {
     std::set<size_t> tracks;
     for (const auto & it : userSelect) {
       if (it.first != INVALID_TRACK_ID) { tracks.insert(it.first); }
     }
-    if (tracks == publishedSource.tracks && streamName == publishedSource.stream) { return; }
+    if (tracks == publishedSource.tracks && streamName == publishedSource.stream && readMs == publishedSource.readMs) {
+      return;
+    }
     publishedSource.stream = streamName;
     publishedSource.tracks = tracks;
+    publishedSource.readMs = readMs;
     std::lock_guard<std::mutex> guard(processSourcesMutex);
     processSources[this] = publishedSource;
   }
@@ -695,9 +698,12 @@ namespace Mist{
   /// its source made them. A source that went silent, or whose feed the buffer paused, leaves the
   /// process nothing to work on: what it writes next arrives late by that gap, which is lateness
   /// of the source (measured on the source tracks) and no jitter of the tracks of the process.
-  /// Their jitter is therefore measured against the newest source time the process had available
-  /// instead of the wall clock. A live source advances at real time, so the delay of the
-  /// processing itself and its variation still count.
+  /// Their jitter is therefore measured against the source time the process has read up to
+  /// instead of the wall clock. A source that resumes after a feed pause can hand over seconds at
+  /// once; the newest time it made available then runs ahead of what the process could work on
+  /// yet, so the newest available time only counts for readers that have read nothing. A live
+  /// source advances at real time, so the delay of the processing itself and its variation still
+  /// count.
   void InOutBase::measureJitterAgainstSource(uint32_t packTrack, DTSC::Meta & aMeta) {
     std::map<const InOutBase *, ReadTracks> sources;
     {
@@ -706,6 +712,15 @@ namespace Mist{
     }
     bool known = false;
     uint64_t newestMs = 0;
+    for (const auto & source : sources) {
+      if (source.first == this || !source.second.readMs) { continue; }
+      known = true;
+      newestMs = std::max(newestMs, source.second.readMs);
+    }
+    if (known) {
+      aMeta.setJitterSourceClock(packTrack, newestMs);
+      return;
+    }
     for (const auto & source : sources) {
       if (source.first == this) { continue; }
       DTSC::Meta *srcMeta = &aMeta;
