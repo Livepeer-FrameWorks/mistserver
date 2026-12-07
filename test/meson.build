@@ -2332,6 +2332,11 @@ if host_machine.system() != 'windows' and ffmpeg_program.found()
        depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutRTMP'], exec_tgts['MistInBuffer'],
                  exec_tgts['MistOutEBML'], exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
        suite: 'Controller', timeout: 90, is_parallel: false)
+  test('A stream that starts without its configuration page still has its configured tags', find_program('python3'),
+       args: [files('stream_tags_without_page_integration.py'), exec_tgts['MistController'], ffmpeg_program],
+       depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutRTMP'], exec_tgts['MistInBuffer'],
+                 exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
+       suite: 'Controller', timeout: 90, is_parallel: false)
 endif
 
 if exec_tgts.has_key('MistOutHLS')

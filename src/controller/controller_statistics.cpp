@@ -185,12 +185,13 @@ void Controller::streamStarted(std::string stream){
   INFO_MSG("Stream %s became active", stream.c_str());
   {
     streamTotals & sT = streamStats[stream];
-    JSON::Value strCnf = Util::getStreamConfig(stream);
-    if (strCnf.isMember("tags")){
-      jsonForEachConst(strCnf["tags"], it){
-        sT.tags.insert(it->asString());
-      }
-      INFO_MSG("Applied %" PRIu32 " tags to stream %s from config",strCnf["tags"].size() , stream.c_str());
+    // From the configuration itself, under configMutex, not from the stream's page: that page can
+    // be missing while the stream starts, and these tags then stay away for the whole run.
+    const std::string base = stream.substr(0, stream.find_first_of("+ "));
+    if (Storage["streams"].isMember(base) && Storage["streams"][base].isMember("tags")) {
+      const JSON::Value & tags = Storage["streams"][base]["tags"];
+      jsonForEachConst (tags, it) { sT.tags.insert(it->asString()); }
+      INFO_MSG("Applied %" PRIu32 " tags to stream %s from config", tags.size(), stream.c_str());
     }
     if (tagQueue.count(stream)){
       tagQueueItem & q = tagQueue[stream];
