@@ -116,6 +116,17 @@ try:
             'the MP4 recording does not skip the AAC priming in its edit list', priming, audio)
         assert video and abs(audio[1] - video[0]) < 0.002, ('with the priming skipped, the audio must start with the video',
                                                             audio, video)
+        # The edit list skips exactly the priming samples, not what a millisecond clock rounds them to.
+        first = json.loads(subprocess.check_output(
+            [ffprobe, '-v', 'error', '-select_streams', 'a', '-show_packets', '-read_intervals', '%+#1',
+             '-show_entries', 'packet=pts_time:packet_side_data=skip_samples', '-of', 'json', str(recording)],
+            env=f.tool_env, timeout=60)).get('packets', [{}])[0]
+        skipped = sum(int(d.get('skip_samples', 0)) for d in first.get('side_data_list', []))
+        rate = probe_start(source, 'a')[1]
+        priming_samples = round(priming * rate)
+        print('first audio packet: %s; skipped %d of %d priming samples' % (first, skipped, priming_samples), flush=True)
+        assert skipped == priming_samples, ('the MP4 edit list does not trim exactly the priming samples', skipped,
+                                            priming_samples)
         print('PASS an MP4 recording skips the AAC priming in its edit list', flush=True)
     if mode == 'mkv-input':
         # The recording read back by Mist keeps the priming it declares.

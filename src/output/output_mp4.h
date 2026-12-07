@@ -88,6 +88,9 @@ namespace Mist{
 
     uint64_t mp4HeaderSize(uint64_t &fileSize, int fragmented = 0) const;
     uint64_t primingMs(size_t track) const;
+    uint32_t trackTimescale(size_t track) const;
+    uint64_t trackTime(size_t track, uint64_t ms) const;
+    uint64_t trackSpan(size_t track, uint64_t startMs, uint64_t durationMs) const;
     bool mp4Header(Util::ResizeablePointer & headOut, uint64_t &size, int fragmented = 0);
 
     uint64_t mp4moofSize(uint64_t startFragmentTime, uint64_t endFragmentTime, uint64_t &mdatSize, std::map<size_t, DTSC::Keys *> & keysCache) const;
