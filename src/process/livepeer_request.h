@@ -83,6 +83,15 @@ namespace Mist {
   /// allowance), so this process waits as long as the gateway works on it.
   static const uint64_t LIVEPEER_SESSION_SETUP_ALLOWANCE_MS = 2000;
 
+  /// The minimum speed a segment's budget holds the gateway to, or 0: a configured deadline_ms
+  /// with a positive min_speed gives every segment at least the time that speed needs, so a
+  /// budget it spends without a result shows the job's orchestrators ran below that speed.
+  inline double livepeerBudgetMinSpeed(const JSON::Value & options) {
+    int64_t configured = options.isMember("deadline_ms") ? options["deadline_ms"].asInt() : 0;
+    double minSpeed = options.isMember("min_speed") ? options["min_speed"].asDouble() : 0;
+    return configured > 0 && minSpeed > 0 ? minSpeed : 0;
+  }
+
   /// The gateway's total budget for one segment, from its receipt of the
   /// upload to the end of the response, sent as deadlineMs on every upload. A
   /// configured deadline_ms (VOD) applies, but never below what the job's
@@ -95,8 +104,8 @@ namespace Mist {
                                             uint32_t segmentsAhead = 0) {
     int64_t configured = options.isMember("deadline_ms") ? options["deadline_ms"].asInt() : 0;
     uint64_t deadlineMs = configured > 0 ? (uint64_t)configured : segmentDurationMs + 1000;
-    double minSpeed = options.isMember("min_speed") ? options["min_speed"].asDouble() : 0;
-    if (configured > 0 && minSpeed > 0) {
+    double minSpeed = livepeerBudgetMinSpeed(options);
+    if (minSpeed > 0) {
       double atMinSpeed = ((double)segmentDurationMs / minSpeed + 1000) * (1 + (double)segmentsAhead);
       if (atMinSpeed > (double)LIVEPEER_MAX_DEADLINE_MS) { atMinSpeed = (double)LIVEPEER_MAX_DEADLINE_MS; }
       if ((uint64_t)atMinSpeed > deadlineMs) { deadlineMs = (uint64_t)atMinSpeed; }

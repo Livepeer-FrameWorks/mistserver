@@ -90,8 +90,11 @@ int main() {
     // the job are still being worked on also waits for them.
     assert(Mist::livepeerSegmentDeadlineMs(vod, 20020, false, 1) == 82080);
     assert(Mist::livepeerSegmentDeadlineMs(vod, 2000, false, 3) == 30000);
+    // A budget the minimum speed held the gateway to names that speed.
+    assert(Mist::livepeerBudgetMinSpeed(vod) == 0.5);
     // Without a usable minimum speed the configured deadline applies as is.
     vod["min_speed"] = 0;
+    assert(Mist::livepeerBudgetMinSpeed(vod) == 0);
     assert(Mist::livepeerSegmentDeadlineMs(vod, 20020, false, 1) == 30000);
     vod.removeMember("min_speed");
     assert(Mist::livepeerSegmentDeadlineMs(vod, 20020, false) == 30000);
@@ -99,6 +102,7 @@ int main() {
     JSON::Value liveSpeed;
     liveSpeed["min_speed"] = 0.5;
     assert(Mist::livepeerSegmentDeadlineMs(liveSpeed, 20020, false, 1) == 21020);
+    assert(Mist::livepeerBudgetMinSpeed(liveSpeed) == 0);
   }
 
   {

@@ -1122,9 +1122,17 @@ void uploadThread(size_t myNum){
             uint32_t misses = consecutiveBudgetMisses.fetch_add(1, std::memory_order_relaxed) + 1;
             Mist::LivepeerBudgetMissStep missStep = Mist::livepeerBudgetMissStep(Mist::opt, Util::streamName, misses);
             if (missStep == Mist::LivepeerBudgetMissStep::Fallback) {
-              procExit.log(ER_FORMAT_SPECIFIC, 2,
-                           "Livepeer gateway had no result for segment %s within its %" PRIu64 " ms budget (%" PRIu32 " consecutive)",
-                           JSON::Value(mySeg.keyNo).asString().c_str(), deadlineMs, misses);
+              double minSpeed = Mist::livepeerBudgetMinSpeed(Mist::opt);
+              if (minSpeed > 0) {
+                procExit.log(ER_FORMAT_SPECIFIC, 2,
+                             "Livepeer gateway had no result for segment %s within its %" PRIu64 " ms budget (%" PRIu32
+                             " consecutive): the time the job's minimum speed of %.2fx allows",
+                             JSON::Value(mySeg.keyNo).asString().c_str(), deadlineMs, misses, minSpeed);
+              } else {
+                procExit.log(ER_FORMAT_SPECIFIC, 2,
+                             "Livepeer gateway had no result for segment %s within its %" PRIu64 " ms budget (%" PRIu32 " consecutive)",
+                             JSON::Value(mySeg.keyNo).asString().c_str(), deadlineMs, misses);
+              }
               requestLivepeerStop("segment budget spent without a result");
               return;
             }
