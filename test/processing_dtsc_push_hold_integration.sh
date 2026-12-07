@@ -164,14 +164,23 @@ if [ ! -s "$capture" ]; then
   echo "capturing the DTSC push of the source failed" >&2
   exit 1
 fi
-# A sync push says so in its push command, the first unit of the capture.
+# A sync push says so in its push command. A slow pusher can send a ping command before it, so
+# the check reads the first command that is a push.
 push_command_sync=$("$python" -c '
 import struct, sys
 data = open(sys.argv[1], "rb").read()
-size = struct.unpack(">I", data[4:8])[0]
-print(1 if data[:4] == b"DTCM" and b"\x00\x04sync" in data[8:8 + size] else 0)
+offset = 0
+while offset + 8 <= len(data):
+    size = struct.unpack(">I", data[offset + 4:offset + 8])[0]
+    unit = data[offset + 8:offset + 8 + size]
+    if data[offset:offset + 4] == b"DTCM" and b"\x00\x03cmd\x02\x00\x00\x00\x04push" in unit:
+        print(1 if b"\x00\x04sync" in unit else 0)
+        break
+    offset += 8 + size
+else:
+    print("none")
 ' "$capture")
-if [ "$push_command_sync" -ne "$sync_mode" ]; then
+if [ "$push_command_sync" != "$sync_mode" ]; then
   echo "the captured push command does not match sync mode $sync_mode" >&2
   exit 1
 fi
