@@ -130,7 +130,8 @@ RUN tar -C /mist-install/usr/local -cf /mist-runtime.tar \
       -T /mist-install/usr/local/share/mistserver/installed-files.txt \
     && mkdir -p /mist-runtime/usr/local \
     && tar -C /mist-runtime/usr/local -xf /mist-runtime.tar \
-    && bash /src/scripts/ONNX/isolate_native_libraries.sh /mist-runtime/usr/local /opt/mist-onnx
+    && bash /src/scripts/ONNX/isolate_native_libraries.sh /mist-runtime/usr/local /opt/mist-onnx \
+    && sh /src/scripts/package-manifest.sh /mist-runtime/usr/local
 
 FROM ${RUNTIME_BASE} AS runtime-cpu
 FROM ${RUNTIME_BASE} AS runtime-cuda

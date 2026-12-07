@@ -43,6 +43,8 @@ ARG VERSION=Unknown
 ARG TARGETPLATFORM
 ARG RELEASE=Docker_${TARGETPLATFORM}
 RUN mkdir /build/ && cd /build && meson setup /src --buildtype=debugoptimized -DDOCKERRUN=true -DNOUPDATE=true -DDEBUG=${DEBUG} -DVERSION=${VERSION} -DRELEASE=${RELEASE} -DWITH_AV=true -Dstrip=true ${MIST_OPTS} && ninja install
+# The image gets this /usr/local as it is: list its files with their hashes (see README.md).
+RUN sh /src/scripts/package-manifest.sh /usr/local
 
 # Upload debug symbols if requested
 ARG OUTPUT_DBG

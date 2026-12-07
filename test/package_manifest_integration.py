@@ -68,5 +68,22 @@ try:
         assert before and 'scripts/package-manifest.sh' in before[-1], (
             'a package is packed without writing its file list right before', workflow[i].strip())
     print('PASS every release package writes its file list right before it is packed', flush=True)
+
+    # Each image writes the list into the tree it copies into its runtime layer, after the last
+    # step that changes a file of that tree.
+    for name, tree, last_change in (('Dockerfile.mistserver', '/usr/local', 'ninja install'),
+                                    ('Dockerfile.mistserver-onnx', '/mist-runtime/usr/local',
+                                     'isolate_native_libraries.sh')):
+        steps = re.split(r'\n(?=[A-Z]+ )', (source / name).read_text())
+        changed = max(i for i, step in enumerate(steps) if last_change in step)
+        listed = [i for i, step in enumerate(steps)
+                  if re.search(r'scripts/package-manifest\.sh\s+' + re.escape(tree) + r'\b', step)]
+        copied = [i for i, step in enumerate(steps) if step.startswith('COPY --from=mist_build ' + tree + '/')]
+        assert listed and copied, (name, 'does not list the files of', tree, listed, copied)
+        changes_after = [steps[i].split('\n')[0] for i in range(listed[-1] + 1, copied[0])
+                         if re.search(r'\b(install|cp|patchelf|strip|isolate)\b', steps[i]) and tree in steps[i]]
+        assert listed[-1] >= changed and not changes_after, (
+            name, 'writes its file list before the last change to', tree, changes_after)
+    print('PASS every Docker image lists its installed files with their hashes', flush=True)
 finally:
     shutil.rmtree(work, ignore_errors=True)
