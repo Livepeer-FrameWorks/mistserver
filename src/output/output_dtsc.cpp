@@ -366,6 +366,12 @@ namespace Mist{
         std::string toRec = myConn.Received().copy(8);
         unsigned long rSize = Bit::btohl(toRec.c_str() + 4);
         if (!myConn.Received().available(8 + rSize)){return;}// abort - not enough data yet
+        // The push stops at the feed limit between two packets, not only between two reads: one
+        // read can hold seconds of a source with small frames. The rest waits where it is.
+        if (pushHeldByFeedPause()) {
+          pushInputPending = true;
+          return;
+        }
         std::string dataPacket = myConn.Received().remove(8 + rSize);
         DTSC::Packet inPack(dataPacket.data(), dataPacket.size(), true);
         size_t tid = M.trackIDToIndex(inPack.getTrackId(), getpid());

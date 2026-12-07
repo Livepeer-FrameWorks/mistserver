@@ -647,6 +647,9 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('A synchronous DTSC push that ends during a feed pause keeps the tail it left unread',
            processingdtscpushholdtest, args: processingdtscpushholdargs, env: {'MIST_DTSC_PUSH_SYNC': '1'},
            suite: 'Processing', timeout: 300, is_parallel: false)
+      test('A DTSC push of small frames stops at the feed hold, not at the end of its last read',
+           processingdtscpushholdtest, args: processingdtscpushholdargs,
+           env: {'MIST_DTSC_PUSH_SMALL_FRAMES': '1'}, suite: 'Processing', timeout: 300, is_parallel: false)
       processingpipeholdtest = find_program('processing_pipe_hold_integration.sh')
       processingpipeholdargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                                 exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInH264'),

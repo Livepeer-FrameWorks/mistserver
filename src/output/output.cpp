@@ -2393,6 +2393,15 @@ namespace Mist{
         stats();
         continue;
       }
+      // What a push left in its receive buffer at the feed limit comes before anything it reads.
+      if (pushInputPending) {
+        pushInputPending = false;
+        if (myConn.Received().size()) {
+          onRequest();
+          lastRecv = Util::bootSecs();
+          continue;
+        }
+      }
 
       size_t task = evLp.await(maxWait);
       thisBootMs = Util::bootMS();

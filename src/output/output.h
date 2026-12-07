@@ -98,6 +98,7 @@ namespace Mist{
     virtual bool pushBackpressure();
     bool pushFeedPauseLogged = false; ///< This push logged that it cannot follow the current feed pause.
     bool pushCatchingUp = false; ///< This push was held by a feed pause and still has data from then to read.
+    bool pushInputPending = false; ///< This push stopped at the feed limit with received data left to handle.
     bool pushRepliesDeferred();
     mutable IPC::sharedPage streamConfPage; ///< the configuration page processingControlledRealtime read
     mutable Util::RelAccX streamConf;

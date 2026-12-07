@@ -16,6 +16,9 @@
 # By default MistOutDTSC sends a file track by track, so the audio it sends trails the video by tens
 # of seconds, and the push reaches the end of the video long before the end of the audio.
 # MIST_DTSC_PUSH_SYNC=1 captures the push in sync mode instead, which interleaves the tracks by time.
+# MIST_DTSC_PUSH_SMALL_FRAMES=1 pushes one video track at 100 kb/s with a keyframe every 2 s, so a
+# single read of the connection holds most of a GOP; each pause must then find the source within
+# 100 ms of the hold threshold.
 set -eu
 
 if [ "$#" -ne 11 ]; then
@@ -120,11 +123,20 @@ wait_for() {
 }
 
 source_media="$work/source.mp4"
-"$ffmpeg" -hide_banner -loglevel error -y \
-  -f lavfi -i testsrc2=size=320x180:rate=25:duration="$source_duration" \
-  -f lavfi -i sine=frequency=997:sample_rate=48000:duration="$source_duration" \
-  -c:v libx264 -pix_fmt yuv420p -preset veryfast -b:v 1000k -g 50 -keyint_min 50 -bf 0 -sc_threshold 0 \
-  -c:a aac -b:a 32k -movflags +faststart "$source_media"
+if [ "${MIST_DTSC_PUSH_SMALL_FRAMES:-0}" = 1 ]; then
+  "$ffmpeg" -hide_banner -loglevel error -y \
+    -f lavfi -i testsrc2=size=320x180:rate=25:duration="$source_duration" \
+    -c:v libx264 -pix_fmt yuv420p -preset veryfast -b:v 100k -maxrate 100k -bufsize 200k -g 50 -keyint_min 50 \
+    -bf 0 -sc_threshold 0 -an -movflags +faststart "$source_media"
+  max_overshoot=100
+else
+  "$ffmpeg" -hide_banner -loglevel error -y \
+    -f lavfi -i testsrc2=size=320x180:rate=25:duration="$source_duration" \
+    -f lavfi -i sine=frequency=997:sample_rate=48000:duration="$source_duration" \
+    -c:v libx264 -pix_fmt yuv420p -preset veryfast -b:v 1000k -g 50 -keyint_min 50 -bf 0 -sc_threshold 0 \
+    -c:a aac -b:a 32k -movflags +faststart "$source_media"
+  max_overshoot=1000
+fi
 source_bytes=$(wc -c <"$source_media" | tr -d ' ')
 sink_rate=$(awk -v b="$source_bytes" -v d="$source_duration" -v s="$sink_speed" 'BEGIN { printf "%d", b / d * s }')
 
@@ -227,10 +239,17 @@ if b'Pong!' not in replies:
     sys.exit(1)
 start = time.monotonic()
 sent = 0
+burst = os.environ.get('MIST_DTSC_PUSH_SMALL_FRAMES') == '1'
 while i < len(units) and not paused():
-    s.sendall(units[i])
-    sent += len(units[i])
-    i += 1
+    # With small frames, each write carries a whole GOP, as a sender with a backlog writes it, so
+    # one read of the connection holds the keyframe and up to 2 s of frames behind it.
+    end = i + 1
+    while burst and end < len(units) and units[end][:4] == b'DTP2' and b'\x00\x08keyframe' not in units[end]:
+        end += 1
+    chunk = b''.join(units[i:end])
+    s.sendall(chunk)
+    sent += len(chunk)
+    i = end
     ahead = sent / rate - (time.monotonic() - start)
     if ahead > 0:
         time.sleep(ahead)
@@ -317,14 +336,15 @@ if grep -hE 'Data page .* was deleted|Timeout while waiting for requested key|da
   echo "processing readers lost source data" >&2
   exit 1
 fi
-# The push stops reading where the buffer pauses the feed, so each pause finds the source at most
-# about one read past the hold threshold, measured on the track the slowest reader is least ahead
-# on. A push that stops only once its newest track reaches the hold reads on through whatever its
-# trailing track still has to catch up, until the buffer's next scan of its readers.
+# The push stops taking in packets where the buffer pauses the feed, so each pause finds the source
+# about at the hold threshold, measured on the track the slowest reader is least ahead on. A push
+# that handles everything one read of its connection brought runs on by all of it: most of a GOP of
+# the small-frames source. With several tracks, a trailing track may still have to catch up until
+# the buffer's next scan of its readers.
 pause_leads=$(sed -n 's/.*Processing feed paused: source leads the slowest reader by \([0-9]*\)ms (hold at \([0-9]*\)ms).*/\1 \2/p' \
   "$work/controller.log")
 echo "feed pauses (lead, hold in ms):" $pause_leads >&2
-overshoot=$(echo "$pause_leads" | awk '$1 - $2 > 1000 { print $1 "ms over a hold at " $2 "ms"; exit }')
+overshoot=$(echo "$pause_leads" | awk -v max="$max_overshoot" '$1 - $2 > max { print $1 "ms over a hold at " $2 "ms"; exit }')
 if [ -n "$overshoot" ]; then
   echo "the feed paused with the source leading the recording by $overshoot; the push read past the hold" >&2
   exit 1
