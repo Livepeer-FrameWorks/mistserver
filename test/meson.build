@@ -280,6 +280,16 @@ if host_machine.system() == 'linux'
 endif
 
 ffmpeg_program = find_program('ffmpeg', required: false)
+if host_machine.system() == 'linux' and ffmpeg_program.found()
+  resolverunavailable_preload = shared_module('resolverunavailable_preload', 'resolver_unavailable_preload.cpp',
+                                              dependencies: ccpp.find_library('dl', required: false))
+  test('The session of an input without a peer address looks up no host name', find_program('python3'),
+       args: [files('session_without_peer_integration.py'), meson.project_build_root(), ffmpeg_program,
+              resolverunavailable_preload],
+       depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInBuffer'),
+                 exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke')],
+       suite: 'Controller', timeout: 90, is_parallel: false)
+endif
 ffprobe_program = find_program('ffprobe', required: false)
 startup_timeout_program = find_program('timeout', 'gtimeout', required: false)
 if startup_timeout_program.found()

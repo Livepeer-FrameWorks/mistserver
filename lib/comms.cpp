@@ -955,8 +955,10 @@ namespace Comms{
       dataPage.init(userPageName, 0, false, false);
       if (!dataPage){
         INFO_MSG("Booting new session %s", sessionId.c_str());
+        // A connection without a peer address, such as an input reading a pipe, has no host: the
+        // session must not get a name that it would look up.
         std::string host;
-        Socket::hostBytesToStr(ip.data(), ip.size(), host);
+        if (ip.size() == 4 || ip.size() == 16) { Socket::hostBytesToStr(ip.data(), ip.size(), host); }
         pid_t thisPid;
         std::deque<std::string> args;
         args.push_back(Util::getMyPath() + "MistSession");

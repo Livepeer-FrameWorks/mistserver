@@ -182,6 +182,7 @@ required.update({
     'The FFMPEG process does not run ffmpeg where it is not allowed',
 })
 if sys.platform.startswith('linux'):
+    required.add('The session of an input without a peer address looks up no host name')
     required.update({
         'The sandbox helper confines reads, writes, the network and inherited descriptors',
         'Hardware device nodes stay usable in the sandbox of configured commands',
