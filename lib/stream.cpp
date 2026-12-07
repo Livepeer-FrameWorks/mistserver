@@ -572,8 +572,10 @@ void Util::replaceDrainedProcessingBuffer(const std::string & streamname) {
   INFO_MSG("Asking the buffer %s left after its source ended to stop once nothing reads it", streamname.c_str());
   state.mapped[STRMSTATE_PROCESS_REPLACE_OFFSET] = 1;
   // The buffer looks once per serve loop. Its own inactivity timeout ends it when a reader stops
-  // making progress, so this wait ends with it.
-  while (streamAlive(name) && sourceEnded() && !Util::Config::stopRequested()) { Util::sleep(50); }
+  // making progress, so this wait ends with it. A stopping buffer marks itself off before it
+  // releases the stream, so off still means it is on its way out.
+  const auto leaving = [&]() { return sourceEnded() || state.mapped[0] == STRMSTAT_OFF; };
+  while (streamAlive(name) && leaving() && !Util::Config::stopRequested()) { Util::sleep(50); }
 }
 
 /// Returns the PID an active input or pull process published for the given streamname,
