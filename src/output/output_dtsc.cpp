@@ -240,7 +240,9 @@ namespace Mist{
 
   void OutDTSC::handleRequests() {
     while (myConn.Received().available(8)){
-      if (myConn.Received().copy(4) == "DTCM"){
+      const std::string magic = myConn.Received().copy(4);
+      if (magic == "DTCM" || magic == "DTSC" || magic == "DTP2") { spokeDTSC = true; }
+      if (magic == "DTCM") {
         // Command message
         std::string toRec = myConn.Received().copy(8);
         unsigned long rSize = Bit::btohl(toRec.c_str() + 4);
@@ -313,7 +315,7 @@ namespace Mist{
           continue;
         }
         WARN_MSG("Unhandled DTCM command: '%s'", dScan.getMember("cmd").asString().c_str());
-      }else if (myConn.Received().copy(4) == "DTSC"){
+      } else if (magic == "DTSC") {
         // Header packet
         if (!isPushing()){
           onFail("DTSC_HEAD ignored: you are not cleared for pushing data!", true);
@@ -357,7 +359,7 @@ namespace Mist{
         std::stringstream rep;
         rep << "DTSC_HEAD parsed, we went from " << prevTracks << " to " << meta.getValidTracks().size() << " tracks. Bring on those data packets!";
         sendOk(rep.str());
-      }else if (myConn.Received().copy(4) == "DTP2"){
+      } else if (magic == "DTP2") {
         if (!isPushing()){
           onFail("DTSC_V2 ignored: you are not cleared for pushing data!", true);
           return;
@@ -399,8 +401,15 @@ namespace Mist{
         }
 
       }else{
-        // Invalid
-        onFail("Invalid packet header received. Aborting.", true);
+        // Anything can connect to this port, such as a scanner or an HTTP client. Only a peer that
+        // spoke DTSC before is a failure; the address in either line identifies the sender.
+        if (!spokeDTSC) {
+          Util::logExitReason(ER_CLEAN_REMOTE_CLOSE, "Closed the connection from %s, which did not speak DTSC",
+                              getConnectedHost().c_str());
+          onFail("Peer did not speak DTSC", false);
+          return;
+        }
+        onFail("Invalid packet header received from " + getConnectedHost() + ". Aborting.", true);
         return;
       }
     }

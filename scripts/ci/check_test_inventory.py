@@ -170,6 +170,7 @@ required.add('DTSC key lookup past a live track end resolves to the newest key')
 required.add('An SRT source read through srt-live-transmit follows the source address rules')
 required.update({
     'A stream that starts without its configuration page still has its configured tags',
+    'Non-DTSC bytes on the DTSC port are logged once with the peer address, not as a failure',
 })
 missing = sorted(required - names)
 assert not missing, 'required regression tests are absent: ' + ', '.join(missing)

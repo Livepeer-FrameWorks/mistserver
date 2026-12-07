@@ -29,6 +29,7 @@ namespace Mist{
     void handleRequests();
     void sendDeferredOks();
     bool isSyncReceiver;
+    bool spokeDTSC = false; ///< Whether the peer sent anything in DTSC framing.
     std::deque<std::string> deferredOks; ///< Replies to a pusher held back while paused data is unread.
   };
 }// namespace Mist

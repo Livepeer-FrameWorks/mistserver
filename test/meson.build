@@ -1022,6 +1022,13 @@ if host_machine.system() != 'windows'
   test('The API WebSocket cannot create the first account', find_program('python3'),
        args: [files('controller_websocket_account_integration.py'), exec_tgts.get('MistController')],
        suite: 'Controller', timeout: 90, is_parallel: false)
+  if exec_tgts.has_key('MistOutDTSC')
+    test('Non-DTSC bytes on the DTSC port are logged once with the peer address, not as a failure',
+         find_program('python3'),
+         args: [files('dtsc_invalid_peer_integration.py'), exec_tgts.get('MistController')],
+         depends: [exec_tgts.get('MistOutDTSC'), exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
+         suite: 'DTSC', timeout: 90, is_parallel: false)
+  endif
   if exec_tgts.has_key('MistOutHTTPS') and find_program('openssl', required: false).found()
     test('MistUtilCertbot installs a certificate and its token allows nothing more', find_program('python3'),
          args: [files('certbot_token_integration.py'), meson.project_build_root()],
