@@ -191,6 +191,7 @@ if sys.platform.startswith('linux'):
         'Hardware device nodes stay usable in the sandbox of configured commands',
         'Configured commands run in their sandbox, which only refuses them when it is required',
         'With the network off the sandbox also refuses MPTCP sockets',
+        'With the network off the sandbox also refuses io_uring',
         'The sandbox acts on kernels without Landlock or with older Landlock as its policy says',
         'Many threads start configured commands through their sandbox at once',
     })
@@ -215,6 +216,9 @@ environment_skips = {
     'Configured commands run in their sandbox, which only refuses them when it is required':
         'SKIP: the kernel has no Landlock',
     'With the network off the sandbox also refuses MPTCP sockets': 'SKIP: the kernel has no Landlock',
+    # Also where the runner's seccomp profile blocks io_uring, as Docker's default one does.
+    'With the network off the sandbox also refuses io_uring':
+        ('SKIP: the kernel has no Landlock', 'SKIP: io_uring is not available here'),
     'The sandbox acts on kernels without Landlock or with older Landlock as its policy says':
         'SKIP: the kernel has no Landlock',
     'Many threads start configured commands through their sandbox at once': 'SKIP: the kernel has no Landlock',
@@ -224,8 +228,9 @@ environment_skips = {
 
 
 def environment_skip(row):
-    reason = next((why for name, why in environment_skips.items() if row['name'].endswith(name)), None)
-    return reason is not None and reason in (row.get('stdout', '') + row.get('stderr', ''))
+    reasons = next((why for name, why in environment_skips.items() if row['name'].endswith(name)), ())
+    output = row.get('stdout', '') + row.get('stderr', '')
+    return any(reason in output for reason in ((reasons,) if isinstance(reasons, str) else reasons))
 
 
 if '--results' in sys.argv:

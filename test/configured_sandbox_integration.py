@@ -14,6 +14,8 @@ configured command through MistUtilSandbox, which confines it with Landlock befo
             when none is; a required sandbox refuses the command when the helper is missing, an
             optional one lets it run with a warning.
   mptcp     with network off, MPTCP sockets (which Landlock's TCP rules do not see) are refused too.
+  io_uring  with network off, io_uring, which can make sockets without the socket call, is refused;
+            skipped where io_uring is not available at all.
   abi       MIST_CONFIGURED_SANDBOX_TEST_ABI makes the helper act as if the kernel had an older
             Landlock or none: it refuses without Landlock and where the ABI cannot keep the network
             off, restricts TCP only on ABI 4, and Mist warns or refuses as the policy says.
@@ -213,6 +215,24 @@ def mptcp_mode():
     print('PASS with network off the sandbox refuses MPTCP sockets as well')
 
 
+def io_uring_mode():
+    # io_uring_setup (system call 425 on every architecture) with an empty parameter block.
+    setup = [python, '-c', 'import ctypes, os, sys\n'
+             'libc = ctypes.CDLL(None, use_errno=True)\n'
+             'fd = libc.syscall(425, 4, ctypes.byref(ctypes.create_string_buffer(120)))\n'
+             'if fd < 0:\n'
+             '    print("refused:", os.strerror(ctypes.get_errno())); sys.exit(1)\n'
+             'os.close(fd); print("io_uring works")']
+    control = subprocess.run(setup, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+    if control.returncode:
+        # The CI inventory accepts this skip only with this exact reason (check_test_inventory.py).
+        print('SKIP: io_uring is not available here (%s)' % control.stdout.strip())
+        sys.exit(77)
+    refused(sandboxed(setup), 'io_uring with network none')
+    ok(sandboxed(setup, net='any'), 'io_uring with network any')
+    print('PASS with network off the sandbox refuses io_uring, which can make sockets without the socket call')
+
+
 def abi_mode():
     def at(abi, command, **kwargs):
         env_before = os.environ.get('MIST_CONFIGURED_SANDBOX_TEST_ABI')
@@ -281,6 +301,6 @@ def abi_mode():
 
 try:
     {'helper': helper_mode, 'devices': devices_mode, 'mist': mist_mode, 'mptcp': mptcp_mode,
-     'abi': abi_mode}[mode]()
+     'abi': abi_mode, 'io_uring': io_uring_mode}[mode]()
 finally:
     shutil.rmtree(work, ignore_errors=True)

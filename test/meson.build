@@ -1091,6 +1091,7 @@ if host_machine.system() != 'windows'
       'Hardware device nodes stay usable in the sandbox of configured commands': 'devices',
       'Configured commands run in their sandbox, which only refuses them when it is required': 'mist',
       'With the network off the sandbox also refuses MPTCP sockets': 'mptcp',
+      'With the network off the sandbox also refuses io_uring': 'io_uring',
       'The sandbox acts on kernels without Landlock or with older Landlock as its policy says': 'abi',
     }
       test(name, find_program('python3'),
