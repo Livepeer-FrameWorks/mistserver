@@ -121,6 +121,15 @@ jobs:
       - name: Verify required test inventory
         run: python3 scripts/ci/check_test_inventory.py build
 
+      # The sandbox and shared memory tests skip without these; the log shows which the runner has.
+      - name: Record kernel features for the sandbox and shared memory tests
+        run: |
+          uname -r
+          cat /sys/kernel/security/lsm || true
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone 2>&1 || true
+          unshare --user --map-root-user --mount sh -c 'mount -t tmpfs -o size=64m tmpfs /dev/shm && echo "user namespace: yes"' \
+            || echo "user namespace: no"
+
       - name: Build without TLS
         run: |
           meson setup build-nossl -DNOSSL=true -DWITH_AV=true -DONNX=disabled

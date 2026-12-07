@@ -27,13 +27,15 @@ def shm_size():
 
 
 if shm_size() > 96 * 1024 * 1024:
+    # The CI inventory accepts this skip only with this exact reason (check_test_inventory.py).
+    reason = 'SKIP: no 64 MiB shared memory and no user namespace to mount one in'
     if os.environ.get('MIST_VOD_SHM_NAMESPACE') or not shutil.which('unshare'):
-        print('SKIP: no shared memory of 64 MiB available')
+        print(reason)
         sys.exit(77)
     namespace = ['unshare', '--user', '--map-root-user', '--mount', '--propagation', 'private', 'sh', '-c']
     mount = 'mount -t tmpfs -o size=64m tmpfs /dev/shm'
     if subprocess.run(namespace + [mount], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-        print('SKIP: no shared memory of 64 MiB, and no namespace to mount one in')
+        print(reason)
         sys.exit(77)
     env = dict(os.environ, MIST_VOD_SHM_NAMESPACE='1')
     sys.exit(subprocess.run(namespace + [mount + ' && exec "$@"', 'sh', sys.executable, *sys.argv], env=env).returncode)

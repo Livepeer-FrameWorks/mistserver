@@ -204,8 +204,32 @@ exceptions = {
     'Hardware upload preserves pixel buffers retained by an encoder':
         'Requires a macOS VideoToolbox hardware frame pool; not registered on Linux.',
 }
+# Tests that need something of the kernel or the runner that a host may not have. Each may skip,
+# but only with this exact reason on its output: a skip for any other reason still fails.
+environment_skips = {
+    'The sandbox helper confines reads, writes, the network and inherited descriptors': 'SKIP: the kernel has no Landlock',
+    'Hardware device nodes stay usable in the sandbox of configured commands': 'SKIP: the kernel has no Landlock',
+    'Configured commands run in their sandbox, which only refuses them when it is required':
+        'SKIP: the kernel has no Landlock',
+    'With the network off the sandbox also refuses MPTCP sockets': 'SKIP: the kernel has no Landlock',
+    'The sandbox acts on kernels without Landlock or with older Landlock as its policy says':
+        'SKIP: the kernel has no Landlock',
+    'Many threads start configured commands through their sandbox at once': 'SKIP: the kernel has no Landlock',
+    'A file stream in 64 MiB of shared memory serves segments far apart without its input dying':
+        'SKIP: no 64 MiB shared memory and no user namespace to mount one in',
+}
+
+
+def environment_skip(row):
+    reason = next((why for name, why in environment_skips.items() if row['name'].endswith(name)), None)
+    return reason is not None and reason in (row.get('stdout', '') + row.get('stderr', ''))
+
+
 if '--results' in sys.argv:
     results = [json.loads(line) for line in (build / 'meson-logs' / 'testlog.json').read_text().splitlines() if line.strip()]
+    for row in results:
+        if row.get('result') == 'SKIP' and environment_skip(row):
+            print('Accepted a skip for a missing kernel or runner feature: ' + row['name'])
     # Meson result names include the project and suite before the configured test name.
     leak_probe = 'Detached Mist children fail the process audit'
     leaked = [row['name'] for row in results
@@ -217,7 +241,7 @@ if '--results' in sys.argv:
     assert not unclean, 'fixture descendants survived cleanup: ' + ', '.join(unclean)
     skipped = [row['name'] for row in results if row.get('result') == 'SKIP' and
                (sys.platform.startswith('linux') or any(row['name'].endswith(name) for name in required)) and
-               not any(row['name'].endswith(name) for name in exceptions)]
+               not any(row['name'].endswith(name) for name in exceptions) and not environment_skip(row)]
     assert not skipped, 'required media regressions silently skipped: ' + ', '.join(skipped)
     missing_results = [name for name in required if not any(row['name'].endswith(name) for row in results)]
     assert not missing_results, 'required regressions have no result: ' + ', '.join(missing_results)

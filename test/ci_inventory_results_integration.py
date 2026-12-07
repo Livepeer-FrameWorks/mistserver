@@ -99,4 +99,27 @@ with tempfile.TemporaryDirectory(prefix='mist-inventory-results-') as directory:
                                  str(root / 'scripts/ci/check_test_inventory.py'), str(fixture), '--results'],
                                 env=env, capture_output=True, text=True)
         assert result.returncode != 0 and 'required media regressions silently skipped' in result.stderr, 'CI accepted a required media SKIP for ' + victim + ': ' + result.stdout + result.stderr
-print('PASS CI rejects a registered media regression that skipped')
+    print('PASS CI rejects a registered media regression that skipped')
+
+    # A test that needs a kernel or runner feature may skip, but only with its stated reason.
+    sandbox = 'The sandbox helper confines reads, writes, the network and inherited descriptors'
+    if not any(row['name'] == sandbox for row in rows):
+        rows.append({'name': sandbox})
+        (fixture / 'inventory.json').write_text(json.dumps(rows))
+    for output, accepted in (('SKIP: the kernel has no Landlock\n', True), ('SKIP: MistUtilSandbox is missing\n', False),
+                             ('', False)):
+        results = [{'name': 'mistserver:Controller / ' + row['name'],
+                    'result': 'SKIP' if row['name'] == sandbox else 'OK',
+                    'stdout': output if row['name'] == sandbox else ''} for row in rows]
+        (fixture / 'meson-logs' / 'testlog.json').write_text(''.join(json.dumps(row) + '\n' for row in results))
+        env = dict(os.environ, PATH=str(fixture / 'bin') + os.pathsep + os.environ['PATH'])
+        linux_runner = "import sys,runpy;sys.platform='linux';sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')"
+        result = subprocess.run([sys.executable, '-c', linux_runner,
+                                 str(root / 'scripts/ci/check_test_inventory.py'), str(fixture), '--results'],
+                                env=env, capture_output=True, text=True)
+        if accepted:
+            assert result.returncode == 0, 'CI refused a skip for a missing kernel feature: ' + result.stdout + result.stderr
+        else:
+            assert result.returncode != 0 and 'silently skipped' in result.stderr, (
+                'CI accepted a skip without its stated reason (%r): %s' % (output, result.stdout + result.stderr))
+print('PASS CI accepts a missing kernel feature only as the stated skip reason')
