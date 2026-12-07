@@ -106,6 +106,22 @@ extern "C" int testSendFrame(AVCodecContext *context, const AVFrame *frame) {
   return 0;
 }
 
+// Software AV1 opens SVT-AV1 when the build has it: the codec default can be libaom, whose default
+// settings encode far slower than real time.
+int checkSoftwareAV1() {
+  if (!avcodec_find_encoder_by_name("libsvtav1")) {
+    std::fprintf(stderr, "this build has no libsvtav1 encoder\n");
+    return 77;
+  }
+  const std::vector<Mist::HardwareCodecCandidate> candidates = Mist::videoCodecCandidates(AV_CODEC_ID_AV1, true, false, true);
+  if (candidates.empty() || std::string(candidates.front().codec->name) != "libsvtav1") {
+    std::fprintf(stderr, "software AV1 tries %s first, want libsvtav1\n",
+                 candidates.empty() ? "nothing" : candidates.front().codec->name);
+    return 1;
+  }
+  return 0;
+}
+
 int checkEncoderSelection(bool runtime = false) {
   packet_out = av_packet_alloc();
   allowHW = allowSW = true;
@@ -174,6 +190,7 @@ int checkEncoderSelection(bool runtime = false) {
 int main(int argc, char **argv) {
   const std::string mode = argc > 1 ? argv[1] : "auto";
   if (mode == "encoder" || mode == "encoder-failure") { return checkEncoderSelection(mode == "encoder-failure"); }
+  if (mode == "software-av1") { return checkSoftwareAV1(); }
   acceptDevice = mode != "auto";
   rejectOpen = mode == "failed-open";
   allowHW = true;

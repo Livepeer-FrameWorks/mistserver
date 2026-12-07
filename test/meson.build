@@ -2200,6 +2200,7 @@ endif
 
 if get_option('WITH_AV')
   test('Actual AV hardware selection continues after runtime decoder failure', avhardwareselectiontest, args: ['runtime-failure'], suite: 'AV')
+  test('Software AV1 encodes with SVT-AV1 when the build has it', avhardwareselectiontest, args: ['software-av1'], suite: 'AV')
 endif
 
 if get_option('WITH_AV') and get_option('AV_HARDWARE_TEST_DEVICE') != 'none' and ffmpeg_program.found() and ffprobe_program.found()

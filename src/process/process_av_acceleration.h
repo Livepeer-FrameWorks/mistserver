@@ -76,6 +76,11 @@ namespace Mist {
   inline std::vector<HardwareCodecCandidate> videoCodecCandidates(AVCodecID id, bool encode, bool allowHardware, bool allowSoftware) {
     std::vector<HardwareCodecCandidate> result;
     const AVCodec *preferred = encode ? avcodec_find_encoder(id) : avcodec_find_decoder(id);
+    // FFmpeg's default AV1 encoder can be libaom, which encodes far slower than real time with the
+    // settings a live rendition gets; SVT-AV1 keeps up, so software AV1 tries it first.
+    if (encode && id == AV_CODEC_ID_AV1) {
+      if (const AVCodec *svt = avcodec_find_encoder_by_name("libsvtav1")) { preferred = svt; }
+    }
     void *iterator = 0;
     while (const AVCodec *codec = av_codec_iterate(&iterator)) {
       if (codec->id != id || (encode ? !av_codec_is_encoder(codec) : !av_codec_is_decoder(codec))) { continue; }

@@ -866,6 +866,12 @@ namespace Mist{
             av_dict_set(&avDict, "svtav1-params", "pred-struct=1", 0);
             tmpCtx->flags |= AV_CODEC_FLAG_CLOSED_GOP;
           }
+          // libaom's defaults aim at offline quality and run far slower than real time.
+          if (!strcmp(codec_out->name, "libaom-av1")) {
+            av_dict_set(&avDict, "usage", "realtime", 0);
+            av_dict_set(&avDict, "cpu-used", "8", 0);
+            av_dict_set(&avDict, "row-mt", "1", 0);
+          }
         }
         if (Mist::opt["encode_threads"].asInt() > 0) {
           tmpCtx->thread_count = std::min<int64_t>(64, Mist::opt["encode_threads"].asInt());

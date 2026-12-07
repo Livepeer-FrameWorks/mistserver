@@ -96,6 +96,7 @@ required.update({
     'The values of a viewer reach only its own session, unchanged',
     'Only allowed programs run from the configuration',
     'A controller that waits for an input to start still stops',
+    'Software AV1 encodes with SVT-AV1 when the build has it',
     'A source from the load balancer is used exactly as it was returned',
     'A processing recording survives a stop longer than the inactivity timeout',
     'An idle buffer that keeps being stopped still ends',
