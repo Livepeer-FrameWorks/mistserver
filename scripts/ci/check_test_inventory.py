@@ -172,6 +172,7 @@ required.update({
     'A stream that starts without its configuration page still has its configured tags',
     'Non-DTSC bytes on the DTSC port are logged once with the peer address, not as a failure',
     'A file data page ends at a keyframe once it passes the byte cap, before twenty seconds',
+    'An HLS segment whose media cannot be loaded answers 503, not an empty 200',
 })
 missing = sorted(required - names)
 assert not missing, 'required regression tests are absent: ' + ', '.join(missing)

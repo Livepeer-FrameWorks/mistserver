@@ -2351,6 +2351,13 @@ if host_machine.system() != 'windows' and ffmpeg_program.found()
        depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutRTMP'], exec_tgts['MistInBuffer'],
                  exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
        suite: 'Controller', timeout: 90, is_parallel: false)
+  if host_machine.system() == 'linux' and exec_tgts.has_key('MistOutHLS')
+    test('An HLS segment whose media cannot be loaded answers 503, not an empty 200', find_program('python3'),
+         args: [files('hls_segment_unavailable_integration.py'), exec_tgts['MistController'], ffmpeg_program],
+         depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutHLS'], exec_tgts['MistInMP4'],
+                   exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
+         suite: 'HTTP', timeout: 180, is_parallel: false)
+  endif
 endif
 
 if exec_tgts.has_key('MistOutHLS')

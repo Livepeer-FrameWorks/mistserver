@@ -493,6 +493,22 @@ namespace Mist{
         return;
       }
 
+      // The media of a file stream is loaded before the answer, so a segment whose page cannot be
+      // loaded gets a 503 that players retry, not a 200 that ends without its media.
+      const bool loadFirst = !M.getLive();
+      if (loadFirst && !seek(from)) {
+        WARN_MSG("Could not load the media of segment %" PRIu64 "-%" PRIu64 " of track %zu", from, until, vidTrack);
+        H.Clean();
+        H.SetHeader("Server", APPIDENT);
+        H.setCORSHeaders();
+        H.SetHeader("Retry-After", "1");
+        H.SetHeader("Cache-Control", "no-store");
+        H.SetBody("The media of this segment could not be loaded.\n");
+        H.SendResponse("503", "Segment unavailable", myConn);
+        responded = true;
+        return;
+      }
+
       H.StartResponse(req, myConn, VLCworkaround || !config->getBool("chunkedsegments"));
       responded = true;
       // we assume whole fragments - but timestamps may be altered at will
@@ -503,7 +519,7 @@ namespace Mist{
       packCounter = 0;
       parseData = true;
       wantRequest = false;
-      seek(from);
+      if (!loadFirst) { seek(from); }
       ts_from = from;
     } else {
       initialize();
