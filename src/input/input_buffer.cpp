@@ -1344,10 +1344,25 @@ namespace Mist{
     uint64_t lead = holdingReadersLeadMs(M, bufferHolds.positions(), processTracks, targetDurationMs, &readers);
     bool wasHeld = consumerLag.held();
     uint64_t threshold = bufferHolds.heldTracks().size() ? consumerHoldThreshold(bufferTime, targetDurationMs) : 0;
+    const size_t previousHolds = feedStops.tracks.size();
+    const uint64_t previousThreshold = feedStops.thresholdMs;
     feedStops = feedHolds(readers, processTracks, threshold, STRMSTATE_PROCESS_FEED_HOLDS_COUNT);
     if (consumerLag.update(lead, threshold) != wasHeld) {
       INFO_MSG("Processing feed %s: source leads the slowest reader by %" PRIu64 "ms (hold at %" PRIu64 "ms)",
                wasHeld ? "resumed" : "paused", lead, threshold);
+      // A writer stops at the holds of the last scan, so a pause far past the hold means it read
+      // on without them: name what each reader holds, and where each track is.
+      if (!wasHeld && lead > threshold + 5000) {
+        std::stringstream detail;
+        for (const auto & reader : readers) {
+          for (const auto & track : reader.second) {
+            detail << " reader " << reader.first << " track " << track.first << " at " << track.second.readerMs
+                   << "ms (newest " << (M.trackLoaded(track.first) ? M.getLastms(track.first) : 0) << "ms)";
+          }
+        }
+        WARN_MSG("The feed passed its hold by %" PRIu64 "ms; the scan before published %zu holds at %" PRIu64 "ms:%s",
+                 lead - threshold, previousHolds, previousThreshold, detail.str().c_str());
+      }
     }
     // A feed paused for a holding reader brings no new data, but the stream is busy, not idle.
     // A reader that stops progressing stops holding after BUFFER_HOLD_STALE_MS.
