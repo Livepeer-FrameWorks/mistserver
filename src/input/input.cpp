@@ -1184,7 +1184,7 @@ namespace Mist{
     snprintf(statePage, NAME_BUFFER_SIZE, SHM_STREAM_STATE, streamName.c_str());
     IPC::sharedPage state(statePage, STRMSTATE_PAGE_LEN, false, false);
     while (state && state.len > STRMSTATE_PROCESS_SOURCE_EOF_OFFSET && !state.mapped[STRMSTATE_PROCESS_SOURCE_EOF_OFFSET] &&
-           Util::Procs::isRunning(bufferPid) && !Util::Config::stopRequested()) {
+           Util::Procs::childRunning(bufferPid) && !Util::Config::stopRequested()) {
       Util::sleep(10);
     }
     Util::Procs::forget(bufferPid);
@@ -1193,7 +1193,7 @@ namespace Mist{
 
   bool Input::bufferActive(){
     if (bufferPid && Util::bootSecs() > lastBufferCheck){
-      if (!Util::Procs::isRunning(bufferPid)){bufferPid = 0;}
+      if (!Util::Procs::childRunning(bufferPid)) { bufferPid = 0; }
     }
     return bufferPid;
   }
@@ -1232,15 +1232,16 @@ namespace Mist{
   /// that was killed leaves its state page behind with the feed pause flag set, and an input that
   /// did not start it is told by nothing else, so an input holding its source asks this while it
   /// waits. The page is read again once the process it named is gone, as a restarted buffer
-  /// publishes itself there.
+  /// publishes itself there. A buffer this input started and forgot is its child: once killed it
+  /// stays a zombie that a signal still reaches until it is reaped, so it is reaped here.
   bool Input::feedBufferRunning() {
-    if (feedBufferPid && Util::Procs::isRunning(feedBufferPid)) { return true; }
+    if (feedBufferPid && Util::Procs::childRunning(feedBufferPid)) { return true; }
     feedBufferPid = 0;
     char pageName[NAME_BUFFER_SIZE];
     snprintf(pageName, NAME_BUFFER_SIZE, SHM_STREAM_IPID, streamName.c_str());
     IPC::sharedPage pidPage(pageName, 8, false, false);
     if (pidPage && pidPage.len >= sizeof(uint64_t)) { feedBufferPid = (pid_t) * (uint64_t *)pidPage.mapped; }
-    return feedBufferPid && Util::Procs::isRunning(feedBufferPid);
+    return feedBufferPid && Util::Procs::childRunning(feedBufferPid);
   }
 
   void Input::streamMainLoop(){
