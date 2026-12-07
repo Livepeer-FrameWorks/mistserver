@@ -13,6 +13,7 @@ configured command through MistUtilSandbox, which confines it with Landlock befo
   mist      a ts-exec source of MistInTS: confined when a sandbox is configured, exactly as before
             when none is; a required sandbox refuses the command when the helper is missing, an
             optional one lets it run with a warning.
+  mptcp     with network off, MPTCP sockets (which Landlock's TCP rules do not see) are refused too.
 Linux with Landlock only; elsewhere the test skips.
 """
 import ctypes
@@ -194,7 +195,20 @@ def mist_mode():
         f.close(failed=not success)
 
 
+def mptcp_mode():
+    make = [python, '-c', 'import socket; socket.socket(socket.AF_INET, socket.SOCK_STREAM, 262).close()']
+    control = subprocess.run(make, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+    if control.returncode:
+        print('note: this kernel makes no MPTCP sockets at all: %s' % control.stderr.strip().splitlines()[-1])
+    else:
+        refused(sandboxed(make), 'an MPTCP socket with network none')
+        ok(sandboxed(make, net='any'), 'an MPTCP socket with network any')
+    ok(sandboxed([python, '-c', 'import socket; socket.socket(socket.AF_UNIX).close()']),
+       'a local socket with network none')
+    print('PASS with network off the sandbox refuses MPTCP sockets as well')
+
+
 try:
-    {'helper': helper_mode, 'devices': devices_mode, 'mist': mist_mode}[mode]()
+    {'helper': helper_mode, 'devices': devices_mode, 'mist': mist_mode, 'mptcp': mptcp_mode}[mode]()
 finally:
     shutil.rmtree(work, ignore_errors=True)

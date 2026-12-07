@@ -12,7 +12,7 @@
 ///  - MIST_CONFIGURED_WRITE_PATHS: colon-separated files and folders it may also write, create and
 ///    remove in.
 ///  - MIST_CONFIGURED_NET: "any" allows network access; anything else allows none (TCP always, UDP
-///    where the kernel can restrict it).
+///    where the kernel can restrict it, and MPTCP sockets and io_uring through a seccomp filter).
 ///  - MIST_CONFIGURED_DEVICES: colon-separated glob patterns of device nodes the command may open
 ///    for reading and writing and send ioctls to. Unset, these are the basic character devices and
 ///    the nodes of GPUs, video capture and accelerators, so hardware encoding and decoding keep
@@ -25,12 +25,16 @@
 #include <mist/defines.h>
 
 #include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <glob.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 #include <string>
 #include <sys/prctl.h>
 #include <sys/stat.h>
@@ -135,6 +139,43 @@ namespace {
     if (!ok) { FAIL_MSG("Sandbox: cannot add %s %s: %s", rule.kind, rule.path.c_str(), strerror(errno)); }
     close(beneath.parentFd);
     return ok;
+  }
+
+  /// With network off, refuses what Landlock's network rules do not see: MPTCP sockets, which reach
+  /// the network like TCP ones, and io_uring, which creates sockets without the socket call. A
+  /// program of another architecture (a 32-bit one on a 64-bit kernel) gets no system calls at all:
+  /// its socket calls have other numbers and arguments this filter cannot check.
+  /// \return false if the filter could not be installed.
+  bool denySocketsLandlockMisses() {
+#if defined(__x86_64__)
+    const uint32_t arch = AUDIT_ARCH_X86_64;
+#elif defined(__aarch64__)
+    const uint32_t arch = AUDIT_ARCH_AARCH64;
+#else
+    // No filter for this architecture: MPTCP stays open, as on a kernel without seccomp.
+    WARN_MSG("Sandbox: MPTCP sockets stay open on this architecture");
+    return true;
+#endif
+    const uint32_t mptcp = 262; // IPPROTO_MPTCP
+    struct sock_filter filter[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, arch, 1, 0),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+      // x32 system calls: another numbering on the same architecture.
+      BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_io_uring_setup, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socket, 0, 3),
+      // The low half of the third argument, the protocol.
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, mptcp, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog program = {(unsigned short)(sizeof(filter) / sizeof(filter[0])), filter};
+    return !prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program, 0, 0);
   }
 
   /// Closes every descriptor above stderr: one the command inherits would reach past the rules.
@@ -249,6 +290,10 @@ int main(int argc, char *argv[]) {
 
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) {
     FAIL_MSG("Sandbox: cannot set no_new_privs: %s", strerror(errno));
+    return REFUSED;
+  }
+  if (netNone && !denySocketsLandlockMisses()) {
+    FAIL_MSG("Sandbox: cannot install the socket filter: %s", strerror(errno));
     return REFUSED;
   }
   // Denials are logged to the audit log, also those of the command this program executes.

@@ -187,6 +187,7 @@ if sys.platform.startswith('linux'):
         'The sandbox helper confines reads, writes, the network and inherited descriptors',
         'Hardware device nodes stay usable in the sandbox of configured commands',
         'Configured commands run in their sandbox, which only refuses them when it is required',
+        'With the network off the sandbox also refuses MPTCP sockets',
     })
 missing = sorted(required - names)
 assert not missing, 'required regression tests are absent: ' + ', '.join(missing)

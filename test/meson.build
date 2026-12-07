@@ -1090,6 +1090,7 @@ if host_machine.system() != 'windows'
       'The sandbox helper confines reads, writes, the network and inherited descriptors': 'helper',
       'Hardware device nodes stay usable in the sandbox of configured commands': 'devices',
       'Configured commands run in their sandbox, which only refuses them when it is required': 'mist',
+      'With the network off the sandbox also refuses MPTCP sockets': 'mptcp',
     }
       test(name, find_program('python3'),
            args: [files('configured_sandbox_integration.py'), mode, meson.project_build_root()],
