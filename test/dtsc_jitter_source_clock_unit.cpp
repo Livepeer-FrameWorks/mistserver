@@ -25,8 +25,9 @@ namespace {
   }
 } // namespace
 
-/// The jitter of a track a process writes is measured against the newest time of its source: a
-/// silence of the source does not count, the delay of the processing itself does.
+/// The jitter of a track a process writes is measured against the newest time of its source, which
+/// as a clock advances no faster than real time: a silence of the source does not count, nor does a
+/// source that runs ahead of real time; the delay of the processing itself does.
 int main() {
   {
     DTSC::jitterTimer timer;
@@ -39,11 +40,27 @@ int main() {
   }
   {
     DTSC::jitterTimer timer;
-    writeFrames(timer, 0, 20000, 200);
-    // The process takes 2 s for one frame while its source goes on.
-    timer.setSourceClock(22200);
-    const uint64_t slowFrame = timer.addPack(20000);
+    // A source in real time, which the process keeps up with for a second.
+    for (uint64_t t = 0; t < 1000; t += 40) {
+      timer.setSourceClock(t + 200);
+      timer.addPack(t);
+      Util::sleep(40);
+    }
+    // Then the process takes 2 s for one frame while its source goes on.
+    timer.setSourceClock(1200);
+    Util::sleep(2000);
+    timer.setSourceClock(3200);
+    const uint64_t slowFrame = timer.addPack(1000);
     check(slowFrame >= 1900, "a frame 2 s late on its source reads as jitter of only " + std::to_string(slowFrame) + " ms");
+  }
+  {
+    DTSC::jitterTimer timer;
+    writeFrames(timer, 0, 20000, 200);
+    // The source catches up 10 s at once, as a source held by a feed pause does when the pause
+    // ends. The process is that far behind the source, but as fast as real time.
+    timer.setSourceClock(30200);
+    const uint64_t burst = timer.addPack(20000);
+    check(burst <= 120, "a source running ahead of real time reads as jitter of " + std::to_string(burst) + " ms");
   }
   {
     DTSC::jitterTimer timer;
