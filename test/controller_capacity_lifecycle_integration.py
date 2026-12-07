@@ -343,8 +343,15 @@ def record_mp4(fixture, source):
     original = fixture.root / ('source.mkv' if source == 'mkv' else 'source.mp4')
     actual, expected = frames(target), frames(original)
     assert actual['video'] == expected['video'], 'MP4 recording lost video frames: %r vs %r' % (actual, expected)
-    # Source MP4 edit lists may hide AAC priming; transmuxing must retain every audible frame.
-    assert expected['audio'] <= actual['audio'] <= expected['audio'] + 2, 'MP4 recording lost audio frames: %r vs %r' % (actual, expected)
+    # Source MP4 edit lists may hide AAC priming; transmuxing must retain every audible frame. A
+    # Matroska source declares its priming as CodecDelay, which ffmpeg decodes as frames, while the
+    # recording's edit list makes ffmpeg skip what ends before the presentation starts.
+    packets = json.loads(subprocess.check_output([probe, '-v', 'error', '-select_streams', 'a', '-show_entries',
+                                                  'packet=pts_time,duration_time', '-of', 'json', str(target)],
+                                                 env=fixture.tool_env, timeout=30)).get('packets', [])
+    primed = sum(1 for p in packets if float(p.get('pts_time', 0)) + float(p.get('duration_time', 0)) <= 0.0005)
+    assert expected['audio'] - primed <= actual['audio'] <= expected['audio'] + 2, \
+        'MP4 recording lost audio frames: %r vs %r (%d priming frames trimmed)' % (actual, expected, primed)
 
 
 def progressive_mp4(fixture, media='mp4'):

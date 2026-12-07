@@ -9,6 +9,8 @@
 namespace {
 
   int failures = 0;
+  /// The index version the input writes now: version 10 added the codec delay of audio tracks.
+  const int CURRENT_VERSION = 10;
 
   void check(bool ok, const std::string & what) {
     if (!ok) {
@@ -48,7 +50,7 @@ namespace {
         // Version 8 has the current layout; only how its lead was derived changed.
         const bool layout = current || legacyVersion >= 8;
         meta.update(layout ? 1000 : 80, legacyVersion < 5 && !current ? -40 : 0, track, 5, 0, true, 40);
-        meta.inputLocalVars["version"] = current ? 9 : legacyVersion;
+        meta.inputLocalVars["version"] = current ? CURRENT_VERSION : legacyVersion;
         if (layout) { meta.inputLocalVars["decode_lead"] = 40u; }
         if (layout || legacyVersion >= 5) {
           JSON::Value & clock = meta.inputLocalVars["decode_clocks"]["1"];
@@ -64,7 +66,8 @@ namespace {
         const std::string header = std::string(path) + ".dtsh";
         M.toFile(header);
         DTSC::Meta cached("", header);
-        if (cached.inputLocalVars["version"].asInt() != (current ? 9 : legacyVersion) || cached.getValidTracks().empty()) {
+        if (cached.inputLocalVars["version"].asInt() != (current ? CURRENT_VERSION : legacyVersion) ||
+            cached.getValidTracks().empty()) {
           fprintf(stderr, "FAIL: legacy clock fixture did not create a valid DTSH file\n");
           ++failures;
         }
@@ -160,6 +163,12 @@ int main(int argc, char **argv) {
     config.is_active = true;
     InputEBMLSeekProbe input(&config);
     check(input.acceptsLegacyClockHeader(true), "cached Matroska indexes must restore the original decode clock");
+  }
+  {
+    Util::Config config("ebml-clock-cache-codec-delay-probe");
+    config.is_active = true;
+    InputEBMLSeekProbe input(&config);
+    check(!input.acceptsLegacyClockHeader(false, 9), "cached Matroska indexes without the audio codec delay must be rebuilt");
   }
   {
     Util::Config config("ebml-clock-cache-adaptive-probe");
