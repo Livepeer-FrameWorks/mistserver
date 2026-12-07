@@ -155,6 +155,10 @@ int main(int argc, char *argv[]) {
       ++arg;
       break;
     }
+    if (!strcmp(argv[arg], "--version") || !strcmp(argv[arg], "-v")) {
+      printf("Version: " PACKAGE_VERSION ", release " RELEASE "\n");
+      return 0;
+    }
     if (!strcmp(argv[arg], "--print")) {
       printOnly = true;
     } else if (!strcmp(argv[arg], "--policy-version") && arg + 1 < argc) {
