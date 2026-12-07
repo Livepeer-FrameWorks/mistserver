@@ -1888,6 +1888,11 @@ endif
 
 test('CI rejects registered media regressions that skip', find_program('python3'),
      args: [files('ci_inventory_results_integration.py'), meson.project_build_root()], suite: 'Build')
+if host_machine.system() != 'windows'
+  test('Release packages list every file with its SHA-256 hash', find_program('python3'),
+       args: [files('package_manifest_integration.py'), meson.project_source_root(), meson.project_build_root()],
+       suite: 'Build', timeout: 600, is_parallel: false)
+endif
 
 
 test('AC3 header parsing does not copy remaining PES payload', ac3test, args: ['bounded-parse'], suite: 'audio')

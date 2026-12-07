@@ -176,6 +176,7 @@ required.update({
     'A file stream in 64 MiB of shared memory serves segments far apart without its input dying',
     'A recording from the stream head keeps the AAC priming packet',
     'A Matroska recording declares the AAC codec delay',
+    'Release packages list every file with its SHA-256 hash',
     'An MP4 recording skips the AAC priming in its edit list',
     'Matroska input keeps the AAC codec delay as the track priming',
     'The FFMPEG process encodes a rendition',

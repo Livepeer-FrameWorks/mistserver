@@ -55,6 +55,20 @@ You can (optionally) install system-wide (usually requires you to be root user o
 ninja install
 ```
 
+Package file list
+=================
+
+Every release package (`mistserver-<platform>-<tag>.tar.gz`) carries `share/mistserver/SHA256SUMS`: the
+installed files and links of the package, one per line as `<sha256 in lowercase hex><two spaces><path>`.
+Paths are relative to the install root (the folder that holds `bin/`, `lib/` and `share/`), sorted by
+their bytes, and a link is listed with the hash of the file it points to. The list leaves out itself.
+`scripts/package-manifest.sh <install-root>` writes it; the release workflow runs it right before it packs
+each package, and again after signing on macOS. To check an installed package:
+
+```
+cd <install-root> && sha256sum -c share/mistserver/SHA256SUMS
+```
+
 Usage
 =====
 

@@ -604,6 +604,7 @@ jobs:
              '${{ github.workspace }}/scripts/ONNX/accelerator-images.json' \
              '${{ github.workspace }}/scripts/ONNX/RELEASE_CHECKLIST.md' \
              share/mistserver/onnx/
+          '${{ github.workspace }}/scripts/package-manifest.sh' .
           tar czf ${{ github.workspace }}/mistserver-linux-amd64-${{ steps.version.outputs.tag }}.tar.gz bin/ lib/ share/
 
       - name: Package debug symbols
@@ -890,6 +891,7 @@ jobs:
              '${{ github.workspace }}/scripts/ONNX/accelerator-images.json' \
              '${{ github.workspace }}/scripts/ONNX/RELEASE_CHECKLIST.md' \
              share/mistserver/onnx/
+          '${{ github.workspace }}/scripts/package-manifest.sh' .
           tar czf ${{ github.workspace }}/mistserver-linux-arm64-${{ steps.version.outputs.tag }}.tar.gz bin/ lib/ share/
 
       - name: Package debug symbols
@@ -1043,6 +1045,7 @@ jobs:
             printf '[%s]\n' "$file"
             otool -L "$file"
           done > share/mistserver/onnx/runtime-linkage.txt
+          '${{ github.workspace }}/scripts/package-manifest.sh' .
           tar czf "${{ github.workspace }}/mistserver-darwin-arm64-${{ steps.version.outputs.tag }}.tar.gz" bin/ lib/ share/
 
       - name: Upload darwin/arm64 artifact
@@ -1134,6 +1137,8 @@ jobs:
         run: |
           TAG="${{ steps.version.outputs.tag }}"
           cd sign/darwin-arm64
+          # Signing changed the binaries, so their hashes are listed again.
+          "${{ github.workspace }}/scripts/package-manifest.sh" .
           tar czf "${{ github.workspace }}/mistserver-darwin-arm64-${TAG}.tar.gz" bin/ lib/ share/
 
       - name: Upload signed darwin/arm64
