@@ -1795,6 +1795,20 @@ if exec_tgts.has_key('MistProcFFMPEG')
   test('Processor output declarations leave no runtime heartbeat pages', find_program('python3'),
        args: [files('process_declaration_ipc.py'), exec_tgts.get('MistProcFFMPEG')],
        suite: 'Processing', timeout: 30, is_parallel: false)
+  if host_machine.system() == 'linux' and ffmpeg_program.found()
+    foreach name, mode : {
+      'The FFMPEG process encodes a rendition': 'plain',
+      'The FFMPEG process builds a layer with a path longer than 255 bytes': 'overlay',
+      'The FFMPEG process does not run ffmpeg where it is not allowed': 'refused',
+    }
+      test(name, find_program('python3'),
+           args: [files('ffmpeg_process_integration.py'), mode, meson.project_build_root(), ffmpeg_program],
+           depends: [exec_tgts.get('MistProcFFMPEG'), exec_tgts['MistController'], exec_tgts['MistInMP4'],
+                     exec_tgts['MistInBuffer'], exec_tgts['MistOutHTTP'], exec_tgts['MistSession'],
+                     exec_tgts['MistUtilNuke']],
+           suite: 'Processing', timeout: 120, is_parallel: false)
+    endforeach
+  endif
 endif
 
 if ffmpeg_program.found() and ffprobe_program.found()

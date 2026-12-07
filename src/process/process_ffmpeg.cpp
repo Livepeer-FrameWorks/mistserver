@@ -761,6 +761,8 @@ int main(int argc, char *argv[]){
   if (Enc.isVideo){
     Enc.setResolution(M.getWidth(sourceIdx), M.getHeight(sourceIdx));
   }
+  // Before the threads that feed and read ffmpeg start: they only stop once ffmpeg ran.
+  if (!Enc.prepareCommand()) { return 1; }
 
   // stream which connects to input
   std::thread source(sourceThread);
@@ -836,7 +838,6 @@ namespace Mist{
     MEDIUM_MSG("source resolution: %dx%d", res_x, res_y);
 
     // Init variables used to construct the FFMPEG command
-    char in[255] = "";
     char ov[255] = "";
     std::string s_base = "ffmpeg -fflags nobuffer -probesize 32 -max_probe_packets 1 -hide_banner -loglevel warning"; //< Base FFMPEG command
     std::string s_input = ""; //< Inputs of the filter graph
@@ -851,9 +852,7 @@ namespace Mist{
       // Complex filter graph: overlay each source over a black background
       s_base.append(" -f lavfi");
       s_filter = " -filter_complex ";
-      char in[50] = "";
-      sprintf(in, " -i color=c=black:s=%dx%d", res_x, res_y);
-      s_input = in;
+      s_input = " -i color=c=black:s=" + std::to_string(res_x) + "x" + std::to_string(res_y);
     }else{
       // Simple filter graph
       s_filter = " -vf ";
@@ -861,22 +860,21 @@ namespace Mist{
 
     // Add sources to input, scaling and positioning strings
     for (JSON::Iter it(opt["sources"]); it; ++it){
-      // Add source to input string
+      // Add source to input string. A source can be a path or URL of any length.
       if ((*it).isMember("src") && (*it)["src"].isString() && (*it)["src"].asString().size() > 3){
         std::string src = (*it)["src"].asString();
         std::string ext = src.substr(src.length() - 3);
         if (ext == "gif"){// for animated gif files, prepend extra parameter
-          sprintf(in, " -ignore_loop 0 -i %s", src.c_str());
+          s_input += " -ignore_loop 0 -i " + src;
         }else{
-          sprintf(in, " -i %s", src.c_str());
+          s_input += " -i " + src;
         }
         MEDIUM_MSG("Loading Input: %s", src.c_str());
       }else{
-        sprintf(in, " -i %s", "-");
+        s_input += " -i -";
         INFO_MSG("no src given, assume reading data from stdin");
         MEDIUM_MSG("Loading Input: -");
       }
-      s_input += in;
 
       // No complex scaling and positioning required if there's only one source
       if(!requiresOverlay){ continue; }
@@ -953,7 +951,8 @@ namespace Mist{
     }
 
     // Construct final command
-    ffcmd = s_base + s_input + s_filter + s_scale + s_overlay + "-c:v " + options + " -an -f matroska -";
+    // The filter graph ends without a space, so the codec option needs its own.
+    ffcmd = s_base + s_input + s_filter + s_scale + s_overlay + " -c:v " + options + " -an -f matroska -";
     INFO_MSG("Constructed FFMPEG video command: %s", ffcmd.c_str());
     return true;
   }
@@ -1145,33 +1144,30 @@ namespace Mist{
     res_y = y;
   }
 
-  void OutENC::Run(){
+  /// Builds the ffmpeg command. False if that fails or MIST_ALLOWED_COMMANDS does not list its
+  /// program: the command comes from the configuration like any other configured command.
+  bool OutENC::prepareCommand() {
+    if (isVideo && !buildVideoCommand()) {
+      FAIL_MSG("Video encode command failed");
+      return false;
+    }
+    if (isAudio && !buildAudioCommand()) {
+      FAIL_MSG("Audio encode command failed");
+      return false;
+    }
+    ffargs.clear();
+    Util::shellSplit(ffcmd, ffargs);
+    return Util::Procs::mayRunConfigured(ffargs);
+  }
+
+  void OutENC::Run() {
     int fferr = 2;
     pid_t ffpid = -1;
-
-    if (isVideo){
-      if (!buildVideoCommand()){
-        FAIL_MSG("Video encode command failed");
-        Util::sleep(1000); // this delay prevents coredump...
-        return;
-      }
-    }
-
-    if (isAudio){
-      if (!buildAudioCommand()){
-        FAIL_MSG("Audio encode command failed");
-        Util::sleep(1000); // this delay prevents coredump...
-        return;
-      }
-    }
-
-    std::deque<std::string> args;
-    Util::shellSplit(ffcmd, args);
 
     {
       std::unique_lock<std::mutex> lk(ffMutex);
       ffCV.wait(lk, []() { return conf.is_active && co.is_active; });
-      ffpid = Util::Procs::StartPiped(args, &ffinput, &ffoutput, &fferr);
+      ffpid = Util::Procs::StartPiped(ffargs, &ffinput, &ffoutput, &fferr);
       if (!ffpid) { return; }
     }
     ffCV.notify_all();

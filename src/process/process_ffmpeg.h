@@ -9,6 +9,7 @@ namespace Mist{
     bool isVideo;
     void SetConfig(JSON::Value &config);
     bool CheckConfig();
+    bool prepareCommand();
     void Run();
     std::string getBitrateSetting();
     void setResolution(uint32_t x, uint32_t y);
@@ -23,6 +24,7 @@ namespace Mist{
   private:
     JSON::Value opt;
     std::string ffcmd;
+    std::deque<std::string> ffargs; ///< The ffmpeg command, split into arguments by prepareCommand.
     uint32_t res_x;
     uint32_t res_y;
     std::string codec;
@@ -34,7 +36,6 @@ namespace Mist{
     bool checkAudioConfig();
     bool buildVideoCommand();
     bool buildAudioCommand();
-    void prepareCommand();
     std::set<std::string> supportedVideoCodecs;
     std::set<std::string> supportedAudioCodecs;
   };
