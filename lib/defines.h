@@ -169,9 +169,13 @@ static inline void prime_stackframe() {}
 #define FLIP_TARGET_DURATION 60000
 // Live data pages take the memory past their default size in steps of this many bytes.
 #define DATA_PAGE_GROWTH (4 * 1024 * 1024)
-/// The minimum duration for switching to next page. The flip will never happen before this.
-/// Does not affect live streams.
+/// The minimum duration for switching to next page. The flip never happens before this, unless the
+/// page reached FLIP_MAX_DATA_PAGE_SIZE. Does not affect live streams.
 #define FLIP_MIN_DURATION 20000
+/// The size from where on a file's data page ends at its next keyframe, also before
+/// FLIP_MIN_DURATION. At high bitrates twenty seconds are hundreds of megabytes, and each viewer
+/// can keep several pages in shared memory at once.
+#define FLIP_MAX_DATA_PAGE_SIZE (64 * 1024 * 1024)
 
 #define SHM_CONNECTORS "/MstCnns"
 

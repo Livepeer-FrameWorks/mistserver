@@ -259,6 +259,13 @@ inputmp4retrytest = executable('inputmp4retrytest',
                                dependencies: libmist_dep)
 test('MP4 input retries incomplete ranged reads', inputmp4retrytest, suite: 'MP4')
 
+vodpagelayouttest = executable('vodpagelayouttest',
+                               files('vod_page_layout_unit.cpp', '../src/input/input.cpp', '../src/io.cpp'),
+                               header_tgts,
+                               dependencies: libmist_dep)
+test('A file data page ends at a keyframe once it passes the byte cap, before twenty seconds', vodpagelayouttest,
+     suite: 'DTSC')
+
 if host_machine.system() == 'linux'
   clockstep_preload = shared_module('clockstep_preload', 'clock_step_preload.cpp',
                                     dependencies: ccpp.find_library('dl', required: false))

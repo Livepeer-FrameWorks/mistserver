@@ -171,6 +171,7 @@ required.add('An SRT source read through srt-live-transmit follows the source ad
 required.update({
     'A stream that starts without its configuration page still has its configured tags',
     'Non-DTSC bytes on the DTSC port are logged once with the peer address, not as a failure',
+    'A file data page ends at a keyframe once it passes the byte cap, before twenty seconds',
 })
 missing = sorted(required - names)
 assert not missing, 'required regression tests are absent: ' + ', '.join(missing)

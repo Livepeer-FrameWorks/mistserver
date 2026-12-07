@@ -1732,9 +1732,10 @@ namespace Mist{
           tPages.setInt("parts", tPages.getInt("parts", pageNum) + keys.getParts(j), pageNum);
           tPages.setInt("size", tPages.getInt("size", pageNum) + keys.getSize(j), pageNum);
           tPages.setInt("lastkeytime", keyTime, pageNum);
-          if ((tPages.getInt("size", pageNum) > FLIP_DATA_PAGE_SIZE ||
-               keyTime - tPages.getInt("firsttime", pageNum) > FLIP_TARGET_DURATION) &&
-              keyTime - tPages.getInt("firsttime", pageNum) > FLIP_MIN_DURATION){
+          const uint64_t pageSize = tPages.getInt("size", pageNum);
+          const uint64_t pageDuration = keyTime - tPages.getInt("firsttime", pageNum);
+          if (((pageSize > FLIP_DATA_PAGE_SIZE || pageDuration > FLIP_TARGET_DURATION) && pageDuration > FLIP_MIN_DURATION) ||
+              pageSize > FLIP_MAX_DATA_PAGE_SIZE) {
             newData = true;
           }
         }
