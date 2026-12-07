@@ -1491,8 +1491,16 @@ namespace Mist{
       HIGH_MSG("Sought to time %" PRIu64 " in %s", tmp.time, curPage[tid].name.c_str());
       tmp.partIndex = M.getPartIndex(tmpPack.getTime(), tmp.tid);
       buffer.insert(tmp);
+      // Whether this starts at the very first packet the track ever had (see startsAtFirstPacket).
+      const DTSC::Keys allKeys(M.keys(tid));
+      if (!allKeys.getFirstValid() && allKeys.getValidCount() && tmp.time == allKeys.getTime(0)) {
+        fromFirstPacket.insert(tid);
+      } else {
+        fromFirstPacket.erase(tid);
+      }
       return true;
     }
+    fromFirstPacket.erase(tid);
     tmp.partIndex = M.getPartIndex(nowMs, tmp.tid);
     tmp.ghostPacket = true;
     tmp.unavailable = true;

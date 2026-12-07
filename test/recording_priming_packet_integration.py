@@ -6,6 +6,9 @@ before the start of the presentation. The MP4 input places it at 0 ms and the fi
 about 21 ms later. A processing recording starts at the oldest video keyframe; without the priming
 packet, a decoder decodes the first real audio frame without the frame it overlaps with. The
 recording must hold every audio packet of the source.
+
+With "delay" the recording must also declare the priming as its Matroska CodecDelay, so players
+skip the priming samples, and present its audio from the start of the video.
 """
 import json
 from pathlib import Path
@@ -16,6 +19,7 @@ from controller_capacity_lifecycle_integration import Fixture, until
 SECONDS = 12
 
 build, ffmpeg, ffprobe = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3]
+mode = sys.argv[4] if len(sys.argv) > 4 else 'packets'
 f = Fixture(build / 'MistController', ffmpeg)
 f.env['UDP_API'] = 'udp://127.0.0.1:0'
 f.streams.add(f.stream)
@@ -27,6 +31,31 @@ def audio_packets(path):
                                                 '-show_entries', 'packet=pts_time', '-of', 'json', str(path)],
                                                env=f.tool_env, timeout=60))
     return [float(packet['pts_time']) for packet in probe.get('packets', []) if 'pts_time' in packet]
+
+
+def codec_delays(path):
+    """The values of every Matroska CodecDelay element (ID 0x56AA) in the file, in nanoseconds."""
+    data = path.read_bytes()
+    found = []
+    at = data.find(b'\x56\xaa')
+    while at >= 0:
+        size_byte = data[at + 2] if at + 2 < len(data) else 0
+        # A one-byte size (0x81-0x88) and an unsigned integer of that many bytes.
+        if 0x81 <= size_byte <= 0x88:
+            length = size_byte & 0x7f
+            found.append(int.from_bytes(data[at + 3:at + 3 + length], 'big'))
+        at = data.find(b'\x56\xaa', at + 1)
+    return found
+
+
+def probe_start(path, stream):
+    """The initial padding a player skips, and the times of the first two packets, of a stream."""
+    probe = json.loads(subprocess.check_output([ffprobe, '-v', 'error', '-select_streams', stream, '-show_entries',
+                                                'stream=initial_padding,sample_rate:packet=pts_time', '-read_intervals',
+                                                '%+#2', '-of', 'json', str(path)], env=f.tool_env, timeout=60))
+    info = (probe.get('streams') or [{}])[0]
+    return int(info.get('initial_padding', 0)), int(info.get('sample_rate', 0) or 0), [
+        float(p['pts_time']) for p in probe.get('packets', []) if 'pts_time' in p]
 
 
 try:
@@ -58,6 +87,22 @@ try:
     assert len(recorded) == len(expected), ('the recording must keep every audio packet of the source, the AAC priming '
                                             'packet included', len(expected), len(recorded))
     print('PASS a recording from the stream head keeps the AAC priming packet', flush=True)
+    if mode == 'delay':
+        # The source's edit list starts its audio this far into the first packet: the priming.
+        priming_ns = round(-expected[0] * 1e9)
+        delays = codec_delays(recording)
+        padding, rate, audio = probe_start(recording, 'a')
+        _, _, video = probe_start(recording, 'v')
+        priming_samples = round(priming_ns * rate / 1e9)
+        print('priming %d ns (%d samples); CodecDelay elements %s; ffprobe: padding %d samples, audio packets at %s, '
+              'video at %s' % (priming_ns, priming_samples, delays, padding, audio, video), flush=True)
+        assert any(abs(d - priming_ns) < 100000 for d in delays), (
+            'the recording does not declare the AAC priming as its CodecDelay', priming_ns, delays)
+        assert padding == priming_samples, ('players are not told to skip the priming samples', padding, priming_samples)
+        # The priming packet comes first; the first audio a player keeps plays with the first video.
+        assert len(audio) == 2 and video and abs(audio[1] - video[0]) < 0.002, (
+            'with the priming skipped, the audio must start with the video', audio, video)
+        print('PASS a Matroska recording declares the AAC codec delay', flush=True)
     success = True
 finally:
     if not success:

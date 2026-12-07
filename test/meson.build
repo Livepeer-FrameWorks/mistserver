@@ -2351,6 +2351,10 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
        args: [files('recording_priming_packet_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program],
        depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+  test('A Matroska recording declares the AAC codec delay', find_program('python3'),
+       args: [files('recording_priming_packet_integration.py'), meson.project_build_root(), ffmpeg_program,
+              ffprobe_program, 'delay'],
+       depends: media_test_deps, suite: 'EBML', timeout: 120, is_parallel: false)
 endif
 
 if host_machine.system() != 'windows'

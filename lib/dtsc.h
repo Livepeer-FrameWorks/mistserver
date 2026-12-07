@@ -300,6 +300,7 @@ namespace DTSC{
     Util::RelAccXFieldData trackMissedFragsField;
     Util::RelAccXFieldData trackRotationField;
     Util::RelAccXFieldData trackMirrorField;
+    Util::RelAccXFieldData trackCodecDelayField;
 
     Util::RelAccXFieldData partSizeField;
     Util::RelAccXFieldData partDurationField;
@@ -502,6 +503,8 @@ namespace DTSC{
     uint16_t getRotation(size_t trackIdx) const;
     void setMirror(size_t trackIdx, bool mirror);
     bool getMirror(size_t trackIdx) const;
+    void setCodecDelay(size_t trackIdx, uint64_t delayNs);
+    uint64_t getCodecDelay(size_t trackIdx) const;
 
     void setHeight(size_t trackIdx, uint32_t height);
     uint32_t getHeight(size_t trackIdx) const;

@@ -51,6 +51,8 @@ namespace Mist{
     void sendElemTrackEntry(size_t idx);
     size_t sizeElemTrackEntry(size_t idx);
     std::string trackCodecID(size_t idx);
+    uint64_t trackCodecDelay(size_t idx);
+    std::map<size_t, uint64_t> sentCodecDelays; ///< The CodecDelay each sent track entry declared
     uint64_t currentClusterTime;
     uint64_t newClusterTime;
     // VoD-only

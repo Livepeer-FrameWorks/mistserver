@@ -73,6 +73,8 @@ namespace MP4{
     int64_t offsetShift; ///< Added to every returned *timeOffset (ms)
     /// Movie time minus media time (ms) of the first presented sample, from the edit list.
     int64_t editShift{0};
+    /// Media time (ns) the edit list starts presenting at: the encoder delay of an audio track.
+    uint64_t editMediaNs{0};
     std::string sType; ///< MP4-internal codec name for this track - do not write to externally!
     std::string codec; ///< Mist codec name for this track
     std::string trackType; ///< Which Mist-compatible track type this is

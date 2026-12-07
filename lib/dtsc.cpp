@@ -1268,6 +1268,7 @@ namespace DTSC{
       setRate(tIdx, trak.getMember("rate").asInt());
       setChannels(tIdx, trak.getMember("channels").asInt());
       setSize(tIdx, trak.getMember("size").asInt());
+      setCodecDelay(tIdx, trak.getMember("codecdelay").asInt());
     }
 
     //Do not parse any of the more complex data, if any of it is missing.
@@ -1580,6 +1581,7 @@ namespace DTSC{
       t.trackMissedFragsField = t.track.getFieldData("missedFrags");
       t.trackRotationField = t.track.getFieldData("rotation");
       t.trackMirrorField = t.track.getFieldData("mirror");
+      t.trackCodecDelayField = t.track.getFieldData("codecdelay");
 
       if (t.track.hasField("frames")){
         t.parts = Util::RelAccX();
@@ -1720,6 +1722,7 @@ namespace DTSC{
         t.trackMissedFragsField = t.track.getFieldData("missedFrags");
         t.trackRotationField = t.track.getFieldData("rotation");
         t.trackMirrorField = t.track.getFieldData("mirror");
+        t.trackCodecDelayField = t.track.getFieldData("codecdelay");
 
         if (t.track.hasField("frames")){
           t.parts = Util::RelAccX();
@@ -1883,6 +1886,7 @@ namespace DTSC{
       setID(newIdx, M.getID(*it));
       setChannels(newIdx, M.getChannels(*it));
       setRate(newIdx, M.getRate(*it));
+      setCodecDelay(newIdx, M.getCodecDelay(*it));
       setWidth(newIdx, M.getWidth(*it));
       setRotation(newIdx, M.getRotation(*it));
       setMirror(newIdx, M.getMirror(*it));
@@ -2046,6 +2050,7 @@ namespace DTSC{
     t.track.setInt(t.trackMissedFragsField, origAccess.getInt("missedFrags"));
     if (origAccess.hasField("rotation")) { t.track.setInt(t.trackRotationField, origAccess.getInt("rotation")); }
     if (origAccess.hasField("mirror")) { t.track.setInt(t.trackMirrorField, origAccess.getInt("mirror")); }
+    if (origAccess.hasField("codecdelay")) { t.track.setInt(t.trackCodecDelayField, origAccess.getInt("codecdelay")); }
 
     if (frameSize){
       Util::RelAccX origFrames(origAccess.getPointer("frames"));
@@ -2913,6 +2918,7 @@ namespace DTSC{
     t.track.addField("missedFrags", RAX_32UINT);
     t.track.addField("rotation", RAX_16UINT);
     t.track.addField("mirror", RAX_UINT);
+    t.track.addField("codecdelay", RAX_64UINT);
     if (!frameSize){
       t.track.addField("parts", RAX_NESTED, TRACK_PART_OFFSET + (TRACK_PART_RECORDSIZE * partCount));
       t.track.addField("keys", RAX_NESTED, TRACK_KEY_OFFSET + (TRACK_KEY_RECORDSIZE * keyCount));
@@ -2948,6 +2954,7 @@ namespace DTSC{
     t.trackMissedFragsField = t.track.getFieldData("missedFrags");
     t.trackRotationField = t.track.getFieldData("rotation");
     t.trackMirrorField = t.track.getFieldData("mirror");
+    t.trackCodecDelayField = t.track.getFieldData("codecdelay");
 
     if (frameSize){
       t.frames = Util::RelAccX(t.track.getPointer("frames"), false);
@@ -3156,6 +3163,19 @@ namespace DTSC{
   bool Meta::getMirror(size_t trackIdx) const {
     const Track & track = tracks.at(trackIdx);
     return track.trackMirrorField && track.track.getInt(track.trackMirrorField);
+  }
+
+  /// Sets the encoder delay of an audio track, in nanoseconds: how much of the start of its first
+  /// packet's decoded output is priming that playback skips (AAC encoders prime 1024 or 2112
+  /// samples). The packet times are those of the decoded output, priming included.
+  void Meta::setCodecDelay(size_t trackIdx, uint64_t delayNs) {
+    Track & track = tracks.at(trackIdx);
+    if (track.trackCodecDelayField) { track.track.setInt(track.trackCodecDelayField, delayNs); }
+  }
+
+  uint64_t Meta::getCodecDelay(size_t trackIdx) const {
+    const Track & track = tracks.at(trackIdx);
+    return track.trackCodecDelayField ? track.track.getInt(track.trackCodecDelayField) : 0;
   }
 
   bool headerHasVideoRotation(const Scan & header) {
@@ -4268,6 +4288,7 @@ namespace DTSC{
         if (lang.size() && lang != "und"){dataLen += 11 + lang.size();}
         if (getType(it.first) == "audio") {
           dataLen += 49;
+          if (getCodecDelay(it.first)) { dataLen += 21; }
         } else if (getType(it.first) == "video") {
           dataLen += 100;
         }
@@ -4360,6 +4381,7 @@ namespace DTSC{
         trackJSON["rate"] = getRate(*it);
         trackJSON["size"] = getSize(*it);
         trackJSON["channels"] = getChannels(*it);
+        if (getCodecDelay(*it)) { trackJSON["codecdelay"] = getCodecDelay(*it); }
       }else if (type == "video"){
         trackJSON["width"] = getWidth(*it);
         trackJSON["height"] = getHeight(*it);
@@ -4663,6 +4685,10 @@ namespace DTSC{
         conn.SendNow(c64(track.getInt("size")), 8);
         conn.SendNow("\000\010channels\001", 11);
         conn.SendNow(c64(track.getInt("channels")), 8);
+        if (getCodecDelay(*it)) {
+          conn.SendNow("\000\012codecdelay\001", 13);
+          conn.SendNow(c64(getCodecDelay(*it)), 8);
+        }
       }else if (tmp == "video"){
         conn.SendNow("\000\010rotation\001", 11);
         conn.SendNow(c64(getRotation(*it)), 8);

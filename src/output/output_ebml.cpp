@@ -452,9 +452,8 @@ namespace Mist{
       blockTime += packetOffset;
     }
     // The declared CodecDelay is subtracted on playback, so blocks carry it on top of presentation.
-    if (M.getCodec(thisIdx) == "opus" && M.getInit(thisIdx).size() > 11) {
-      blockTime += Opus::getPreSkip(M.getInit(thisIdx).data()) * 1000000 / 48 / 1000000;
-    }
+    const auto declared = sentCodecDelays.find(thisIdx);
+    blockTime += (declared != sentCodecDelays.end() ? declared->second : trackCodecDelay(thisIdx)) / 1000000;
     if (M.getCodec(thisIdx) == "subtitle") {
       std::string block;
       EBML::appendSubtitleBlock(block, thisData, thisDataLen, thisIdx + 1, blockTime, thisPacket.getInt("duration"), currentClusterTime);
@@ -469,6 +468,17 @@ namespace Mist{
       EBML::sendSimpleBlock(myConn, thisData, thisDataLen, thisIdx + 1, blockTime, isKey, currentClusterTime);
     }
     if (myConn.sendLimitReached()) { parseData = false; }
+  }
+
+  /// The Matroska CodecDelay of a track, in nanoseconds: what playback skips of the decoded start.
+  /// Opus says it in its header. For other audio it is the priming the source declared, which the
+  /// output only has when it starts the track at its very first packet.
+  uint64_t OutEBML::trackCodecDelay(size_t idx) {
+    if (M.getCodec(idx) == "opus") {
+      return M.getInit(idx).size() > 11 ? Opus::getPreSkip(M.getInit(idx).data()) * 1000000 / 48 : 0;
+    }
+    if (M.getType(idx) != "audio" || !startsAtFirstPacket(idx)) { return 0; }
+    return M.getCodecDelay(idx);
   }
 
   std::string OutEBML::trackCodecID(size_t idx){
@@ -594,8 +604,9 @@ namespace Mist{
         sendLen += EBML::sizeElemStr(EBML::EID_CODECPRIVATE, M.getInit(idx));
       }
     }
+    const uint64_t codecDelay = trackCodecDelay(idx);
+    if (codecDelay) { sendLen += EBML::sizeElemUInt(EBML::EID_CODECDELAY, codecDelay); }
     if (codec == "opus" && M.getInit(idx).size() > 11){
-      sendLen += EBML::sizeElemUInt(EBML::EID_CODECDELAY, Opus::getPreSkip(M.getInit(idx).data()) * 1000000 / 48);
       sendLen += EBML::sizeElemUInt(EBML::EID_SEEKPREROLL, 80000000);
     }
     std::string type = M.getType(idx);
@@ -636,8 +647,9 @@ namespace Mist{
         EBML::sendElemStr(myConn, EBML::EID_CODECPRIVATE, M.getInit(idx));
       }
     }
+    sentCodecDelays[idx] = codecDelay;
+    if (codecDelay) { EBML::sendElemUInt(myConn, EBML::EID_CODECDELAY, codecDelay); }
     if (codec == "opus" && M.getInit(idx).size() > 11){
-      EBML::sendElemUInt(myConn, EBML::EID_CODECDELAY, Opus::getPreSkip(M.getInit(idx).data()) * 1000000 / 48);
       EBML::sendElemUInt(myConn, EBML::EID_SEEKPREROLL, 80000000);
     }
     if (type == "video"){
@@ -678,8 +690,9 @@ namespace Mist{
       }
     }
     std::string type = M.getType(idx);
+    const uint64_t codecDelay = trackCodecDelay(idx);
+    if (codecDelay) { sendLen += EBML::sizeElemUInt(EBML::EID_CODECDELAY, codecDelay); }
     if (codec == "opus" && M.getInit(idx).size() > 11){
-      sendLen += EBML::sizeElemUInt(EBML::EID_CODECDELAY, Opus::getPreSkip(M.getInit(idx).data()) * 1000000 / 48);
       sendLen += EBML::sizeElemUInt(EBML::EID_SEEKPREROLL, 80000000);
     }
     if (type == "video"){

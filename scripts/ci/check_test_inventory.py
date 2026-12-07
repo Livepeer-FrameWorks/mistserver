@@ -174,6 +174,7 @@ required.update({
     'A file data page ends at a keyframe once it passes the byte cap, before twenty seconds',
     'An HLS segment whose media cannot be loaded answers 503, not an empty 200',
     'A recording from the stream head keeps the AAC priming packet',
+    'A Matroska recording declares the AAC codec delay',
     'The FFMPEG process encodes a rendition',
     'The FFMPEG process encodes a rendition at its configured resolution',
     'The FFMPEG process builds a layer with a path longer than 255 bytes',

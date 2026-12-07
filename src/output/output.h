@@ -46,6 +46,9 @@ namespace Mist{
     bool seek(uint64_t pos, bool toKey = false);
     bool seek(size_t tid, uint64_t pos, bool getNextKey);
     uint64_t recordingTrackStart(size_t tid, uint64_t pos);
+    /// Whether the last seek of a track started at the first packet the track ever had, so the
+    /// output has, for example, the priming its codec delay (DTSC::Meta::getCodecDelay) covers.
+    bool startsAtFirstPacket(size_t tid) const { return fromFirstPacket.count(tid); }
     void applyRangeLimiter(uint64_t start, uint64_t stop, bool requestedStart);
     uint64_t rangeShift() const;
     bool rangeSourceStalled();
@@ -196,6 +199,7 @@ namespace Mist{
     uint64_t procSourceEndedSinceMs; ///< bootMS when the buffer first reported producer EOF
     ProcessStreamState processStreamState; ///< last complete snapshot, retained after SHM teardown
     std::set<size_t> vodDrainedTracks; ///< non-live tracks consumed to EOF during the current playback
+    std::set<size_t> fromFirstPacket; ///< tracks whose last seek started at their first packet ever
     std::set<size_t> processingDrainedTracks; ///< tracks fully consumed after their producer ended
     std::set<size_t> skippedLateOriginalTracks; ///< original tracks left out because they got data after the header
     // A recording's exit summary describes the tracks it wrote. Tracks leave

@@ -258,6 +258,8 @@ namespace Mist{
         meta.setChannels(tNumber, it->audChannels);
         meta.setRate(tNumber, it->audRate);
         meta.setSize(tNumber, it->audSize);
+        // The edit list starts an audio track after its encoder's priming. Opus says so itself.
+        if (it->codec != "opus") { meta.setCodecDelay(tNumber, it->editMediaNs); }
       }
       if (it->size()){sawParts = true;}
     }

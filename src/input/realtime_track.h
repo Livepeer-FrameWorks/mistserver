@@ -15,6 +15,7 @@ namespace Mist {
     live.setRate(target, M.getRate(source));
     live.setChannels(target, M.getChannels(source));
     live.setSize(target, M.getSize(source));
+    live.setCodecDelay(target, M.getCodecDelay(source));
     live.setWidth(target, M.getWidth(source));
     live.setRotation(target, M.getRotation(source));
     live.setMirror(target, M.getMirror(source));

@@ -171,6 +171,7 @@ namespace MP4{
     // Leading empty edits delay the track; the first media edit names the sample time presented
     // at that movie time. Later edits (cuts, rate changes) are not applied.
     editShift = 0;
+    editMediaNs = 0;
     ELST elst = trakBox.getChild<EDTS>().getChild<ELST>();
     if (elst.isType("elst") && movieTimeScale) {
       const uint64_t empty = elst.getVersion() == 1 ? 0xFFFFFFFFFFFFFFFFull : 0xFFFFFFFFull;
@@ -182,6 +183,7 @@ namespace MP4{
         }
         if (elst.getMediaRateInteger(i) == 1) {
           editShift = int64_t(dwell * 1000 / movieTimeScale) - int64_t(elst.getMediaTime(i) * 1000 / timeScale);
+          editMediaNs = elst.getMediaTime(i) * 1000000000ull / timeScale;
         }
         break;
       }
