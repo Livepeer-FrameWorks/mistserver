@@ -173,6 +173,7 @@ required.update({
     'Non-DTSC bytes on the DTSC port are logged once with the peer address, not as a failure',
     'A file data page ends at a keyframe once it passes the byte cap, before twenty seconds',
     'An HLS segment whose media cannot be loaded answers 503, not an empty 200',
+    'A file stream in 64 MiB of shared memory serves segments far apart without its input dying',
     'A recording from the stream head keeps the AAC priming packet',
     'A Matroska recording declares the AAC codec delay',
     'The FFMPEG process encodes a rendition',

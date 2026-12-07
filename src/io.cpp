@@ -140,6 +140,26 @@ namespace Mist{
       ERROR_MSG("Could not open page %s", pageId);
       return false;
     }
+#ifdef __linux__
+    // The page is sparse: writing to it once shared memory ran out kills this input with SIGBUS,
+    // and its readers wait for a page that never comes. Taking all of its memory now turns that into
+    // a load that fails here, which readers answer and retry once other pages made room.
+    int reserved;
+    do { reserved = fallocate(page.handle, 0, 0, pageSize); } while (reserved && errno == EINTR);
+    if (reserved && errno != EOPNOTSUPP) {
+      // Readers keep asking for the page until it loads: one failure line per page until then.
+      if (pagesWithoutRoom.insert(pageName).second) {
+        FAIL_MSG("Could not load page %s: shared memory has no room for its %" PRIu64 " bytes (%s)", pageId, pageSize,
+                 strerror(errno));
+      }
+      page.master = true;
+      page.close();
+      return false;
+    }
+    if (pagesWithoutRoom.erase(pageName)) {
+      INFO_MSG("Loading page %s now that shared memory has room for it", pageId);
+    }
+#endif
 
     // Make sure the data page is not destroyed when we are done buffering it later on.
     page.master = false;
