@@ -1346,10 +1346,36 @@ namespace Mist{
   /// keyframe presents (see applyRangeLimiter). A recording that has not written its header yet
   /// starts a video track at its keyframe at or before pos, so one whose keyframes are not aligned
   /// with the track pos came from (a transcoded rendition next to its source) starts with a
-  /// keyframe instead of mid-GOP. Any other track starts at pos.
+  /// keyframe instead of mid-GOP. Such a recording that starts at the buffer head starts a
+  /// non-video track one packet before pos. Any other track starts at pos.
   uint64_t Output::recordingTrackStart(size_t tid, uint64_t pos) {
     if (!M.trackLoaded(tid)) { return pos; }
-    if (M.getType(tid) != "video") { return pos + M.getLimiterShift(tid); }
+    if (M.getType(tid) != "video") {
+      const uint64_t shift = M.getLimiterShift(tid);
+      if (shift || !isRecordingToFile || sentHeader || M.hasEmbeddedFrames(tid)) { return pos + shift; }
+      // A file recording that starts at the buffer head also keeps the last packet before the
+      // video starts. AAC decodes each frame together with the one before it, and an MP4 source
+      // puts the AAC priming packet there, just before its first keyframe.
+      const size_t mainTrack = getMainSelectedTrack();
+      if (!pos || mainTrack == INVALID_TRACK_ID || mainTrack == tid || M.getType(mainTrack) != "video") { return pos; }
+      DTSC::Keys mainKeys(M.getKeys(mainTrack));
+      if (!mainKeys.getValidCount() || mainKeys.getTime(mainKeys.getFirstValid()) != pos) { return pos; }
+      const uint32_t keyNum = M.getKeyNumForTime(tid, pos - 1);
+      if (keyNum == INVALID_KEY_NUM) { return pos; }
+      DTSC::Keys keys(M.getKeys(tid));
+      uint64_t start = keys.getTime(keyNum);
+      if (start >= pos) { return pos; }
+      // A live seek to 0 without sync mode means "the middle of the buffer".
+      if (!start && M.getLive() && !buffer.getSyncMode()) { return pos; }
+      DTSC::Parts parts(M.parts(tid));
+      const size_t endPart = keys.getFirstPart(keyNum) + keys.getParts(keyNum);
+      for (size_t part = keys.getFirstPart(keyNum); part + 1 < endPart; ++part) {
+        const uint64_t next = start + parts.getDuration(part);
+        if (next >= pos) { break; }
+        start = next;
+      }
+      return start;
+    }
     if (!isRecordingToFile || sentHeader) { return pos; }
     const uint32_t keyNum = M.getKeyNumForTime(tid, pos);
     if (keyNum == INVALID_KEY_NUM) { return pos; }

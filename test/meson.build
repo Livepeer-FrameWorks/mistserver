@@ -2332,6 +2332,10 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
                 ffprobe_program],
          depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
   endforeach
+  test('A recording from the stream head keeps the AAC priming packet', find_program('python3'),
+       args: [files('recording_priming_packet_integration.py'), meson.project_build_root(), ffmpeg_program,
+              ffprobe_program],
+       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
 endif
 
 if host_machine.system() != 'windows'
