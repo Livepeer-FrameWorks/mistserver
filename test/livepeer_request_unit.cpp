@@ -78,6 +78,30 @@ int main() {
   assert(Mist::livepeerSegmentDeadlineMs(live, 7200000, false) == 3600000);
 
   {
+    // A VOD job accepts an orchestrator down to its minimum speed, so a long segment gets the time
+    // that speed needs when the configured deadline is shorter; a short one keeps the deadline.
+    JSON::Value vod;
+    vod["deadline_ms"] = 30000;
+    vod["min_speed"] = 0.5;
+    assert(Mist::livepeerSegmentDeadlineMs(vod, 2000, false) == 30000);
+    assert(Mist::livepeerSegmentDeadlineMs(vod, 20020, false) == 41040);
+    assert(Mist::livepeerSegmentDeadlineMs(vod, 20020, true) == 43040);
+    // The gateway's session transcodes one segment at a time, so a segment sent while others of
+    // the job are still being worked on also waits for them.
+    assert(Mist::livepeerSegmentDeadlineMs(vod, 20020, false, 1) == 82080);
+    assert(Mist::livepeerSegmentDeadlineMs(vod, 2000, false, 3) == 30000);
+    // Without a usable minimum speed the configured deadline applies as is.
+    vod["min_speed"] = 0;
+    assert(Mist::livepeerSegmentDeadlineMs(vod, 20020, false, 1) == 30000);
+    vod.removeMember("min_speed");
+    assert(Mist::livepeerSegmentDeadlineMs(vod, 20020, false) == 30000);
+    // Live keeps its duration-based budget whatever speed it names.
+    JSON::Value liveSpeed;
+    liveSpeed["min_speed"] = 0.5;
+    assert(Mist::livepeerSegmentDeadlineMs(liveSpeed, 20020, false, 1) == 21020);
+  }
+
+  {
     // Segment 0 starts the session on the first broadcaster, including its re-sends there;
     // the concurrent segment 1 and every later one do not. After a switch, the first segment
     // sent to the new broadcaster starts the session there; a re-send of segment 0 to the

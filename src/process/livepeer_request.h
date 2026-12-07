@@ -85,12 +85,22 @@ namespace Mist {
 
   /// The gateway's total budget for one segment, from its receipt of the
   /// upload to the end of the response, sent as deadlineMs on every upload. A
-  /// configured deadline_ms (VOD) applies as is; live gets the segment duration
-  /// plus one second. A segment that starts the session on its gateway
-  /// (livepeerSegmentStartsSession) gets LIVEPEER_SESSION_SETUP_ALLOWANCE_MS on top.
-  inline uint64_t livepeerSegmentDeadlineMs(const JSON::Value & options, uint64_t segmentDurationMs, bool startsSession) {
+  /// configured deadline_ms (VOD) applies, but never below what the job's
+  /// min_speed accepts: the segment duration at that speed plus one second, for
+  /// this segment and each of the job's segmentsAhead that the gateway's session
+  /// still works on before it. Live gets the segment duration plus one second. A
+  /// segment that starts the session on its gateway (livepeerSegmentStartsSession)
+  /// gets LIVEPEER_SESSION_SETUP_ALLOWANCE_MS on top.
+  inline uint64_t livepeerSegmentDeadlineMs(const JSON::Value & options, uint64_t segmentDurationMs, bool startsSession,
+                                            uint32_t segmentsAhead = 0) {
     int64_t configured = options.isMember("deadline_ms") ? options["deadline_ms"].asInt() : 0;
     uint64_t deadlineMs = configured > 0 ? (uint64_t)configured : segmentDurationMs + 1000;
+    double minSpeed = options.isMember("min_speed") ? options["min_speed"].asDouble() : 0;
+    if (configured > 0 && minSpeed > 0) {
+      double atMinSpeed = ((double)segmentDurationMs / minSpeed + 1000) * (1 + (double)segmentsAhead);
+      if (atMinSpeed > (double)LIVEPEER_MAX_DEADLINE_MS) { atMinSpeed = (double)LIVEPEER_MAX_DEADLINE_MS; }
+      if ((uint64_t)atMinSpeed > deadlineMs) { deadlineMs = (uint64_t)atMinSpeed; }
+    }
     if (startsSession) { deadlineMs += LIVEPEER_SESSION_SETUP_ALLOWANCE_MS; }
     return deadlineMs < LIVEPEER_MAX_DEADLINE_MS ? deadlineMs : LIVEPEER_MAX_DEADLINE_MS;
   }
