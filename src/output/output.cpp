@@ -3177,7 +3177,9 @@ namespace Mist{
           return 1;
         }
         // For non-live, we may have just reached the end of the track. That's normal and fine, drop it.
-        if (!M.getLive() && nxt.time >= M.getLastms(nxt.tid)){
+        // A next packet at exactly the last time is the final packet itself, not yet on its page while
+        // the input still loads it: the reader waits for it below, and drops the track once it read it.
+        if (!M.getLive() && nxt.time > M.getLastms(nxt.tid)) {
           dropTrack(nxt.tid, "end of VoD track reached", false);
           return 1;
         }
