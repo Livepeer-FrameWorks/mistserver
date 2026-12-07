@@ -141,11 +141,14 @@ namespace Mist{
       return false;
     }
 #ifdef __linux__
-    // The page is sparse: writing to it once shared memory ran out kills this input with SIGBUS,
-    // and its readers wait for a page that never comes. Taking all of its memory now turns that into
-    // a load that fails here, which readers answer and retry once other pages made room.
-    int reserved;
-    do { reserved = fallocate(page.handle, 0, 0, pageSize); } while (reserved && errno == EINTR);
+    // The page of a file is sparse: writing to it once shared memory ran out kills this input with
+    // SIGBUS, and its readers wait for a page that never comes. Taking all of its memory now turns
+    // that into a load that fails here, which readers answer and retry once other pages made room.
+    // A live page takes its memory as frames arrive instead (see backLivePage).
+    int reserved = 0;
+    if (!aMeta.getLive()) {
+      do { reserved = fallocate(page.handle, 0, 0, pageSize); } while (reserved && errno == EINTR);
+    }
     if (reserved && errno != EOPNOTSUPP) {
       // Readers keep asking for the page until it loads: one failure line per page until then.
       if (pagesWithoutRoom.insert(pageName).second) {
