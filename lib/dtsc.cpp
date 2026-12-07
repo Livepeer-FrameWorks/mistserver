@@ -3659,17 +3659,31 @@ namespace DTSC{
     x = 0;
     fromSource = false;
     sourceMs = 0;
+    sourceSeenMs = 0;
+    sourceSeenAt = 0;
   }
 
-  /// Measures the next packet against `_sourceMs` instead of the wall clock. Measurements against
-  /// the wall clock say nothing about lateness relative to a source, so the first call starts the
-  /// measurement over.
+  /// Measures the next packet against `_sourceMs`, the newest source time the writer had, instead
+  /// of the wall clock. Measurements against the wall clock say nothing about lateness relative to
+  /// a source, so the first call starts the measurement over.
+  /// The clock moves towards the source time, but no faster than the wall clock. A source that runs
+  /// ahead of real time, such as a file read faster or a source catching up after a feed pause,
+  /// gives the writer more than it can work through at once: the time that takes is a backlog of
+  /// that burst, not lateness of its tracks.
   void jitterTimer::setSourceClock(uint64_t _sourceMs) {
+    const uint64_t now = Util::bootMS();
     if (!fromSource) {
       *this = jitterTimer();
       fromSource = true;
+      sourceMs = _sourceMs;
+    } else if (_sourceMs < sourceSeenMs) {
+      // A replaced source starts over; addPack restarts the measurement on a clock that goes back.
+      sourceMs = _sourceMs;
+    } else {
+      sourceMs = std::max(sourceMs, std::min(_sourceMs, sourceMs + (now - sourceSeenAt)));
     }
-    sourceMs = _sourceMs;
+    sourceSeenMs = _sourceMs;
+    sourceSeenAt = now;
   }
 
   uint64_t jitterTimer::addPack(uint64_t t){

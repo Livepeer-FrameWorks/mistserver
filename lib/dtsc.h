@@ -392,7 +392,9 @@ namespace DTSC{
     uint64_t maxJitter; ///< Highest jitter ever observed by this jitterTimer
     uint64_t lastTime; ///< Last packet used for a measurement point
     bool fromSource; ///< Whether sourceMs is the clock packets are measured against, instead of the wall clock
-    uint64_t sourceMs; ///< Newest source time the writer of the track had available
+    uint64_t sourceMs; ///< The source clock: source time, advancing no faster than the wall clock
+    uint64_t sourceSeenMs; ///< Newest source time the writer of the track had available
+    uint64_t sourceSeenAt; ///< When, in bootMS, sourceSeenMs was set
     jitterTimer();
     void setSourceClock(uint64_t sourceMs);
     uint64_t addPack(uint64_t t);
