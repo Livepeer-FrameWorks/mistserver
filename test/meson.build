@@ -1798,6 +1798,7 @@ if exec_tgts.has_key('MistProcFFMPEG')
   if host_machine.system() == 'linux' and ffmpeg_program.found()
     foreach name, mode : {
       'The FFMPEG process encodes a rendition': 'plain',
+      'The FFMPEG process encodes a rendition at its configured resolution': 'resized',
       'The FFMPEG process builds a layer with a path longer than 255 bytes': 'overlay',
       'The FFMPEG process does not run ffmpeg where it is not allowed': 'refused',
     }

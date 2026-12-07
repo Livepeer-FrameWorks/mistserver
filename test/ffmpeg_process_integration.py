@@ -2,7 +2,9 @@
 """The FFMPEG process encodes a rendition, with or without layers, and only where ffmpeg may run.
 
 A file stream runs in real time with one FFMPEG process that encodes an H264 rendition:
-  plain    the source alone. The rendition must appear in the stream.
+  plain    the source alone, without a configured size. The rendition must appear in the stream.
+  resized  as plain, with a configured resolution of 160x90. The rendition must have that size; the
+           size of the source is only what a configuration without one gets.
   overlay  the source with an image layer whose path is about 900 bytes long, far past the
            255 bytes the command builder once copied it into. The rendition must appear, which
            ffmpeg can only make from the whole path.
@@ -47,8 +49,14 @@ def rendition():
     except (OSError, ValueError):
         return None
     tracks = (info.get('meta') or {}).get('tracks') or {}
-    video = [name for name, t in tracks.items() if t.get('type') == 'video']
+    video = [(name, t.get('width'), t.get('height')) for name, t in tracks.items() if t.get('type') == 'video']
     return video if len(video) > 1 else None
+
+
+def resized():
+    """The video tracks of the stream once one has the configured size of the rendition."""
+    video = rendition()
+    return video if video and any((width, height) == (160, 90) for _, width, height in video) else None
 
 
 def encoders():
@@ -69,8 +77,10 @@ try:
     subprocess.run([ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24', '-t', str(SECONDS),
                     '-c:v', 'libx264', '-preset', 'ultrafast', '-bf', '0', '-g', '24', '-pix_fmt', 'yuv420p',
                     '-movflags', '+faststart', str(source)], check=True, env=f.tool_env, timeout=60)
-    encode = {'process': 'FFMPEG', 'x-LSP-kind': 'video', 'codec': 'H264', 'resolution': '160x90', 'preset': 'ultrafast',
+    encode = {'process': 'FFMPEG', 'x-LSP-kind': 'video', 'codec': 'H264', 'preset': 'ultrafast',
               'track_select': 'video=maxbps&audio=none&subtitle=none&meta=none', 'restart_type': 'disabled'}
+    if mode != 'plain':
+        encode['resolution'] = '160x90'
     layer = None
     if mode == 'overlay':
         # ffmpeg reads image files by names of at most 1023 bytes.
@@ -93,6 +103,12 @@ try:
         assert not encoders(), 'ffmpeg runs although MIST_ALLOWED_COMMANDS does not list it'
         assert not rendition(), 'a rendition appeared although ffmpeg may not run'
         print('PASS the FFMPEG process does not run ffmpeg where it is not allowed', flush=True)
+    elif mode == 'resized':
+        found = until(rendition, 20, 'the rendition of the FFMPEG process never appeared')
+        with contextlib.suppress(AssertionError):
+            found = until(resized, 10, '')
+        assert resized(), ('the rendition does not have its configured size of 160x90', found)
+        print('PASS the FFMPEG process encodes its rendition at the configured size: %s' % (found,), flush=True)
     else:
         found = until(rendition, 20, 'the rendition of the FFMPEG process never appeared')
         print('PASS the FFMPEG process encodes its %s rendition: %s' % (mode, found), flush=True)

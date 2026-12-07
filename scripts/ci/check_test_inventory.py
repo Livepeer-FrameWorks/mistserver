@@ -175,6 +175,7 @@ required.update({
     'An HLS segment whose media cannot be loaded answers 503, not an empty 200',
     'A recording from the stream head keeps the AAC priming packet',
     'The FFMPEG process encodes a rendition',
+    'The FFMPEG process encodes a rendition at its configured resolution',
     'The FFMPEG process builds a layer with a path longer than 255 bytes',
     'The FFMPEG process does not run ffmpeg where it is not allowed',
 })

@@ -810,6 +810,8 @@ namespace Mist{
   OutENC::OutENC() {
     isAudio = false;
     isVideo = false;
+    res_x = 0;
+    res_y = 0;
     crf = -1;
     sample_rate = 0;
     supportedVideoCodecs.insert("H264");
@@ -1139,9 +1141,22 @@ namespace Mist{
     return false;
   }
 
+  /// Completes the output size with the source's size x by y: a configured resolution is kept, a
+  /// missing one is the source's size, and a configured width or height alone keeps the source's
+  /// aspect ratio (rounded to an even number, which most encoders require).
   void OutENC::setResolution(uint32_t x, uint32_t y){
-    res_x = x;
-    res_y = y;
+    if (res_x && res_y) { return; }
+    if (!res_x && !res_y) {
+      res_x = x;
+      res_y = y;
+      return;
+    }
+    if (!x || !y) { return; }
+    if (!res_x) {
+      res_x = ((uint64_t)res_y * x / y + 1) & ~1ULL;
+    } else {
+      res_y = ((uint64_t)res_x * y / x + 1) & ~1ULL;
+    }
   }
 
   /// Builds the ffmpeg command. False if that fails or MIST_ALLOWED_COMMANDS does not list its
