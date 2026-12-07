@@ -8,12 +8,15 @@ packet, a decoder decodes the first real audio frame without the frame it overla
 recording must hold every audio packet of the source.
 
 With "delay" the recording must also declare the priming as its Matroska CodecDelay, so players
-skip the priming samples, and present its audio from the start of the video.
+skip the priming samples, and present its audio from the start of the video. With "mp4" an MP4
+recording skips the priming through its edit list. With "mkv-input" Mist reads the Matroska
+recording back with the priming as its track's codec delay.
 """
 import json
 from pathlib import Path
 import subprocess
 import sys
+import urllib.request
 from controller_capacity_lifecycle_integration import Fixture, until
 
 SECONDS = 12
@@ -73,9 +76,9 @@ try:
         f.children.append(subprocess.Popen([str(build / 'MistInMP4'), '-g', '4', '-r', '-s', f.stream, str(source)],
                                            env=f.env, stdout=log, stderr=subprocess.STDOUT))
     until(lambda: 'VoD metadata has' in (f.root / 'input.log').read_text(errors='replace'), 15, 'the input never started')
-    recording = f.root / 'recording.mkv'
+    recording = f.root / ('recording.mp4' if mode == 'mp4' else 'recording.mkv')
     with (f.root / 'output.log').open('wb') as log:
-        output = subprocess.Popen([str(build / 'MistOutEBML'), '-s', f.stream,
+        output = subprocess.Popen([str(build / ('MistOutMP4' if mode == 'mp4' else 'MistOutEBML')), '-s', f.stream,
                                    str(recording) + '?video=all&audio=all&subtitle=none&meta=none'],
                                   env=f.env, stdout=log, stderr=subprocess.STDOUT)
         f.children.append(output)
@@ -103,6 +106,37 @@ try:
         assert len(audio) == 2 and video and abs(audio[1] - video[0]) < 0.002, (
             'with the priming skipped, the audio must start with the video', audio, video)
         print('PASS a Matroska recording declares the AAC codec delay', flush=True)
+    if mode == 'mp4':
+        priming = -expected[0]
+        _, _, audio = probe_start(recording, 'a')
+        _, _, video = probe_start(recording, 'v')
+        print('priming %.4f s; ffprobe: audio packets at %s, video at %s' % (priming, audio, video), flush=True)
+        # The edit list starts presenting after the priming: the priming packet is before zero.
+        assert len(audio) == 2 and abs(audio[0] + priming) < 0.002, (
+            'the MP4 recording does not skip the AAC priming in its edit list', priming, audio)
+        assert video and abs(audio[1] - video[0]) < 0.002, ('with the priming skipped, the audio must start with the video',
+                                                            audio, video)
+        print('PASS an MP4 recording skips the AAC priming in its edit list', flush=True)
+    if mode == 'mkv-input':
+        # The recording read back by Mist keeps the priming it declares.
+        name = f.stream + 'reread'
+        f.request({'addstream': {name: {'source': str(recording)}}})
+        f.streams.add(name)
+
+        def priming_ns():
+            try:
+                with urllib.request.urlopen('http://127.0.0.1:%d/json_%s.js' % (f.http, name), timeout=10) as answer:
+                    info = json.load(answer)
+            except (OSError, ValueError):
+                return None
+            tracks = (info.get('meta') or {}).get('tracks') or {}
+            return [t.get('codecdelay', 0) for t in tracks.values() if t.get('type') == 'audio'] or None
+
+        delays = until(priming_ns, 30, 'the recording read back has no audio track')
+        print('read back: audio codec delays %s ns' % delays, flush=True)
+        assert any(abs(d - round(-expected[0] * 1e9)) < 100000 for d in delays), (
+            'Matroska input dropped the AAC priming its CodecDelay declares', delays)
+        print('PASS Matroska input keeps the AAC codec delay as the track priming', flush=True)
     success = True
 finally:
     if not success:

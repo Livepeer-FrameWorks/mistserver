@@ -22,7 +22,7 @@ namespace Mist{
   }
 
   /// Version of the index this input writes; a stored index of another version is regenerated.
-  static const int64_t MP4_INDEX_VERSION = 5;
+  static const int64_t MP4_INDEX_VERSION = 6;
 
   InputMP4::InputMP4(Util::Config *cfg) : Input(cfg){
     capa["name"] = "MP4";

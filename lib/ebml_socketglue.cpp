@@ -762,7 +762,14 @@ namespace EBML{
         if (codec == "V_MPEG4/ISO/AVC" || codec == "V_MPEGH/ISO/HEVC") { reorderedTracks.insert(track); }
         // Block timestamps include the codec's built-in delay, which playback subtracts.
         const EBML::Element delay = E.findChild(EBML::EID_CODECDELAY);
-        if (delay) { codecDelays[track] = delay.getValUInt() / 1000000; }
+        if (delay) {
+          codecDelays[track] = delay.getValUInt() / 1000000;
+          // Opus carries its delay in its header; any other audio keeps it as the track's priming.
+          const size_t idx = meta.trackIDToIndex(track, getpid());
+          if (codec != "A_OPUS" && idx != INVALID_TRACK_ID && meta.getType(idx) == "audio") {
+            meta.setCodecDelay(idx, delay.getValUInt());
+          }
+        }
       }
       return;
     }

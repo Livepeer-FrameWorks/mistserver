@@ -1342,6 +1342,17 @@ namespace Mist{
     return shift;
   }
 
+  /// Whether what this output writes of a track starts at the first packet the track ever had, so
+  /// it has the priming its codec delay covers. A live track starts where its last seek did. Output
+  /// of a file is sized before any seek, so there it is the whole track unless a range limits it.
+  bool Output::includesFirstPacket(size_t tid) const {
+    if (M.getLive()) { return startsAtFirstPacket(tid); }
+    const DTSC::Keys limited(M.getKeys(tid));
+    const DTSC::Keys all(M.keys(tid));
+    return limited.getValidCount() && !all.getFirstValid() &&
+      limited.getTime(limited.getFirstValid()) == all.getTime(all.getFirstValid());
+  }
+
   /// Where a seek to pos starts a track. A non-video track of a range starts where the range's
   /// keyframe presents (see applyRangeLimiter). A recording that has not written its header yet
   /// starts a video track at its keyframe at or before pos, so one whose keyframes are not aligned

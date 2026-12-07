@@ -477,7 +477,7 @@ namespace Mist{
     if (M.getCodec(idx) == "opus") {
       return M.getInit(idx).size() > 11 ? Opus::getPreSkip(M.getInit(idx).data()) * 1000000 / 48 : 0;
     }
-    if (M.getType(idx) != "audio" || !startsAtFirstPacket(idx)) { return 0; }
+    if (M.getType(idx) != "audio" || !includesFirstPacket(idx)) { return 0; }
     return M.getCodecDelay(idx);
   }
 

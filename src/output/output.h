@@ -49,6 +49,7 @@ namespace Mist{
     /// Whether the last seek of a track started at the first packet the track ever had, so the
     /// output has, for example, the priming its codec delay (DTSC::Meta::getCodecDelay) covers.
     bool startsAtFirstPacket(size_t tid) const { return fromFirstPacket.count(tid); }
+    bool includesFirstPacket(size_t tid) const;
     void applyRangeLimiter(uint64_t start, uint64_t stop, bool requestedStart);
     uint64_t rangeShift() const;
     bool rangeSourceStalled();

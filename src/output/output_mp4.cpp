@@ -66,14 +66,23 @@ namespace Mist{
   /// first sample, a video track's keyframe. Leading pictures of an open GOP present earlier but
   /// reference the previous GOP, so the edit list skips them. Fragmented and live output place
   /// tracks by their first decode time.
-  static uint64_t presentationStart(const DTSC::Meta & M, size_t track, bool fragmented) {
+  /// Where a track starts presenting: its first sample, after the priming its edit list skips.
+  static uint64_t presentationStart(const DTSC::Meta & M, size_t track, bool fragmented, uint64_t priming) {
     const uint64_t first = M.getFirstms(track);
     if (fragmented || M.getLive()) { return first; }
     DTSC::Keys keys = M.getKeys(track);
-    if (!keys.getTotalPartCount()) { return first; }
+    if (!keys.getTotalPartCount()) { return first + priming; }
     const int64_t offset = DTSC::Parts(M.parts(track)).getOffset(keys.getFirstPart(keys.getFirstValid()));
     // The edit list's media start is this sample's positive composition offset, or its decode time.
-    return first + uint64_t(std::max<int64_t>(offset, 0));
+    return first + uint64_t(std::max<int64_t>(offset, 0)) + priming;
+  }
+
+  /// The encoder priming of an audio track that this file starts at its very first packet, in
+  /// milliseconds (the track timescale): its edit list starts presenting after it, so players skip
+  /// the priming samples. A file that starts the track later does not have that priming.
+  uint64_t OutMP4::primingMs(size_t track) const {
+    if (M.getType(track) != "audio" || !includesFirstPacket(track)) { return 0; }
+    return (M.getCodecDelay(track) + 500000) / 1000000;
   }
 
   bool OutMP4::trackReadyForOutput(size_t track) const {
@@ -335,7 +344,7 @@ namespace Mist{
     uint64_t res = 36 + 8 + 108; // FTYP + MOOV + MVHD Boxes
     uint64_t firstms = 0xFFFFFFFFFFFFFFFFull;
     for (std::map<size_t, Comms::Users>::const_iterator it = userSelect.begin(); it != userSelect.end(); it++){
-      firstms = std::min(firstms, presentationStart(M, it->first, fragmented));
+      firstms = std::min(firstms, presentationStart(M, it->first, fragmented, primingMs(it->first)));
     }
     for (std::map<size_t, Comms::Users>::const_iterator it = userSelect.begin(); it != userSelect.end(); it++){
       const std::string tType = M.getType(it->first);
@@ -352,7 +361,7 @@ namespace Mist{
                 + 8                                           // MINF Box
                 + 36                                          // DINF Box
                 + 8;                                          // STBL Box
-      if (!M.getLive() && presentationStart(M, it->first, fragmented) != firstms) {
+      if (!M.getLive() && presentationStart(M, it->first, fragmented, primingMs(it->first)) != firstms) {
         tmpRes += 12; // EDTS entry extra
       }
 
@@ -560,8 +569,9 @@ namespace Mist{
       for (std::map<size_t, Comms::Users>::const_iterator it = userSelect.begin();
            it != userSelect.end(); it++){
         if (prevVidTrack != INVALID_TRACK_ID && it->first == prevVidTrack){continue;}
-        lastms = std::max(lastms, presentationStart(M, it->first, fragmented) + presentationDuration(it->first));
-        firstms = std::min(firstms, presentationStart(M, it->first, fragmented));
+        const uint64_t start = presentationStart(M, it->first, fragmented, primingMs(it->first));
+        lastms = std::max(lastms, start + presentationDuration(it->first));
+        firstms = std::min(firstms, start);
       }
       mvhdBox.setDuration(lastms - firstms);
     }
@@ -581,6 +591,7 @@ namespace Mist{
         const int64_t firstOffset = timings.at(it->first).offset(parts, keys.getFirstPart(keys.getFirstValid()));
         if (firstOffset > 0) { mediaStart = firstOffset; }
       }
+      mediaStart += primingMs(it->first);
       uint64_t tDuration = presentationDuration(it->first);
       std::string tType = M.getType(it->first);
 
@@ -598,7 +609,7 @@ namespace Mist{
       elstBox.setVersion(0);
       elstBox.setFlags(0);
       // Every track starts at its earliest presentation, relative to the earliest across tracks.
-      const uint64_t trackStart = presentationStart(M, it->first, fragmented);
+      const uint64_t trackStart = presentationStart(M, it->first, fragmented, primingMs(it->first));
       if (!M.getLive() && trackStart != firstms) {
         elstBox.setCount(2);
 

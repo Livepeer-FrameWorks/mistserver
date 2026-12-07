@@ -10,7 +10,7 @@
 namespace Mist{
 
   /// Version of the index this input writes; an older stored index is regenerated.
-  static const int64_t EBML_INDEX_VERSION = 9;
+  static const int64_t EBML_INDEX_VERSION = 10;
 
   InputEBML::InputEBML(Util::Config *cfg) : Input(cfg) {
     liveOffsetSet = false;
