@@ -915,6 +915,42 @@ namespace Mist{
     return highest;
   }
 
+  /// How long a reader waits at the end of what was written of a page whose keys hold more parts.
+  static const uint64_t PAGE_FILL_WAIT_MS = 5000;
+
+  /// Whether the open page of a track has parts after its first readEnd bytes that are not on it
+  /// yet: an input that loads a page on demand writes it packet by packet, so the end of what was
+  /// written is no end of the page while its keys hold more parts than were written. A page this
+  /// cannot be told about counts as complete.
+  bool Output::pageHoldsMoreParts(size_t trackId, uint64_t readEnd) {
+    std::map<size_t, IPC::sharedPage>::iterator cPage = curPage.find(trackId);
+    if (cPage == curPage.end() || !cPage->second.mapped) { return false; }
+    const Util::RelAccX & tPages = M.pages(trackId);
+    uint64_t keyCount = 0;
+    for (uint64_t i = tPages.getDeleted(); i < tPages.getEndPos(); i++) {
+      if (tPages.getInt("firstkey", i) == currentPage[trackId]) {
+        keyCount = tPages.getInt("keycount", i);
+        break;
+      }
+    }
+    if (!keyCount) { return false; }
+    // Note: specifically does not apply limiter because these are page-related operations
+    DTSC::Keys keys(M.getKeys(trackId, false));
+    const size_t firstKey = currentPage[trackId];
+    const size_t lastKey = firstKey + keyCount - 1;
+    if (firstKey < keys.getFirstValid() || lastKey >= keys.getEndValid()) { return false; }
+    const size_t pageParts = keys.getFirstPart(lastKey) + keys.getParts(lastKey) - keys.getFirstPart(firstKey);
+    size_t written = 0;
+    uint64_t offset = 0;
+    while (offset < readEnd && offset + 8 <= cPage->second.len) {
+      DTSC::Packet pkt(cPage->second.mapped + offset, 0, true);
+      if (!pkt) { break; }
+      offset += pkt.getDataLen();
+      ++written;
+    }
+    return written < pageParts;
+  }
+
   /// \brief Removes entries in the playlist based on age or a maximum number of segments allowed
   /// \param playlistBuffer: the contents of the playlist file. Will be edited to contain fewer entries if applicable
   /// \param targetAge: maximum age of a segment in seconds. If 0, will not remove segments based on age
@@ -3189,6 +3225,24 @@ namespace Mist{
         size_t nextPage = 0;
         M.getPageNumbersForTime(nxt.tid, nxt.time, targetPage, nextPage);
 
+        // The packet we want is on the open page, which its input is still writing: wait for it there
+        // instead of taking the next page, which would skip the rest of this one. A page that stops
+        // growing for PAGE_FILL_WAIT_MS is taken as it is.
+        if (atPageEnd && targetPage == currentPage[nxt.tid] && pageHoldsMoreParts(nxt.tid, nxt.offset)) {
+          std::map<size_t, std::pair<uint64_t, uint64_t>>::iterator waited = pageFillWait.find(nxt.tid);
+          if (waited == pageFillWait.end() || waited->second.first != nxt.offset) {
+            pageFillWait[nxt.tid] = std::make_pair(nxt.offset, thisBootMs);
+            buffer.replaceFirst(nxt);
+            return 10;
+          }
+          if (thisBootMs - waited->second.second < PAGE_FILL_WAIT_MS) {
+            buffer.replaceFirst(nxt);
+            return 10;
+          }
+          WARN_MSG("Page %" PRIu32 " of track %zu holds parts that were not written within %" PRIu64 " ms; reading on",
+                   currentPage[nxt.tid], nxt.tid, PAGE_FILL_WAIT_MS);
+        }
+        pageFillWait.erase(nxt.tid);
         if (pageNotOpen || lastMs > nxt.time || targetPage != currentPage[nxt.tid]) {
           nxt.offset = 0;
           // (Re)open targetPage, unless we're at the end of that page already and there's a nextPage available

@@ -128,6 +128,9 @@ namespace Mist{
     bool waitForTrackLoaded(size_t trackId);
     uint64_t pageNumForKey(size_t trackId, size_t keyNum);
     uint64_t pageNumMax(size_t trackId);
+    bool pageHoldsMoreParts(size_t trackId, uint64_t readEnd);
+    /// Per track: the page offset it waits at for the rest of a page being written, and since when.
+    std::map<size_t, std::pair<uint64_t, uint64_t>> pageFillWait;
     bool isRecordingToFile;
     // A file holds one track set: a selected track that leaves the stream and
     // a new track of the same type taking its place (a publisher that resumed
