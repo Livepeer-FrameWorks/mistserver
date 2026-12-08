@@ -169,9 +169,10 @@ namespace Mist{
     responded = true;
     bodyPending = false;
     requestDataUp = 0;
-    if (config->getString("ip").size()){
-      myConn.setHost(config->getString("ip"));
-    }
+    // The process that hands over a request passes the address of its peer, or "PIPE" for a
+    // connection without one: never a name. A lookup of it costs seconds where the resolver is slow.
+    const std::string peer = config->getString("ip");
+    if (peer.size() && peer != "PIPE") { myConn.setHost(peer); }
     // Versions that put the name from the URL in the environment can have started this process.
     // It can be a stream key, so the processes that this one starts must not get it.
     unsetenv("stream");

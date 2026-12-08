@@ -1077,6 +1077,16 @@ if host_machine.system() != 'windows'
                      exec_tgts.get('MistUtilLog')],
            suite: 'HTTP', timeout: 180, is_parallel: false)
     endforeach
+    if is_variable('resolverunavailable_preload')
+      test('A request the controller hands over has no host name to look up', find_program('python3'),
+           args: [files('http_handover_integration.py'), 'media-no-lookup', meson.project_build_root(), handoverprobe],
+           env: {'LD_PRELOAD': resolverunavailable_preload.full_path(),
+                 'MIST_TEST_RESOLVER_LOG': meson.current_build_dir() / 'handover-lookups.txt'},
+           depends: [exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistOutHTTPS'),
+                     exec_tgts.get('MistOutJSON'), exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke'),
+                     exec_tgts.get('MistUtilLog'), resolverunavailable_preload],
+           suite: 'HTTP', timeout: 300, is_parallel: false)
+    endif
   endif
   sessionvaluesprobe = executable('sessionvaluesprobe', 'session_values_probe.cpp', header_tgts,
                                   dependencies: libmist_dep)

@@ -770,6 +770,17 @@ def main():
         stand_in(f)
     elif mode in ('media', 'media-saved'):
         media(f)
+    elif mode == 'media-no-lookup':
+        # Every name lookup fails as unavailable and is logged (resolver_unavailable_preload.cpp). A
+        # request the controller hands over has no peer address: the connector it starts may not
+        # look up its placeholder host, which took seconds per request where the resolver is slow.
+        lookups = Path(os.environ['MIST_TEST_RESOLVER_LOG'])
+        lookups.unlink(missing_ok=True)
+        started = time.monotonic()
+        media(f)
+        names = lookups.read_text().split() if lookups.exists() else []
+        print('media paths took %.1fs; name lookups: %s' % (time.monotonic() - started, sorted(set(names))), flush=True)
+        assert 'PIPE' not in names, ('a handed over request looked up its placeholder host', names.count('PIPE'))
     elif mode == 'new-starts-old':
         new_starts_old(f)
     elif mode == 'old-starts-new':
