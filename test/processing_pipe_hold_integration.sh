@@ -202,6 +202,47 @@ sink_rate=$(awk -v b="$source_bytes" -v d="$source_duration" -v s="$sink_speed" 
 source_url="$scheme:$ffmpeg -hide_banner -loglevel error -nostdin -readrate $source_speed -i $source_media $source_streams -f $muxer pipe:1"
 allowed_commands=$ffmpeg
 always_on=false
+# A recording joins the stream only once its buffer runs, and nothing holds the feed before it
+# does: a source at several times real time outruns the buffer window meanwhile on a slow host. So
+# the source sends data until the buffer started its processes, and the rest once the recorder joined.
+gate=
+case "$mode" in
+  ts | mkv | h264 | ts-buffer-killed | mkv-buffer-killed)
+    gate="$work/recorder.joined"
+    cat >"$work/source.sh" <<EOF
+#!/bin/sh
+"$ffmpeg" -hide_banner -loglevel error -nostdin -readrate $source_speed -i "$source_media" $source_streams -f $muxer pipe:1 |
+  "$python" -c '
+import os, sys, time
+gate, log = sys.argv[1], sys.argv[2]
+src, dst = sys.stdin.buffer, sys.stdout.buffer
+def started():
+    try:
+        with open(log, "rb") as f:
+            return b"Processing rate changed" in f.read()
+    except OSError:
+        return False
+while not started():
+    data = src.read1(16384)
+    if not data:
+        sys.exit(0)
+    dst.write(data)
+    dst.flush()
+while not os.path.exists(gate):
+    time.sleep(0.05)
+while True:
+    data = src.read1(65536)
+    if not data:
+        break
+    dst.write(data)
+    dst.flush()
+' "$gate" "$work/input.log"
+EOF
+    chmod +x "$work/source.sh"
+    source_url="$scheme:$work/source.sh"
+    allowed_commands="$work/source.sh"
+    ;;
+esac
 process_controlled=true
 silence=25
 case "$mode" in
@@ -393,6 +434,10 @@ EOF
 recording_timeout=$((source_duration / sink_speed + 180))
 ("$timeout_program" "$recording_timeout" env TMP="$ipc_root" MIST_CONTROL=1 "$output_ebml" -s "$stream" -- - 2>"$work/output.log" | "$python" "$throttle" "$recording" "$sink_rate" "$work/input.log" || true) &
 recorder_pid=$!
+if [ -n "$gate" ]; then
+  wait_for 60 "the recorder to join the stream" "$work/output.log" 'Recording will start at timestamp'
+  : >"$gate"
+fi
 
 case "$mode" in
   *-buffer-killed)
