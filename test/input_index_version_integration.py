@@ -82,7 +82,9 @@ try:
         # Rewrite only the version: the stored index is otherwise intact, so only the version can reject it.
         data = index.read_bytes()
         current = ('"%s":%d' % (rule['field'], rule['version'])).encode()
-        outdated = ('"%s":%d' % (rule['field'], rule['version'] - 1)).encode()
+        # Padded with a space where the older version has fewer digits (10 and 9): still JSON.
+        older = str(rule['version'] - 1).rjust(len(str(rule['version'])))
+        outdated = ('"%s":%s' % (rule['field'], older)).encode()
         assert len(outdated) == len(current) and data.count(current) == 1, (
             name, extension, 'index does not store its version once', data.count(current))
         index.write_bytes(data.replace(current, outdated))
