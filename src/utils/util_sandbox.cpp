@@ -314,5 +314,8 @@ int main(int argc, char *argv[]) {
   closeInherited();
   execvp(argv[arg], argv + arg);
   FAIL_MSG("Sandbox: cannot execute %s: %s", argv[arg], strerror(errno));
-  return 127;
+  // The sandbox now hides /proc from this process: exit handlers that read it, such as the leak
+  // check of a sanitizer build, would fail and turn this exit status into an abort.
+  fflush(stderr);
+  _exit(127);
 }
