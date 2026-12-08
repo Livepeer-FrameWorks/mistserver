@@ -681,6 +681,14 @@ namespace Mist{
         // The packets read after a hold arrive late by its length; the track threads buffer under
         // this lock, so the jitter measurement restarts before any of them.
         if (wasHeld && !held) { meta.restartJitter(); }
+        // Where a hold starts, what was read and what was buffered of each source track show how far
+        // the read ran ahead of the buffer when it stopped.
+        if (held && !wasHeld) {
+          for (const size_t track : M.getMySourceTracks(getpid())) {
+            INFO_MSG("Holding the source: track %zu read up to %" PRIu64 "ms, buffered up to %" PRIu64 "ms, %" PRIu64 " bytes read",
+                     track, feedTrackReadMs(track), M.getLastms(track), readPos);
+          }
+        }
         wasHeld = held;
         if (held) {
           // The track threads have nothing to parse until the pipe is read again; a held pipe is
@@ -704,6 +712,9 @@ namespace Mist{
       } else if (!udpMode) {
         uint64_t prePos = readPos;
         reader.readSome(assembler.packetSize(), *this);
+        if (readPos - prePos >= 1024 * 1024) {
+          INFO_MSG("One read of the source brought %" PRIu64 " bytes", readPos - prePos);
+        }
         if (readPos == prePos){
           Util::sleep(50);
         }else{

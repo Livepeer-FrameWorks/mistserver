@@ -128,6 +128,8 @@ cleanup() {
         echo "Log: $log" >&2
         grep -E 'Processing (rate|feed)|FAIL|WARN|evict|refused|timeout|no packets' "$log" | tail -40 >&2 || true
         tail -20 "$log" >&2
+        # The input's hold and read lines are few, and show how far it read past a hold.
+        grep -E 'Holding the source|One read of the source|Processing feed' "$log" | head -200 >&2 || true
       fi
     done
   fi
