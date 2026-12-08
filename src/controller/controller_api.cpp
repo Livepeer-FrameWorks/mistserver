@@ -761,6 +761,10 @@ bool Controller::handleAPIConnection(APIConn *aConn) {
               }
             }
           }, aConn);
+          // What did not fit in the pipe goes out once the connector has read some: nothing else
+          // would send it when the client has sent all of its request.
+          Controller::E.addSendSocket(stdIn, [](void *C) { ((APIConn *)C)->proxyC.send(0, 0); },
+                                      [](void *C) { return ((APIConn *)C)->proxyC.sendingBlocked(1) > 0; }, aConn);
           aConn->proxyC.onClose([&, stdIn, stdOut, aConn](int s) {
             Util::Procs::socketList.erase(stdIn);
             Util::Procs::socketList.erase(stdOut);

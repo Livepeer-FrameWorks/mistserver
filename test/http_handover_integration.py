@@ -734,6 +734,20 @@ def media(f):
                     check(received == (body or b''), 'another body', method, chunked, len(received))
                 f.search(got['pid'], leaks)
                 f.search_child(got, leaks)
+    # A body larger than any pipe fills the pipe to the connector: the controller has to send the
+    # rest when the connector has read the start, without new data from the client to wake it.
+    pipe_limit = 1 << 20
+    if Path('/proc/sys/fs/pipe-max-size').exists():
+        pipe_limit = int(Path('/proc/sys/fs/pipe-max-size').read_text())
+    body = binary_body(pipe_limit + 300000)
+    with socket.create_connection(base, timeout=10) as connection:
+        connection.sendall(build_request('POST', path, body=body))
+        try:
+            got = report(connection)
+            received = base64.b64decode(got['request']).partition(b'\r\n\r\n')[2]
+            check(received == body, 'another body larger than a pipe', len(received), len(body))
+        except (AssertionError, OSError) as error:
+            check(False, 'no reply to a body larger than a pipe', type(error).__name__, str(error)[:60])
     key = base64.b64encode(os.urandom(16)).decode()
     request = build_request(path=path, body=b'', extra=('Upgrade: websocket', 'Sec-WebSocket-Version: 13',
                                                         'Sec-WebSocket-Key: ' + key))
