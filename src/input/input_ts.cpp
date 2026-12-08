@@ -25,6 +25,8 @@ TS::Stream liveStream;
 Util::Config *cfgPointer = NULL;
 
 #define THREAD_TIMEOUT 15
+/// How much of a pipe source the track threads may have left to buffer before it is read further.
+#define PIPE_UNBUFFERED_MS 5000
 std::map<size_t, uint64_t> threadTimer;
 
 std::set<size_t> claimableThreads;
@@ -698,7 +700,31 @@ namespace Mist{
           }
         }
       }
-      if (held) {
+      // The track threads buffer what this loop parsed. A pipe source is not read further while a
+      // thread has more than PIPE_UNBUFFERED_MS of it left to buffer: a thread that fell behind
+      // on a busy host would otherwise buffer seconds of source at once, and the readers of the
+      // stream would see that as a jump instead of the pace the feed holds them to.
+      bool behind = false;
+      if (pipeSource && !held && M) {
+        std::lock_guard<std::mutex> guard(threadClaimMutex);
+        for (const size_t track : M.getMySourceTracks(getpid())) {
+          if (!M.trackLoaded(track) || !M.trackValid(track)) { continue; }
+          if (feedTrackReadMs(track) > M.getLastms(track) + PIPE_UNBUFFERED_MS) {
+            behind = true;
+            break;
+          }
+        }
+        // A thread with nothing left waits for this loop, not for a source that went quiet.
+        if (behind) {
+          for (std::map<size_t, uint64_t>::iterator it = threadTimer.begin(); it != threadTimer.end(); ++it) {
+            it->second = Util::bootSecs();
+          }
+        }
+      }
+      if (behind) {
+        noDataSince = Util::bootSecs();
+        Util::sleep(10);
+      } else if (held) {
         if (!feedBufferRunning()) {
           config->is_active = false;
           Util::logExitReason(ER_SHM_LOST, "buffer gone while it paused the feed");
