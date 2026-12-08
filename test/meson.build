@@ -281,7 +281,10 @@ endif
 
 ffmpeg_program = find_program('ffmpeg', required: false)
 if host_machine.system() == 'linux' and ffmpeg_program.found()
+  # The helper is preloaded into programs without a sanitizer too, such as python3 and ffmpeg, so it
+  # carries no sanitizer calls of its own.
   resolverunavailable_preload = shared_module('resolverunavailable_preload', 'resolver_unavailable_preload.cpp',
+                                              cpp_args: '-fno-sanitize=all',
                                               dependencies: ccpp.find_library('dl', required: false))
   test('The session of an input without a peer address looks up no host name', find_program('python3'),
        args: [files('session_without_peer_integration.py'), meson.project_build_root(), ffmpeg_program,
