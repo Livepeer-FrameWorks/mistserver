@@ -124,6 +124,7 @@ namespace Mist{
   private: // these *should* not be messed with in child classes.
     std::unique_ptr<Comms::Users> vodInputLease;
     bool retryingIdleInput = false;
+    bool joinedRunningInput = false; ///< The last start attempt found an input already running.
     bool inputBootStalled = false; ///< The input was still starting when this output gave up on it.
     bool inputBootWaitFailed = false; ///< The viewer left, or the wait was given up: never start the input again.
     bool waitForInputBoot();

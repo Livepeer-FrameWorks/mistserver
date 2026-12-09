@@ -275,6 +275,14 @@ namespace Comms{
     bool startFailed = false;
   };
 
+  /// Whether a stream's input serves its readers from pages it loads itself and unloads when it
+  /// stops for inactivity: VoD, and a live DVR whose segments stay (an HLS EVENT playlist, which is
+  /// both live and VoD). Reader registration and that input's idle shutdown are one decision.
+  /// A live buffer is fed by a source and keeps no such pages.
+  inline bool inputServesOwnPages(bool live, bool vod) {
+    return !live || vod;
+  }
+
   class Users : public Comms{
   public:
     Users();

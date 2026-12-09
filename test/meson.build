@@ -2022,6 +2022,9 @@ if ffmpeg_program.found() and ffprobe_program.found()
          depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistInDTSC'], exec_tgts['MistOutDTSC']],
          suite: 'Processing', timeout: 120, is_parallel: false)
   endforeach
+  test('A reader that arrives while a growing DVR input stops for inactivity is served', find_program('python3'),
+       args: [files('dvr_idle_reader_integration.py'), meson.project_build_root(), ffmpeg_program],
+       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 300, is_parallel: false)
   foreach trigger : ['ping', 'keyframe']
     test('A DTSC pull reset after a ' + trigger + ' it answers ends without replaying it', find_program('python3'),
          args: [files('dtsc_pull_reset_integration.py'), meson.project_build_root(), ffmpeg_program, trigger],

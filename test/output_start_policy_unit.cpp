@@ -1,5 +1,6 @@
 #include "../src/output/output_start_policy.h"
 
+#include <mist/comms.h>
 #include <mist/stream_status.h>
 
 #include <iostream>
@@ -142,5 +143,16 @@ int main() {
       std::string(Util::streamStatusDescription(STRMSTAT_READY)) != "Stream is online") {
     return fail("stream state descriptions must cover deliberate offline and ready states");
   }
+  if (!Mist::outputRejoinsStoppedInput(true, false, false)) {
+    return fail("a reader must ask again when the running input it joined stopped before its metadata was read");
+  }
+  if (Mist::outputRejoinsStoppedInput(false, false, false) || Mist::outputRejoinsStoppedInput(true, true, false) ||
+      Mist::outputRejoinsStoppedInput(true, false, true)) {
+    return fail("only a reader that joined a running input which then stopped asks again, and only once");
+  }
+  if (!Comms::inputServesOwnPages(false, true) || !Comms::inputServesOwnPages(true, true)) {
+    return fail("VoD and a live DVR with lasting segments fence reader registration against idle shutdown");
+  }
+  if (Comms::inputServesOwnPages(true, false)) { return fail("a live buffer keeps no pages of its own to fence"); }
   return 0;
 }

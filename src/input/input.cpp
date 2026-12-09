@@ -1066,8 +1066,8 @@ namespace Mist{
       }
     }
     /*LTS-END*/
-    if (!ret && config->is_active && updateActCtr && needsLock() && !M.getLive() && users && streamStatus &&
-        streamStatus.len && !users.beginIdleShutdown(streamStatus.mapped)) {
+    if (!ret && config->is_active && updateActCtr && needsLock() && Comms::inputServesOwnPages(M.getLive(), M.getVod()) &&
+        users && streamStatus && streamStatus.len && !users.beginIdleShutdown(streamStatus.mapped)) {
       // The previous scan can predate a new reader, particularly after this
       // input was descheduled. Registration and idle shutdown are one decision.
       activityCounter = Util::bootSecs();

@@ -59,6 +59,14 @@ namespace Mist {
     return streamAlive || streamStatus == STRMSTAT_INIT || streamStatus == STRMSTAT_BOOT || streamStatus == STRMSTAT_WAIT;
   }
 
+  /// An output whose metadata could not be read after it joined an input that was already running
+  /// asks for the stream once more when that input has gone: the input stopped (for inactivity)
+  /// while the output joined it, and the next input serves the output. An input this output
+  /// started itself, or one still running, gets no second attempt.
+  inline bool outputRejoinsStoppedInput(bool joinedRunningInput, bool streamAlive, bool retrying) {
+    return joinedRunningInput && !streamAlive && !retrying;
+  }
+
   /// Which tracks a push may select. A ladder hides the originals it replaces from viewers and
   /// ordinary pushes. A restream that may send the original video sees those as well, but not an
   /// original a process hides on purpose (source_mask).

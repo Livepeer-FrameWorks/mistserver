@@ -530,6 +530,7 @@ namespace Mist{
       }
     } else {
       bool wasOffline = false;
+      joinedRunningInput = Util::streamAlive(streamName);
       if (!Util::startInput(streamName, sourceOverride, true, isPushing(), {}, NULL, &wasOffline)) {
         if (wasOffline) {
           serveOfflineResponse();
@@ -607,10 +608,19 @@ namespace Mist{
       Util::wait(100);
       meta.reInit(streamName, false);
     }
-    //Abort if this step failed
-    if (!meta){return;}
+    if (!meta) {
+      // The running input this output joined stopped before its metadata could be read, which
+      // an input that stops for inactivity does while a reader arrives. The next input serves it.
+      if (outputRejoinsStoppedInput(joinedRunningInput, Util::streamAlive(streamName), retryingIdleInput)) {
+        INFO_MSG("The input of %s stopped while this output joined it; starting the next one", streamName.c_str());
+        retryingIdleInput = true;
+        reconnect();
+        retryingIdleInput = false;
+      }
+      return;
+    }
 
-    if (!isPushing() && !M.getLive() && !processingControlledRealtime()) {
+    if (!isPushing() && Comms::inputServesOwnPages(M.getLive(), M.getVod()) && !processingControlledRealtime()) {
       const std::set<size_t> tracks = M.getValidTracks(true);
       if (!tracks.empty()) {
         // Protocols replace their selected tracks while handling a request.
