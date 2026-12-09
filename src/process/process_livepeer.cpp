@@ -1638,12 +1638,7 @@ int main(int argc, char *argv[]){
   keptProfiles.shrink(0);
   jsonForEach(pl["profiles"], prof){
     if (!prof->isMember("gop")){(*prof)["gop"] = "0.0";}
-    //no or automatic framerate? default to source rate, if set, or 25 otherwise
-    if (!prof->isMember("fps") || (*prof)["fps"].asDouble() == 0.0){
-      (*prof)["fps"] = M.getFpks(sourceIdx);
-      if (!(*prof)["fps"].asInt()){(*prof)["fps"] = 25000;}
-      (*prof)["fpsDen"] = 1000;
-    }
+    Mist::livepeerApplyProfileFps(*prof, M.getFpks(sourceIdx));
     if (!prof->isMember("profile")){(*prof)["profile"] = "H264High";}
     if ((!prof->isMember("height") || !(*prof)["height"].asInt()) && (!prof->isMember("width") || !(*prof)["width"].asInt())){
       //no width and no height

@@ -225,6 +225,21 @@ namespace Mist {
     return names;
   }
 
+  /// Gives a profile without its own frame rate the source's: sourceFpks (frames per 1000 s) when
+  /// the track's rate is known, otherwise fps 0. The gateway's transcoder adds no fps filter for
+  /// fps 0 and keeps the source timing, and the auth webhook resolves it to the rate the gateway
+  /// measured; any fixed guess would resample the renditions and differ from that rate.
+  inline void livepeerApplyProfileFps(JSON::Value & profile, uint64_t sourceFpks) {
+    if (profile.isMember("fps") && profile["fps"].asDouble() != 0.0) { return; }
+    if (!sourceFpks) {
+      profile["fps"] = 0;
+      profile.removeMember("fpsDen");
+      return;
+    }
+    profile["fps"] = sourceFpks;
+    profile["fpsDen"] = 1000;
+  }
+
   inline JSON::Value buildLivepeerTranscodeConfiguration(const JSON::Value & options, uint64_t deadlineMs) {
     JSON::Value configuration;
     configuration["profiles"] = options["target_profiles"];

@@ -44,6 +44,32 @@ int main() {
   assert(configuration["profiles"][0u]["bitrate"].asInt() == 4500000);
   assert(options["target_profiles"][0u].isMember("track_retain"));
 
+  // A profile without its own frame rate follows the source: at the track's rate when Mist knows
+  // it, otherwise fps 0, which the gateway's transcoder treats as keeping the source timing.
+  {
+    JSON::Value followSource = JSON::fromString(R"({"name":"720p"})");
+    Mist::livepeerApplyProfileFps(followSource, 29970);
+    assert(followSource["fps"].asInt() == 29970);
+    assert(followSource["fpsDen"].asInt() == 1000);
+
+    JSON::Value unknownRate = JSON::fromString(R"({"name":"720p"})");
+    Mist::livepeerApplyProfileFps(unknownRate, 0);
+    assert(unknownRate["fps"].asInt() == 0);
+    assert(!unknownRate.isMember("fpsDen"));
+
+    JSON::Value zeroRate = JSON::fromString(R"({"name":"720p","fps":0})");
+    Mist::livepeerApplyProfileFps(zeroRate, 0);
+    assert(zeroRate["fps"].asInt() == 0);
+    assert(!zeroRate.isMember("fpsDen"));
+
+    JSON::Value fixedRate = JSON::fromString(R"({"name":"720p","fps":30,"fpsDen":1})");
+    Mist::livepeerApplyProfileFps(fixedRate, 59940);
+    assert(fixedRate["fps"].asInt() == 30);
+    assert(fixedRate["fpsDen"].asInt() == 1);
+    Mist::livepeerApplyProfileFps(fixedRate, 0);
+    assert(fixedRate["fps"].asInt() == 30);
+  }
+
   // The buffer's processing graph decides which renditions are not produced once, and hands the
   // decision to the process it starts.
   std::set<std::string> dropped = Mist::livepeerDroppedOutputs("720p,1080p,1080p.audio");
