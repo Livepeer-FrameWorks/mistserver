@@ -204,39 +204,38 @@ allowed_commands=$ffmpeg
 always_on=false
 # A recording joins the stream only once its buffer runs, and nothing holds the feed before it
 # does: a source at several times real time outruns the buffer window meanwhile on a slow host. So
-# the source sends data until the buffer started its processes, and the rest once the recorder joined.
+# the source goes at real time until the recorder joined, and at its own pace from then on.
 gate=
 case "$mode" in
   ts | mkv | h264 | ts-buffer-killed | mkv-buffer-killed)
     gate="$work/recorder.joined"
+    realtime_rate=$(awk -v b="$source_bytes" -v d="$source_duration" 'BEGIN { printf "%d", b / d }')
     cat >"$work/source.sh" <<EOF
 #!/bin/sh
 "$ffmpeg" -hide_banner -loglevel error -nostdin -readrate $source_speed -i "$source_media" $source_streams -f $muxer pipe:1 |
   "$python" -c '
 import os, sys, time
-gate, log = sys.argv[1], sys.argv[2]
+gate, rate = sys.argv[1], int(sys.argv[2])
 src, dst = sys.stdin.buffer, sys.stdout.buffer
-def started():
-    try:
-        with open(log, "rb") as f:
-            return b"Processing rate changed" in f.read()
-    except OSError:
-        return False
-while not started():
+start, sent = time.monotonic(), 0
+while not os.path.exists(gate):
+    ahead = sent / rate - (time.monotonic() - start)
+    if ahead > 0:
+        time.sleep(min(ahead, 0.05))
+        continue
     data = src.read1(16384)
     if not data:
         sys.exit(0)
     dst.write(data)
     dst.flush()
-while not os.path.exists(gate):
-    time.sleep(0.05)
+    sent += len(data)
 while True:
     data = src.read1(65536)
     if not data:
         break
     dst.write(data)
     dst.flush()
-' "$gate" "$work/input.log"
+' "$gate" "$realtime_rate"
 EOF
     chmod +x "$work/source.sh"
     source_url="$scheme:$work/source.sh"
