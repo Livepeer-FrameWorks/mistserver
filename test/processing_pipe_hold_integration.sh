@@ -514,6 +514,9 @@ overshoot=$(sed -n 's/.*Processing feed paused: source leads the slowest reader 
   "$work/input.log" | awk '$1 - $2 > 1000 { print $1 "ms over a hold at " $2 "ms"; exit }')
 if [ -n "$overshoot" ]; then
   echo "the feed paused with the source leading the recording by $overshoot; the input read past the hold" >&2
+  # A recording that joins late starts at the buffer head, up to the buffer window behind the source.
+  sed -n 's/.*\(Recording will start at timestamp [^ ]*\).*/\1/p' "$work/output.log" >&2
+  echo "$(grep -c 'Temporary failure resolving' "$work/input.log" || true) waits for the resolver in the input log" >&2
   exit 1
 fi
 # The feed pauses once the source leads the recording by the hold threshold (under the 50 s buffer

@@ -187,6 +187,7 @@ required.update({
 if sys.platform.startswith('linux'):
     required.add('The session of an input without a peer address looks up no host name')
     required.add('A request the controller hands over has no host name to look up')
+    required.add('A ts-exec source into a processing stream waits for a slow recording where name lookups fail')
     required.update({
         'The sandbox helper confines reads, writes, the network and inherited descriptors',
         'Hardware device nodes stay usable in the sandbox of configured commands',

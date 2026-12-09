@@ -679,6 +679,16 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('A ts-exec source into a processing stream waits for a slow recording', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts'},
            suite: 'Processing', timeout: 420, is_parallel: false)
+      if is_variable('resolverunavailable_preload')
+        # Where the resolver does not answer, nothing that starts the stream may wait for it: the
+        # source runs at its own pace until the recording holds it.
+        test('A ts-exec source into a processing stream waits for a slow recording where name lookups fail',
+             processingpipeholdtest, args: processingpipeholdargs,
+             env: {'MIST_PIPE_HOLD_MODE': 'ts', 'LD_PRELOAD': resolverunavailable_preload.full_path(),
+                   'MIST_TEST_RESOLVER_LOG': meson.current_build_dir() / 'pipe-hold-lookups.txt'},
+             depends: [exec_tgts.get('MistSession'), resolverunavailable_preload],
+             suite: 'Processing', timeout: 420, is_parallel: false)
+      endif
       test('An mkv-exec source into a processing stream waits for a slow recording', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'mkv'},
            suite: 'Processing', timeout: 420, is_parallel: false)
