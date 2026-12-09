@@ -85,7 +85,7 @@ namespace Mist{
     virtual bool liveSeek(bool rateOnly = false);
     virtual bool onFinish(){return false;}
     void reconnect();
-    void disconnect();
+    void disconnect(bool leaving = false);
     virtual void initialize();
     virtual void sendHeader();
     virtual void onFail(const std::string &msg, bool critical = false);
@@ -232,6 +232,7 @@ namespace Mist{
     bool bufferEndedOutput();
     bool sessionGaveUp = false; ///< the session ended without being told to stop, and ended this output
     bool sessionEndedOutput();
+    bool leavingSession = false; ///< the connection moves on to a request of another session
     bool streamInputAlive();
     pid_t streamInputPid = 0; ///< the stream's input process, from its input PID page
     uint64_t streamInputPidReadMs = 0; ///< when the input PID page was last looked for

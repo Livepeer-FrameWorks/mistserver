@@ -516,6 +516,13 @@ namespace Mist{
       lastHTTPRequest = Util::bootSecs();
       responded = false;
       requestDataUp = myConn.dataUp();
+      // A failure answer takes its form from reqUrl, so it names this request from here on.
+      {
+        HTTP::URL qUrl("http://" + H.GetHeader("Host") + "/" + H.url + H.allVars());
+        if (!qUrl.host.size()) { qUrl.host = myConn.getBoundAddress(); }
+        if (!qUrl.port.size() && config->hasOption("port")) { qUrl.port = config->getOption("port").asString(); }
+        reqUrl = qUrl.getUrl();
+      }
 
       //First, figure out which handler we need to use
       std::string handler = getHandler();
@@ -601,8 +608,9 @@ namespace Mist{
       if (handler != capa["name"].asStringRef() || streamName != urlStream ||
           (statComm && (statComm.getHost() != getConnectedBinHost() || statComm.getTkn() != tkn))) {
         MEDIUM_MSG("Switching from %s to %s", capa["name"].asStringRef().c_str(), handler.c_str());
-        //Prepare switch
-        disconnect();
+        // Prepare switch. A pooling proxy can send another viewer's request on this connection
+        // after the session of the last one ended; that end is no failure of this request.
+        disconnect(true);
         streamName = urlStream;
         userSelect.clear();
         trackSelectionChanged();
@@ -611,15 +619,6 @@ namespace Mist{
         onFail("Server error - could not start connector", true);
         return;
       }
-
-      /*LTS-START*/
-      {
-        HTTP::URL qUrl("http://"+H.GetHeader("Host")+"/"+H.url + H.allVars());
-        if (!qUrl.host.size()){qUrl.host = myConn.getBoundAddress();}
-        if (!qUrl.port.size() && config->hasOption("port")){qUrl.port = config->getOption("port").asString();}
-        reqUrl = qUrl.getUrl();
-      }
-      /*LTS-END*/
 
 #define HTTP_CONVERT(var) if (H.GetVar(var) != ""){targetParams[var] = H.GetVar(var);}
 

@@ -2192,6 +2192,16 @@ if ffmpeg_program.found()
   test('Ending an idle HLS session closes the connection without an unrequested response', find_program('python3'),
        args: [files('hls_idle_session_end_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'HTTP', timeout: 120, is_parallel: false)
+  if host_machine.system() == 'linux'
+    # Preloaded into Mist's own programs, which may carry a sanitizer runtime of their own.
+    clockhold_preload = shared_module('clockhold_preload', 'clock_hold_preload.cpp', cpp_args: '-fno-sanitize=all')
+    test('Another viewer on a pooled HLS connection gets media after the last viewer\'s session ended',
+         find_program('python3'),
+         args: [files('hls_pooled_session_end_integration.py'), meson.project_build_root(), ffmpeg_program,
+                clockhold_preload],
+         depends: media_test_deps + [exec_tgts['MistOutHLS'], clockhold_preload], suite: 'HTTP', timeout: 120,
+         is_parallel: false)
+  endif
   test('An idle pooled HLS connection does not add billable viewing time', find_program('python3'),
        args: [files('hls_idle_accounting_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'HTTP', timeout: 120, is_parallel: false)

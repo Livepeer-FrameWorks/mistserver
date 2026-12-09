@@ -442,10 +442,15 @@ namespace Mist{
   }
 
   /// Disconnects from all stat/user/metadata-related shared structures.
-  void Output::disconnect(){
+  /// With leaving set, the connection carries on with a request of another session, such as one a
+  /// pooling proxy sends for another viewer: the final stats are still written, but an end of the
+  /// session left behind does not fail the output, because it is no answer to that request.
+  void Output::disconnect(bool leaving) {
     MEDIUM_MSG("disconnect");
     if (statComm){
+      leavingSession = leaving;
       stats(true);
+      leavingSession = false;
       statComm.unload();
       myConn.resetCounter();
     }
@@ -3695,6 +3700,10 @@ namespace Mist{
     statComm.setLastSecond(thisPacket ? thisPacket.getTime()/1000 : 0);
     statComm.setPid(getpid());
     if (statComm.getExit() || statComm.getStatus() & COMM_STATUS_REQDISCONNECT){
+      if (leavingSession) {
+        MEDIUM_MSG("Session %s ended as the connection moved on to another session", statComm.sessionId.c_str());
+        return;
+      }
       // For a process, a session that was told to stop is a request from the controller, which its
       // buffer does not answer with a restart. A session that ended because this process stalled
       // and stopped updating it is no such request.
