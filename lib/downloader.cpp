@@ -68,7 +68,11 @@ namespace HTTP{
   }
 
   bool sourceMayConnect(const HTTP::URL & link, const sockaddr *addr) {
-    if (!sourceRestricted || Socket::isPublicAddress(addr)) { return true; }
+    if (!sourceRestricted) { return true; }
+    // Such a source may come from a customer, and this host's own addresses reach its services.
+    // Loopback is left to the rules below, which keep it to a source that names it literally.
+    if (sourcePublicNames && Socket::isOwnAddress(addr) && !Socket::isHostOrLinkAddress(addr)) { return false; }
+    if (Socket::isPublicAddress(addr)) { return true; }
     if (link.host != restrictedSource.host || link.getPort() != restrictedSource.getPort()) { return false; }
     // A literal address or localhost was chosen as the source itself. A name was too, but where it
     // points is decided by whoever runs its DNS, so it never reaches this host.

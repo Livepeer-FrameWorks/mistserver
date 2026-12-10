@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <cstdlib>
 #include <cstring>
+#include <ifaddrs.h>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -295,6 +296,43 @@ int main() {
   request.join();
   check(arrived, "a destination configured for the server itself is not restricted");
   Socket::setAddrInfoResolver(nullptr);
+
+  // A source that must have a public name never reaches this host by an address of its own
+  // interfaces, public or private, also when it names that address literally. A source the
+  // server's own configuration gives keeps reaching it.
+  std::deque<std::string> own;
+  struct ifaddrs *interfaces = 0;
+  if (!getifaddrs(&interfaces)) {
+    for (struct ifaddrs *i = interfaces; i; i = i->ifa_next) {
+      if (!i->ifa_addr || Socket::isHostOrLinkAddress(i->ifa_addr)) { continue; }
+      char text[INET6_ADDRSTRLEN];
+      if (i->ifa_addr->sa_family == AF_INET) {
+        inet_ntop(AF_INET, &((const sockaddr_in *)i->ifa_addr)->sin_addr, text, sizeof(text));
+      } else if (i->ifa_addr->sa_family == AF_INET6) {
+        inet_ntop(AF_INET6, &((const sockaddr_in6 *)i->ifa_addr)->sin6_addr, text, sizeof(text));
+      } else {
+        continue;
+      }
+      own.push_back(text);
+    }
+    freeifaddrs(interfaces);
+  }
+  if (own.empty()) { std::cout << "SKIP this host has no address beyond loopback and link-local" << std::endl; }
+  for (const std::string & ip : own) {
+    const std::string host = ip.find(':') == std::string::npos ? ip : "[" + ip + "]";
+    const sockaddr_storage a = parse(ip);
+    check(Socket::isOwnAddress((const sockaddr *)&a), ip + " is an address of this host");
+    HTTP::restrictToSource("rtsp://origin.example.com:554/stream", true);
+    check(!mayConnect("rtsp://origin.example.com:554/stream", ip), "a public source name does not lead to this host's " + ip);
+    HTTP::restrictToSource("rtsp://" + host + ":554/stream", true);
+    check(!mayConnect("rtsp://" + host + ":554/stream", ip), "a source that names this host's " + ip + " does not reach it");
+    HTTP::restrictToSource("rtsp://" + host + ":554/stream", false);
+    check(mayConnect("rtsp://" + host + ":554/stream", ip), "a configured source on this host's " + ip + " keeps working");
+  }
+  for (const char *ip : {"1.1.1.1", "10.255.255.254", "2606:4700::1111"}) {
+    const sockaddr_storage a = parse(ip);
+    check(!Socket::isOwnAddress((const sockaddr *)&a), std::string(ip) + " is not an address of this host");
+  }
 
   if (!failed) { std::cout << "sources reach public hosts and their own host only" << std::endl; }
   return failed ? 1 : 0;

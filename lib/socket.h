@@ -127,6 +127,9 @@ namespace Socket{
   /// Returns true for an address of this host itself or its link: loopback, unspecified or link-local
   /// (which holds cloud metadata services), also when written as an IPv6 address.
   bool isHostOrLinkAddress(const sockaddr *addr);
+  /// Returns true for an address that one of this host's interfaces has, public ones included: a
+  /// connection to it reaches this host's own services.
+  bool isOwnAddress(const sockaddr *addr);
   /// Returns true if given human-readable hostname is a local address.
   bool isLocalhost(const std::string &host);
   bool checkTrueSocket(int sock);

@@ -410,6 +410,33 @@ bool Socket::isPublicAddress(const sockaddr *addr) {
   return !(b[0] == 0x20 && b[1] == 0x01 && ((!b[2] && !b[3]) || (b[2] == 0x0d && b[3] == 0xb8)));
 }
 
+/// The 16 bytes of an address, an IPv4 address as IPv4-mapped IPv6, so both spellings compare equal.
+static bool addressBytes(const sockaddr *addr, uint8_t out[16]) {
+  if (addr->sa_family == AF_INET) {
+    memset(out, 0, 10);
+    out[10] = out[11] = 0xff;
+    memcpy(out + 12, &((const sockaddr_in *)addr)->sin_addr, 4);
+    return true;
+  }
+  if (addr->sa_family != AF_INET6) { return false; }
+  memcpy(out, &((const sockaddr_in6 *)addr)->sin6_addr, 16);
+  return true;
+}
+
+bool Socket::isOwnAddress(const sockaddr *addr) {
+  uint8_t wanted[16];
+  if (!addressBytes(addr, wanted)) { return false; }
+  struct ifaddrs *list = 0;
+  if (getifaddrs(&list)) { return false; }
+  bool own = false;
+  for (struct ifaddrs *ifa = list; ifa && !own; ifa = ifa->ifa_next) {
+    uint8_t have[16];
+    own = ifa->ifa_addr && addressBytes(ifa->ifa_addr, have) && !memcmp(have, wanted, 16);
+  }
+  freeifaddrs(list);
+  return own;
+}
+
 bool Socket::isLocalhost(const std::string &remotehost){
   std::string tmpInput = remotehost;
   std::string bf = Socket::getBinForms(tmpInput);
