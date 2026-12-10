@@ -139,18 +139,25 @@ def devices_mode():
             assert devices[node] & ioctl, ('a hardware device node cannot take ioctls', node, hex(devices[node]))
     assert not any(node.startswith('/dev/shm') for node in devices), ('stream memory is granted', rules)
     print('granted device nodes: %s' % ' '.join(sorted(devices)))
-    gpu = next((node for node in hardware if node.startswith('/dev/dri/')), None)
-    if gpu:
+    def query(node):
         # DRM_IOCTL_VERSION asks the driver for its name: an ioctl a hardware encoder makes too.
-        query = [python, '-c', 'import fcntl, os, struct\n'
-                 'fd = os.open("%s", os.O_RDWR)\n'
-                 'fcntl.ioctl(fd, 0xC0406400, bytearray(64))\n'
-                 'print("driver answered")' % gpu]
-        ok(sandboxed(query, read='/proc'), 'opening and querying ' + gpu)
-        refused(sandboxed(query, read='/proc', devices='/dev/null'), 'a GPU node left out of MIST_CONFIGURED_DEVICES')
+        return [python, '-c', 'import fcntl, os, struct\n'
+                'fd = os.open("%s", os.O_RDWR)\n'
+                'fcntl.ioctl(fd, 0xC0406400, bytearray(64))\n'
+                'print("driver answered")' % node]
+
+    # Only a node this user can query without the sandbox shows what the sandbox takes away: a
+    # runner can have a render node that belongs to a group the user is not in.
+    usable = [node for node in hardware if node.startswith('/dev/dri/') and
+              subprocess.run(query(node), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             timeout=30).returncode == 0]
+    gpu = usable[0] if usable else None
+    if gpu:
+        ok(sandboxed(query(gpu), read='/proc'), 'opening and querying ' + gpu)
+        refused(sandboxed(query(gpu), read='/proc', devices='/dev/null'), 'a GPU node left out of MIST_CONFIGURED_DEVICES')
         print('a sandboxed program opened %s and its driver answered' % gpu)
     else:
-        print('note: this machine has no GPU node to open')
+        print('note: this machine has no GPU node this user may open')
     print('PASS hardware device nodes stay usable in the sandbox, and nothing else of /dev')
 
 
