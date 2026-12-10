@@ -348,7 +348,8 @@ namespace Mist{
     if (!playRewriteGate.begin(Triggers::shouldTrigger("PLAY_REWRITE", streamName))) { return PLAY_REWRITE_UNCHANGED; }
     const std::string oldStreamName = streamName;
     playRewriteSource = oldStreamName;
-    const std::string payload = oldStreamName + "\n" + getConnectedHost() + "\n" + capa["name"].asStringRef() + "\n" + reqUrl;
+    const std::string payload = Comms::playRewritePayload(oldStreamName, getConnectedHost(), capa["name"].asStringRef(),
+                                                          reqUrl, viewerOrigin, viewerReferer, tkn);
     Triggers::Result triggerResult;
     triggerResult.response = oldStreamName;
     Triggers::doTrigger("PLAY_REWRITE", payload, oldStreamName, false, triggerResult);

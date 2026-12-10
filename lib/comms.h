@@ -52,6 +52,14 @@ namespace Comms{
   std::string userNewPayload(const std::string & streamName, const std::string & host, const std::string & token,
                              const std::string & protocol, const std::string & reqUrl, const std::string & sessionId,
                              bool validToken, const std::string & origin, const std::string & referer);
+  /// Builds the PLAY_REWRITE trigger payload. Lines 5 to 7 are the viewer request's Origin and Referer
+  /// headers and the session token USER_NEW reports for the same request (a bearer token, jwt, tkn or
+  /// cookie token), written even when empty after the four lines older builds send, and the payload
+  /// ends with a newline so empty trailing lines survive. Line breaks inside a value are dropped, so a
+  /// decoded query value cannot add or shift lines.
+  std::string playRewritePayload(const std::string & streamName, const std::string & host,
+                                 const std::string & connector, const std::string & reqUrl, const std::string & origin,
+                                 const std::string & referer, const std::string & token);
 
   /// Whether a connection without a session must stop. A session that exists but refused the
   /// connection (USER_NEW) always ends it, and so does any session problem for a viewer. An

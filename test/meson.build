@@ -879,6 +879,10 @@ test('Fork trigger capabilities match runtime contracts', forktriggercapabilitie
 userneworigintest = executable('userneworigintest', 'user_new_origin_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('USER_NEW carries viewer origin and binds sessions to it', userneworigintest, suite: 'Triggers')
 
+playrewritepayloadtest = executable('playrewritepayloadtest', 'play_rewrite_payload_unit.cpp', header_tgts,
+                                    dependencies: libmist_dep)
+test('PLAY_REWRITE appends the viewer origin, referer and session token', playrewritepayloadtest, suite: 'Triggers')
+
 uuidtest = executable('uuidtest', 'uuid_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('UUID generation format and entropy bounds', uuidtest, suite: 'Util')
 
@@ -962,6 +966,13 @@ test('Replaced connectors wait for the previous listener to release its port', c
   test('An idle HTTP listener releases its port when its settings change', connectorhandoverintegration,
        args: [exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
        suite: 'Controller', timeout: 60, is_parallel: false)
+  statuscurl = find_program('curl', required: false)
+  if statuscurl.found()
+    statusplayrewritetest = find_program('http_status_play_rewrite_integration.sh')
+    test('Stream info requests send the viewer origin, referer and token to PLAY_REWRITE', statusplayrewritetest,
+         args: [statuscurl, exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
+         suite: 'Triggers', timeout: 60, is_parallel: false)
+  endif
   controllerenvaccounttest = find_program('controller_env_account_integration.sh')
   test('The API account from the environment is stored and never reaches child processes', controllerenvaccounttest,
        args: [exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTP')],

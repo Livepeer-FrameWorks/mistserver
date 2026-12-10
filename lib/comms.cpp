@@ -1198,6 +1198,22 @@ namespace Comms{
       (validToken ? "true" : "false") + "\n" + origin + "\n" + referer + "\n";
   }
 
+  static std::string payloadLine(const std::string & value) {
+    std::string line;
+    line.reserve(value.size());
+    for (char c : value) {
+      if (c != '\n' && c != '\r') { line += c; }
+    }
+    return line;
+  }
+
+  std::string playRewritePayload(const std::string & streamName, const std::string & host,
+                                 const std::string & connector, const std::string & reqUrl, const std::string & origin,
+                                 const std::string & referer, const std::string & token) {
+    return streamName + "\n" + host + "\n" + connector + "\n" + reqUrl + "\n" + payloadLine(origin) + "\n" +
+      payloadLine(referer) + "\n" + payloadLine(token) + "\n";
+  }
+
   /// Returns the resolved stream of this viewer's live, admitted session on the statistics
   /// segment `segment`, or an empty string.
   static std::string admittedOnSegment(const std::string & segment, const std::string & streamName,
