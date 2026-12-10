@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-from controller_capacity_lifecycle_integration import Fixture
+from controller_capacity_lifecycle_integration import Fixture, fixture_inputs
 
 SEGMENT = 1
 SEGMENTS = 120
@@ -45,6 +45,19 @@ def fetch(url):
         return error.code, 0
     except OSError as error:
         return repr(error), 0
+
+
+def input_running(env):
+    """Whether an HLS input of this fixture still runs. The stream stays in active_streams until
+    its viewers' sessions expire, which takes far longer than the input takes to stop."""
+    for pid in fixture_inputs(env):
+        try:
+            state = Path('/proc/%d/stat' % pid).read_text().rsplit(')', 1)[1].split()[0]
+            if state != 'Z' and Path('/proc/%d/comm' % pid).read_text().strip() == 'MistInHLS':
+                return True
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+    return False
 
 
 def main():
@@ -138,8 +151,7 @@ def main():
             # of this round booted stopped too: the boot reader of the next round must boot an input.
             closed = len(results)
             deadline = time.monotonic() + 2 * INPUT_TIMEOUT + 15
-            while (log_path.read_text(errors='replace').count(CLOSE_LINE) < closed or
-                   dvr in (f.request({'active_streams': True}).get('active_streams') or [])):
+            while log_path.read_text(errors='replace').count(CLOSE_LINE) < closed or input_running(f.env):
                 assert time.monotonic() < deadline, ('the DVR input did not stop after its round', offset)
                 time.sleep(0.1)
             time.sleep(0.5)
