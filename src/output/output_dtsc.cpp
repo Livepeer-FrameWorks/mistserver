@@ -242,7 +242,14 @@ namespace Mist{
   void OutDTSC::handleRequests() {
     while (myConn.Received().available(8)){
       const std::string magic = myConn.Received().copy(4);
-      if (magic == "DTCM" || magic == "DTSC" || magic == "DTP2") { spokeDTSC = true; }
+      const bool known = magic == "DTCM" || magic == "DTSC" || magic == "DTP2";
+      if (known) { spokeDTSC = true; }
+      // Waiting for the rest of a larger packet would buffer up to 4 GiB of whatever the peer sends.
+      if (known && (uint64_t)Bit::btohl(myConn.Received().copy(8).data() + 4) + 8 > DTSC::maxPacketSize) {
+        onFail("DTSC packet larger than " + std::to_string(DTSC::maxPacketSize) + " bytes received from " + getConnectedHost() + ". Aborting.",
+               true);
+        return;
+      }
       if (magic == "DTCM") {
         // Command message
         std::string toRec = myConn.Received().copy(8);

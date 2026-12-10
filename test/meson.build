@@ -1063,6 +1063,13 @@ if host_machine.system() != 'windows'
          depends: [exec_tgts.get('MistOutDTSC'), exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
          suite: 'DTSC', timeout: 90, is_parallel: false)
   endif
+  if exec_tgts.has_key('MistInDTSC')
+    test('A DTSC source that sends no DTSC packet ends the input at once', find_program('python3'),
+         args: [files('dtsc_input_invalid_header_integration.py'), meson.project_build_root()],
+         depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInDTSC'), exec_tgts.get('MistOutHTTP'),
+                   exec_tgts.get('MistUtilNuke')],
+         suite: 'DTSC', timeout: 120, is_parallel: false)
+  endif
   if exec_tgts.has_key('MistOutHTTPS') and find_program('openssl', required: false).found()
     test('MistUtilCertbot installs a certificate and its token allows nothing more', find_program('python3'),
          args: [files('certbot_token_integration.py'), meson.project_build_root()],
@@ -1895,6 +1902,9 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
        env: {'MIST_AUDIO_MONO': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: false)
 endif
 
+dtscsocketpackettest = executable('dtscsocketpackettest', 'dtsc_socket_packet_unit.cpp', header_tgts,
+                                  dependencies: libmist_dep)
+test('Invalid DTSC packet headers end their connection', dtscsocketpackettest, suite: 'DTSC', timeout: 60)
 dtscheadersizetest = executable('dtscheadersizetest', 'dtsc_header_size_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('DTSC header length matches valid and partless track selection', dtscheadersizetest, suite: 'DTSC')
 

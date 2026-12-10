@@ -127,6 +127,11 @@ namespace DTSC{
   /// DTSC::Packets can currently be three types:
   bool headerHasVideoRotation(const Scan & header);
 
+  /// The largest packet, header included, that is read from a connection. A frame of 8K video in
+  /// raw 4:2:2 fits; a peer that announces more is no DTSC source, and allocating what it announces
+  /// (up to 4 GiB) for every packet would exhaust memory.
+  const size_t maxPacketSize = 128 * 1024 * 1024;
+
   /// DTSC_HEAD packets are the "DTSC" header string, followed by 4 bytes len and packed content.
   /// DTSC_V1 packets are "DTPD", followed by 4 bytes len and packed content.
   /// DTSC_V2 packets are "DTP2", followed by 4 bytes len, 4 bytes trackID, 8 bytes time, and packed

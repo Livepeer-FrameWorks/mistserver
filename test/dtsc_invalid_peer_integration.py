@@ -4,7 +4,8 @@
 Edges pull streams from each other over DTSC, so anything else that connects to that port, such as
 a scanner or an HTTP client, is not a fault of the edge: it is closed with one line that names the
 peer, so the sender can be found. A peer that spoke DTSC first and then sends bytes that are not
-DTSC is still a failure, and that failure names the peer too.
+DTSC is still a failure, and that failure names the peer too, as is one that announces a packet
+larger than DTSC::maxPacketSize.
 """
 import socket
 import struct
@@ -61,6 +62,12 @@ try:
     failures = [line for line in lines if 'FAIL' in line and '127.0.0.1' in line]
     assert failures, ('a DTSC peer that sends invalid bytes must fail with its address', lines)
     print('PASS a DTSC peer that sends invalid bytes fails with its address:', failures[0], flush=True)
+
+    # A packet larger than any DTSC packet is refused at its header, not buffered until it is complete.
+    lines = session(ping(), b'DTCM\xff\xff\xff\xf0')
+    failures = [line for line in lines if 'FAIL' in line and 'larger than' in line and '127.0.0.1' in line]
+    assert failures, ('a DTSC peer that announces a 4 GiB packet must fail at once with its address', lines)
+    print('PASS a DTSC peer that announces a 4 GiB packet fails with its address:', failures[0], flush=True)
     success = True
 finally:
     f.close(failed=not success)

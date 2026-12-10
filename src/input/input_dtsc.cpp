@@ -314,6 +314,8 @@ namespace Mist{
     bool gotMedia = false;
     while (config->is_active && srcConn) {
       thisPacket.reInit(srcConn);
+      // No packet: the connection ended, or had nothing for a while and is read again.
+      if (!thisPacket) { continue; }
 
       // Handle command packets
       if (thisPacket.getVersion() == DTSC::DTCM) {

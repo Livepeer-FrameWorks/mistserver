@@ -198,12 +198,22 @@ namespace DTSC{
     Util::ResizeablePointer ptr;
     while (src.connected()){
       if (!ptr.rsize() && src.Received().available(8)){
+        // The bytes are not removed when they are refused, so the connection ends with them: the next
+        // read would find them again.
         if (src.Received().copy(2) != "DT"){
-          WARN_MSG("Invalid DTSC Packet header encountered (%s)",
-                   Encodings::Hex::encode(src.Received().copy(4)).c_str());
-          break;
+          Util::logExitReason(ER_FORMAT_SPECIFIC, "Invalid DTSC packet header from %s (%s)", src.getHost().c_str(),
+                              Encodings::Hex::encode(src.Received().copy(4)).c_str());
+          src.close();
+          return;
         }
-        ptr.allocate(Bit::btohl(src.Received().copy(8).data() + 4) + 8);
+        const size_t packetSize = (size_t)Bit::btohl(src.Received().copy(8).data() + 4) + 8;
+        if (packetSize > maxPacketSize) {
+          Util::logExitReason(ER_FORMAT_SPECIFIC, "DTSC packet of %zu bytes from %s is larger than %zu bytes",
+                              packetSize, src.getHost().c_str(), maxPacketSize);
+          src.close();
+          return;
+        }
+        ptr.allocate(packetSize);
       }
       unsigned int readable = src.Received().bytes(ptr.rsize() - ptr.size());
       if (ptr.rsize() && readable){
