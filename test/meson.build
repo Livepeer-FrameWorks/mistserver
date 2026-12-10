@@ -45,6 +45,10 @@ if exec_tgts.has_key('MistInTS')
        depends: [exec_tgts['MistInTS']], suite: 'SRT', timeout: 60, is_parallel: false)
 endif
 
+pushtargetpolicytest = executable('pushtargetpolicytest', 'push_target_policy_unit.cpp', header_tgts,
+                                  dependencies: libmist_dep)
+test('Pushes reach the destinations their stream allows', pushtargetpolicytest, suite: 'HTTP')
+
 logtargettest = executable('logtargettest', 'log_target_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Push targets are logged without keys', logtargettest, suite: 'HTTP')
 
@@ -2160,6 +2164,13 @@ if ffmpeg_program.found()
   test('HLS defaults to AAC over EAC-3', find_program('python3'),
        args: [files('hls_audio_preference_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: false)
+  push_address_deps = [exec_tgts['MistOutRTMP']]
+  if exec_tgts.has_key('MistOutTSSRT')
+    push_address_deps += exec_tgts['MistOutTSSRT']
+  endif
+  test('A push with public_push_targets does not reach this host', find_program('python3'),
+       args: [files('push_target_address_integration.py'), meson.project_build_root(), ffmpeg_program],
+       depends: media_test_deps + push_address_deps, suite: 'Processing', timeout: 240, is_parallel: false)
   test('A source cannot lead its input to local services or files', find_program('python3'),
        args: [files('input_source_address_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: false)

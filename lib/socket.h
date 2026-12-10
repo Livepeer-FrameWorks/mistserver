@@ -388,7 +388,8 @@ namespace Socket{
     unsigned int dataUp() const { return up; } ///< Bytes sent so far.
     void allocateDestination(bool setPktInfo = true);
     void setAddresses(void * dest, size_t destLen, void * loc, size_t locLen);
-    void SetDestination(std::string hostname, uint32_t port);
+    /// Sends to the first address of hostname that mayConnect (if set) accepts.
+    void SetDestination(std::string hostname, uint32_t port, const std::function<bool(const sockaddr *)> & mayConnect = nullptr);
     bool setDestination(const sockaddr *addr, const size_t size);
     bool setDestination(const Socket::Address & addr);
     const Socket::Address & getRemoteAddr() const;

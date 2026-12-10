@@ -2983,11 +2983,23 @@ void Socket::UDPConnection::setAddresses(void * dest, size_t destLen, void * loc
 
 /// Stores the properties of the receiving end of this UDP socket.
 /// This will be the receiving end for all SendNow calls.
-void Socket::UDPConnection::SetDestination(std::string destIp, uint32_t port){
+void Socket::UDPConnection::SetDestination(std::string destIp, uint32_t port, const std::function<bool(const sockaddr *)> & mayConnect) {
   DONTEVEN_MSG("Setting destination to %s:%u", destIp.c_str(), port);
 
   // Special case for broadcast address
   if (destIp == "255.255.255.255") {
+    if (mayConnect) {
+      struct sockaddr_in broadcast;
+      memset(&broadcast, 0, sizeof(broadcast));
+      broadcast.sin_family = AF_INET;
+      broadcast.sin_addr.s_addr = INADDR_BROADCAST;
+      if (!mayConnect((const sockaddr *)&broadcast)) {
+        destAddr.clear();
+        allocateDestination();
+        FAIL_MSG("Not sending to %s:%u: address not allowed", destIp.c_str(), port);
+        return;
+      }
+    }
     INFO_MSG("Setting up broadcast destination (socket=%d)", sock);
     // Force IPv4 for broadcast
     family = AF_INET;
@@ -3009,6 +3021,7 @@ void Socket::UDPConnection::SetDestination(std::string destIp, uint32_t port){
   }
   std::deque<Socket::Address> addrs = getAddrs(destIp, port, family);
   for (auto & it : addrs) {
+    if (mayConnect && !mayConnect(it)) { continue; }
     if (setDestination(it)) { return; }
   }
   destAddr.clear();

@@ -1,5 +1,6 @@
 #include "output_forward.h"
 
+#include <mist/downloader.h>
 #include <mist/http_parser.h>
 
 namespace Mist {
@@ -68,7 +69,7 @@ namespace Mist {
       if (args.size()) { H.url += HTTP::argStr(args, true); }
     }
 
-    myConn.open(target.host, target.getPort(), false, target.protocol == "https");
+    myConn.open(target.host, target.getPort(), false, target.protocol == "https", "", false, "", HTTP::pushMayConnect);
     if (target.getPort() == target.getDefaultPort()) {
       H.SetHeader("Host", target.host);
     } else {

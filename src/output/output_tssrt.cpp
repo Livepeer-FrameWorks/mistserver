@@ -1,5 +1,6 @@
 #include "output_tssrt.h"
 
+#include <mist/downloader.h>
 #include <mist/auth.h>
 #include <mist/bitfields.h>
 #include <mist/defines.h>
@@ -215,6 +216,9 @@ namespace Mist {
           Socket::UDPConnection *punchedSocket = fhp.getSocket();
           const sa_family_t family = punchedSocket->getBoundAddr().family();
           std::deque<Socket::Address> peerAddresses = Socket::getAddrs(target.host, target.getPort(), family);
+          for (auto it = peerAddresses.begin(); it != peerAddresses.end();) {
+            it = HTTP::pushMayConnect(*it) ? it + 1 : peerAddresses.erase(it);
+          }
           if (!peerAddresses.size()) {
             onFail("Could not resolve the punched SRT peer", true);
             return;
@@ -238,7 +242,9 @@ namespace Mist {
       if (!foghornRendezvous) {
         do {
           if (!srtConn) { srtConn = new Socket::SRTConnection(); }
-          if (srtConn) { srtConn->connect(target.host, target.getPort(), "output", targetParams); }
+          if (srtConn) {
+            srtConn->connect(target.host, target.getPort(), "output", targetParams, HTTP::pushMayConnect);
+          }
           if (!*srtConn) {
             Util::sleep(1000);
           } else {
@@ -758,7 +764,7 @@ namespace Mist {
           }else{
             srtConn = new Socket::SRTConnection();
           }
-          srtConn->connect(target.host, target.getPort(), "output", targetParams);
+          srtConn->connect(target.host, target.getPort(), "output", targetParams, HTTP::pushMayConnect);
           if (!*srtConn){Util::sleep(500);}
         } else {
           if (srtConn->rejected()){

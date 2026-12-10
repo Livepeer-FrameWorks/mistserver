@@ -2,6 +2,7 @@
 
 #include "rtmp_codec_policy.h"
 
+#include <mist/downloader.h>
 #include <mist/auth.h>
 #include <mist/bitfields.h>
 #include <mist/defines.h>
@@ -325,10 +326,10 @@ namespace Mist {
     myConn.Received().clear();
 
     if (pushUrl.protocol == "rtmp") {
-      myConn.open(remoteHost, pushUrl.getPort(), false);
+      myConn.open(remoteHost, pushUrl.getPort(), false, false, "", false, "", HTTP::pushMayConnect);
 #ifdef SSL
     } else if (pushUrl.protocol == "rtmps") {
-      myConn.open(remoteHost, pushUrl.getPort(), false, true, pushUrl.host);
+      myConn.open(remoteHost, pushUrl.getPort(), false, true, pushUrl.host, false, "", HTTP::pushMayConnect);
 #endif
     } else {
       Util::logExitReason(ER_FORMAT_SPECIFIC, "protocol not supported: %s", pushUrl.protocol.c_str());

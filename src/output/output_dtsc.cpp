@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
+#include <mist/downloader.h>
 #include <mist/auth.h>
 #include <mist/bitfields.h>
 #include <mist/defines.h>
@@ -27,7 +28,7 @@ namespace Mist{
       INFO_MSG("About to push stream %s out. Host: %s, port: %d", streamName.c_str(), pushUrl.host.c_str(), pushUrl.getPort());
       myConn.close();
       myConn.Received().clear();
-      myConn.open(pushUrl.host, pushUrl.getPort(), true);
+      myConn.open(pushUrl.host, pushUrl.getPort(), true, false, "", false, "", HTTP::pushMayConnect);
       initialize();
       initialSeek();
       if (!myConn){

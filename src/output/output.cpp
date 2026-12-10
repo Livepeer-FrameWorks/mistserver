@@ -9,6 +9,7 @@
 
 #include <mist/bitfields.h>
 #include <mist/defines.h>
+#include <mist/downloader.h>
 #include <mist/encode.h>
 #include <mist/http_parser.h>
 #include <mist/jwt.h>
@@ -210,6 +211,10 @@ namespace Mist{
         HTTP::parseVars(tgt.substr(tgt.rfind('?') + 1), targetParams);
         config->getOption("target", true).append(tgt.substr(0, tgt.rfind('?')));
       }
+    }
+    // A push connects to the destinations its stream's configuration allows.
+    if (config->hasOption("target") && config->getString("target").size() && streamName.size()) {
+      HTTP::restrictPushTargets(Util::getStreamConfig(streamName));
     }
     if (targetParams.count("rate")){
       double multiplier = JSON::Value(targetParams["rate"]).asDouble();

@@ -485,6 +485,7 @@ namespace Mist{
       if (tgt.protocol == "whip") { tgt.protocol = "http"; }
       if (tgt.protocol == "whips") { tgt.protocol = "https"; }
       HTTP::Downloader dl;
+      dl.destinationCheck = HTTP::pushMayConnect;
       if (targetParams.count("auth")) { dl.setHeader("Authorization", "Bearer " + targetParams["auth"]); }
       dl.setHeader("Content-Type", "application/sdp");
       if (!dl.post(tgt, o.str())) {
@@ -534,6 +535,10 @@ namespace Mist{
         trk.rtpPacketizer = RTP::Packet(trk.payloadType, rand(), 0, trk.SSRC, 0);
       }
       outAddr = response.candidates;
+      // The answer names these addresses, so they are push destinations as much as the target is.
+      for (auto it = outAddr.begin(); it != outAddr.end();) {
+        it = HTTP::pushMayConnect(*it) ? std::next(it) : outAddr.erase(it);
+      }
       setupOutgoingMainSocket();
       noSignalling = true;
       closeMyConn();
@@ -548,6 +553,7 @@ namespace Mist{
   OutWebRTC::~OutWebRTC(){
     if (ctrlUrl.size()){
       HTTP::Downloader dl;
+      dl.destinationCheck = HTTP::pushMayConnect;
       INFO_MSG("Sending DELETE to %s", ctrlUrl.c_str());
       dl.get(HTTP::URL(ctrlUrl), "DELETE");
     }

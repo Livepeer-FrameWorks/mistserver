@@ -1,6 +1,7 @@
 #pragma once
 #include "ev.h"
 #include "http_parser.h"
+#include "json.h"
 #include "socket.h"
 #include "url.h"
 #include "util.h"
@@ -19,6 +20,17 @@ namespace HTTP{
   bool sourceMayOpen(const HTTP::URL & uri);
   /// Whether an input may connect to the address for the URL.
   bool sourceMayConnect(const HTTP::URL & link, const sockaddr *addr);
+
+  /// Restricts the pushes of this process to the destinations that their stream's configuration
+  /// allows; rules is what Util::getStreamConfig returned for it. With public_push_targets, a
+  /// push connects only to public addresses. push_allowed_cidrs (comma separated) excepts ranges
+  /// of other addresses, push_allow_private all private ranges (10/8, 172.16/12, 192.168/16 and
+  /// fc00::/7), and push_denied_cidrs refuses ranges. Unspecified, multicast and cloud metadata
+  /// addresses, and the addresses of this host's own interfaces, are never allowed. Rules that
+  /// are not a stream's configuration (its page is missing) only allow public addresses.
+  void restrictPushTargets(const JSON::Value & rules);
+  /// Whether a push of this process may connect or send to the address.
+  bool pushMayConnect(const sockaddr *addr);
 
   class Downloader{
   public:
@@ -84,6 +96,8 @@ namespace HTTP{
     /// Whether requests follow the rules set by restrictToSource. Only a destination that is
     /// configured for the server itself, such as a trigger handler, turns this off.
     bool followSourceRules;
+    /// When set, requests connect only to addresses it accepts, in addition to the source rules.
+    std::function<bool(const sockaddr *)> destinationCheck;
     bool isProxied() const;
     const HTTP::URL &lastURL();
 

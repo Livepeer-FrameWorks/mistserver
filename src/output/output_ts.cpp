@@ -1,4 +1,5 @@
 #include "output_ts.h"
+#include <mist/downloader.h>
 #include <mist/defines.h>
 #include <mist/http_parser.h>
 #include <mist/url.h>
@@ -45,9 +46,9 @@ namespace Mist{
           }
           if (tsOut.configureFEC(rows, columns)){
             // Send Pro-MPEG FEC columns over port number + 2
-            fecColumnSock.SetDestination(target.host, target.getPort() + 2);
+            fecColumnSock.SetDestination(target.host, target.getPort() + 2, HTTP::pushMayConnect);
             // Send Pro-MPEG FEC rows over port number + 4
-            fecRowSock.SetDestination(target.host, target.getPort() + 4);
+            fecRowSock.SetDestination(target.host, target.getPort() + 4, HTTP::pushMayConnect);
             sendFEC = fecColumnSock.connectDestination() && fecRowSock.connectDestination();
             if (!sendFEC) { WARN_MSG("Failed to connect the FEC sockets. Running without forward error correction"); }
           } else {
@@ -63,7 +64,7 @@ namespace Mist{
       pushOut = true;
       if (target.protocol == "tstcp"){
         pushOut = false;
-        myConn.open(target.host, target.getPort(), true);
+        myConn.open(target.host, target.getPort(), true, false, "", false, "", HTTP::pushMayConnect);
         if (!myConn){
           disconnect();
           streamName = "";
@@ -85,7 +86,7 @@ namespace Mist{
           return;
         }
       }
-      pushSock.SetDestination(target.host, target.getPort());
+      pushSock.SetDestination(target.host, target.getPort(), HTTP::pushMayConnect);
       if (pushOut && !pushSock.connectDestination()) {
         onFail("Could not connect UDP socket to TS target", true);
         return;

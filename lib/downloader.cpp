@@ -80,6 +80,179 @@ namespace HTTP{
     return !sourcePublicNames && !Socket::isHostOrLinkAddress(addr);
   }
 
+  /// The destinations pushes of this process may reach, see restrictPushTargets. A range is the 16
+  /// bytes of an address, IPv4 as IPv4-mapped IPv6, and its prefix length.
+  struct AddressRange {
+      uint8_t bytes[16];
+      uint8_t bits;
+  };
+  static bool pushRestricted = false;
+  static bool pushRefusesAll = false;
+  static bool pushAllowPrivate = false;
+  static std::deque<AddressRange> pushAllowed, pushDenied;
+
+  static bool addressBytes(const sockaddr *addr, uint8_t out[16]) {
+    if (addr->sa_family == AF_INET) {
+      memset(out, 0, 10);
+      out[10] = out[11] = 0xff;
+      memcpy(out + 12, &((const sockaddr_in *)addr)->sin_addr, 4);
+      return true;
+    }
+    if (addr->sa_family != AF_INET6) { return false; }
+    memcpy(out, &((const sockaddr_in6 *)addr)->sin6_addr, 16);
+    return true;
+  }
+
+  static bool inRange(const AddressRange & r, const uint8_t a[16]) {
+    const size_t whole = r.bits / 8;
+    if (memcmp(r.bytes, a, whole)) { return false; }
+    if (!(r.bits % 8)) { return true; }
+    const uint8_t mask = 0xff << (8 - r.bits % 8);
+    return (r.bytes[whole] & mask) == (a[whole] & mask);
+  }
+
+  static bool inRanges(const std::deque<AddressRange> & ranges, const uint8_t a[16]) {
+    for (const AddressRange & r : ranges) {
+      if (inRange(r, a)) { return true; }
+    }
+    return false;
+  }
+
+  /// Reads comma separated addresses and CIDR ranges, numeric only. Returns false if one is invalid.
+  static bool parseRanges(const std::string & list, std::deque<AddressRange> & out) {
+    bool valid = true;
+    size_t start = 0;
+    while (start < list.size()) {
+      size_t end = list.find(',', start);
+      if (end == std::string::npos) { end = list.size(); }
+      std::string item = list.substr(start, end - start);
+      start = end + 1;
+      const size_t first = item.find_first_not_of(" \t");
+      if (first == std::string::npos) { continue; }
+      item = item.substr(first, item.find_last_not_of(" \t") - first + 1);
+      int bits = -1;
+      const size_t slash = item.find('/');
+      if (slash != std::string::npos) {
+        const std::string prefix = item.substr(slash + 1);
+        item.erase(slash);
+        if (prefix.empty() || prefix.size() > 3 || prefix.find_first_not_of("0123456789") != std::string::npos) {
+          valid = false;
+          continue;
+        }
+        bits = atoi(prefix.c_str());
+      }
+      AddressRange r;
+      memset(r.bytes, 0, 16);
+      if (inet_pton(AF_INET6, item.c_str(), r.bytes) == 1) {
+        if (bits < 0) { bits = 128; }
+        if (bits > 128) {
+          valid = false;
+          continue;
+        }
+      } else if (inet_pton(AF_INET, item.c_str(), r.bytes + 12) == 1) {
+        r.bytes[10] = r.bytes[11] = 0xff;
+        if (bits < 0) { bits = 32; }
+        if (bits > 32) {
+          valid = false;
+          continue;
+        }
+        bits += 96;
+      } else {
+        valid = false;
+        continue;
+      }
+      r.bits = bits;
+      out.push_back(r);
+    }
+    return valid;
+  }
+
+  void restrictPushTargets(const JSON::Value & rules) {
+    pushAllowed.clear();
+    pushDenied.clear();
+    pushRefusesAll = false;
+    pushAllowPrivate = false;
+    const bool configured = rules.isObject() && rules.isMember("source");
+    pushRestricted = !configured || (rules.isMember("public_push_targets") && rules["public_push_targets"].asBool());
+    if (!pushRestricted || !configured) { return; }
+    pushAllowPrivate = rules.isMember("push_allow_private") && rules["push_allow_private"].asBool();
+    if (rules.isMember("push_allowed_cidrs") && !parseRanges(rules["push_allowed_cidrs"].asString(), pushAllowed)) {
+      WARN_MSG("Ignoring invalid entries of push_allowed_cidrs: %s", rules["push_allowed_cidrs"].asString().c_str());
+    }
+    // A range that cannot be read could be one that was meant to be refused.
+    if (rules.isMember("push_denied_cidrs") && !parseRanges(rules["push_denied_cidrs"].asString(), pushDenied)) {
+      FAIL_MSG("Refusing every push destination: invalid push_denied_cidrs %s", rules["push_denied_cidrs"].asString().c_str());
+      pushRefusesAll = true;
+    }
+  }
+
+  /// The IPv4 address that a NAT64, 6to4 or IPv4-compatible address reaches, in network byte order.
+  static bool translatedIPv4(const uint8_t a[16], uint32_t & v4) {
+    static const uint8_t zero[12] = {0};
+    static const uint8_t nat64[12] = {0x00, 0x64, 0xff, 0x9b};
+    if (!memcmp(a, nat64, 12) || (!memcmp(a, zero, 12) && (a[12] || a[13] || a[14]))) {
+      memcpy(&v4, a + 12, 4);
+      return true;
+    }
+    if (a[0] == 0x20 && a[1] == 0x02) {
+      memcpy(&v4, a + 2, 4);
+      return true;
+    }
+    return false;
+  }
+
+  static bool pushAddressAllowed(const sockaddr *addr) {
+    uint8_t a[16];
+    if (!addressBytes(addr, a)) { return false; }
+    static const uint8_t mappedPrefix[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+    const bool v4 = !memcmp(a, mappedPrefix, 12);
+    static const uint8_t zero[16] = {0};
+    if (v4 ? !memcmp(a + 12, zero, 4) || (a[12] & 0xf0) == 0xe0 : !memcmp(a, zero, 16) || a[0] == 0xff) {
+      return false; // Unspecified or multicast.
+    }
+    static const AddressRange metadata[] = {
+      {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 169, 254, 169, 254}, 128},
+      {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 169, 254, 170, 2}, 128},
+      {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 100, 100, 100, 200}, 128},
+      {{0xfd, 0x00, 0x0e, 0xc2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0x54}, 128},
+    };
+    for (const AddressRange & r : metadata) {
+      if (inRange(r, a)) { return false; }
+    }
+    if (inRanges(pushDenied, a)) { return false; }
+    if (Socket::isOwnAddress(addr)) { return false; }
+    const bool allowed = inRanges(pushAllowed, a);
+    // A translated address reaches the IPv4 address it embeds, so that address decides, unless
+    // the translated form itself is allowed.
+    uint32_t embedded;
+    if (!v4 && !allowed && translatedIPv4(a, embedded)) {
+      struct sockaddr_in inner;
+      memset(&inner, 0, sizeof(inner));
+      inner.sin_family = AF_INET;
+      inner.sin_addr.s_addr = embedded;
+      return pushAddressAllowed((const sockaddr *)&inner);
+    }
+    if (allowed) { return true; }
+    if (pushAllowPrivate) {
+      static const AddressRange privateRanges[] = {
+        {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 10}, 104},
+        {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 172, 16}, 108},
+        {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 192, 168}, 112},
+        {{0xfc}, 7},
+      };
+      for (const AddressRange & r : privateRanges) {
+        if (inRange(r, a)) { return true; }
+      }
+    }
+    return Socket::isPublicAddress(addr);
+  }
+
+  bool pushMayConnect(const sockaddr *addr) {
+    if (!pushRestricted) { return true; }
+    if (pushRefusesAll) { return false; }
+    return pushAddressAllowed(addr);
+  }
+
   Downloader::Downloader(){
     evLoop = 0;
     nbBlocking = false;
@@ -188,6 +361,10 @@ namespace HTTP{
     std::function<bool(const sockaddr *)> mayConnect;
     if (followSourceRules && sourceRestricted) {
       mayConnect = [link](const sockaddr *addr) { return sourceMayConnect(link, addr); };
+    }
+    if (destinationCheck) {
+      std::function<bool(const sockaddr *)> source = mayConnect, destination = destinationCheck;
+      mayConnect = [source, destination](const sockaddr *addr) { return (!source || source(addr)) && destination(addr); };
     }
     // Reconnect if needed
     if (!proxied || needSSL){
