@@ -442,7 +442,7 @@ namespace Mist{
       uint64_t from;
       if (sscanf(tmpStr.c_str(), "/%zu_%zu/%" PRIu64 "_%" PRIu64 ".ts", &vidTrack, &audTrack, &from, &until) != 4){
         if (sscanf(tmpStr.c_str(), "/%zu/%" PRIu64 "_%" PRIu64 ".ts", &vidTrack, &from, &until) != 3) {
-          MEDIUM_MSG("Could not parse URL: %s", H.getUrl().c_str());
+          MEDIUM_MSG("Could not parse URL: %s", HTTP::logTarget(H.getUrl()).c_str());
           H.SetBody("The HLS URL wasn't understood - what did you want, exactly?\n");
           myConn.SendNow(H.BuildResponse("404", "URL mismatch"));
           return;

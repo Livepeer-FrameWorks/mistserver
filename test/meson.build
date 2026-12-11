@@ -1073,6 +1073,15 @@ if host_machine.system() != 'windows'
          depends: [exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
          suite: 'API', timeout: 120, is_parallel: false)
   endforeach
+  foreach name, mode : {
+    'Two GET requests in one write are both answered': 'pipelined',
+    'A GET with a body in a second packet is answered': 'body',
+  }
+    test(name, find_program('python3'),
+         args: [files('http_request_length_integration.py'), mode, exec_tgts.get('MistController')],
+         depends: [exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
+         suite: 'HTTP', timeout: 90, is_parallel: false)
+  endforeach
   test('The API WebSocket cannot create the first account', find_program('python3'),
        args: [files('controller_websocket_account_integration.py'), exec_tgts.get('MistController')],
        suite: 'Controller', timeout: 90, is_parallel: false)
@@ -1562,6 +1571,8 @@ test('Simple HTTP response, no length, closed connection', httpparsertest, suite
 test('Simple HTTP response, no length, lingering connection', httpparsertest, suite: 'HTTP parser', env: {'T_HTTP':'HTTP/1.1 200 OK\nDate: Thu, 15 Jun 2023 21:34:06 GMT\n\ntest', 'T_LINGER':'1', 'T_COUNT':'0'})
 test('Chunked HTTP response, closed connection', httpparsertest, suite: 'HTTP parser', env: {'T_HTTP':'HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\n1\nt\n3\nest\n0\n\n', 'T_COUNT':'1'})
 test('Chunked HTTP response, lingering connection', httpparsertest, suite: 'HTTP parser', env: {'T_HTTP':'HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\n1\nt\n3\nest\n0\n\n', 'T_LINGER':'1', 'T_COUNT':'1'})
+test('Two pipelined GET requests are two requests', httpparsertest, suite: 'HTTP parser', env: {'T_HTTP':'GET /a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nHost: x\r\n\r\n', 'T_STRING':'1', 'T_COUNT':'2'})
+test('A GET request with a length and a pipelined GET are two requests', httpparsertest, suite: 'HTTP parser', env: {'T_HTTP':'GET /a HTTP/1.1\r\nContent-Length: 4\r\n\r\nbodyGET /b HTTP/1.1\r\n\r\n', 'T_STRING':'1', 'T_COUNT':'2'})
 
 amftest = executable('amftest', 'amf.cpp', header_tgts, dependencies: libmist_dep)
 test('AMF parser', amftest, suite: 'AMF parser', protocol:'tap')

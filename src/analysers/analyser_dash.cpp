@@ -309,7 +309,7 @@ dashAnalyser::dashAnalyser(Util::Config conf) : analysers(conf){
   }
 
   // url:
-  INFO_MSG("url %s server: %s port: %d", url.c_str(), server.c_str(), port);
+  INFO_MSG("server: %s port: %d", server.c_str(), port);
   urlPrependStuff = url.substr(0, url.rfind("/") + 1);
   INFO_MSG("prepend stuff: %s", urlPrependStuff.c_str());
   if (!conn){conn.open(server, port, false);}
@@ -389,7 +389,7 @@ int dashAnalyser::doAnalyse(){
   HTTP::Parser H;
   H.url = urlPrependStuff;
   H.url.append(currentPos.begin()->url);
-  INFO_MSG("Retrieving segment: %s (%llu-%llu)", H.url.c_str(), currentPos.begin()->seekTime,
+  INFO_MSG("Retrieving segment: %s (%llu-%llu)", HTTP::logTarget(H.url).c_str(), currentPos.begin()->seekTime,
            currentPos.begin()->seekTime + currentPos.begin()->duration);
   H.SetHeader("Host", server + ":" + JSON::Value((long long)port).toString()); // wut?
   H.SendRequest(conn);
@@ -398,7 +398,7 @@ int dashAnalyser::doAnalyse(){
 
   while (conn && (!conn.spool() || !H.Read(conn))){}// ehm...
   if (!H.body.size()){
-    FAIL_MSG("No data downloaded from %s", H.url.c_str());
+    FAIL_MSG("No data downloaded from %s", HTTP::logTarget(H.url).c_str());
     return 0;
   }
 
@@ -502,7 +502,7 @@ int main2(int argc, char **argv){
   Socket::Connection conn(server, port, false);
 
   // url:
-  INFO_MSG("url %s server: %s port: %d", url.c_str(), server.c_str(), port);
+  INFO_MSG("server: %s port: %d", server.c_str(), port);
   std::string urlPrependStuff = url.substr(0, url.rfind("/") + 1);
   INFO_MSG("prepend stuff: %s", urlPrependStuff.c_str());
   if (!conn){conn.open(server, port, false);}
@@ -568,7 +568,7 @@ int main2(int argc, char **argv){
     HTTP::Parser H;
     H.url = urlPrependStuff;
     H.url.append(currentPos.begin()->url);
-    INFO_MSG("Retrieving segment: %s (%llu-%llu)", H.url.c_str(), currentPos.begin()->seekTime,
+    INFO_MSG("Retrieving segment: %s (%llu-%llu)", HTTP::logTarget(H.url).c_str(), currentPos.begin()->seekTime,
              currentPos.begin()->seekTime + currentPos.begin()->duration);
     H.SetHeader("Host", server + ":" + JSON::Value((long long)port).toString()); // wut?
     H.SendRequest(conn);
@@ -576,7 +576,7 @@ int main2(int argc, char **argv){
     H.Clean();
     while (conn && (!conn.spool() || !H.Read(conn))){}// ehm...
     if (!H.body.size()){
-      FAIL_MSG("No data downloaded from %s", H.url.c_str());
+      FAIL_MSG("No data downloaded from %s", HTTP::logTarget(H.url).c_str());
       break;
     }
     size_t beforeParse = H.body.size();

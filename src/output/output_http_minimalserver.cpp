@@ -45,9 +45,9 @@ namespace Mist{
 
     if (!rp || path.substr(0, resolved_path.size()) != resolved_path){
       if (!rp){
-        WARN_MSG("URL %s does not exist: %s", H.url.c_str(), path.c_str());
+        WARN_MSG("URL %s does not exist: %s", HTTP::logTarget(H.url).c_str(), path.c_str());
       }else{
-        WARN_MSG("URL %s is not inside webroot %s: %s", H.url.c_str(), resolved_path.c_str(), path.c_str());
+        WARN_MSG("URL %s is not inside webroot %s: %s", HTTP::logTarget(H.url).c_str(), resolved_path.c_str(), path.c_str());
       }
       H.Clean();
       H.SetHeader("Server", APPIDENT);

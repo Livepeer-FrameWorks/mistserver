@@ -3,8 +3,9 @@
 
 A source, and what it leads to (playlists, segments, keys, redirects, camera stream URIs), can hold
 a password, a token or a stream key in its credentials, path or arguments. HTTP::logTarget keeps
-the part that is safe to log. The library and every program but the outputs and analysers are
-checked; the names below hold such a URL wherever they are logged.
+the part that is safe to log. A URL that a viewer requested or a push target can hold the same,
+so the library and every program are checked; the names below hold such a URL wherever they are
+logged.
 """
 
 from pathlib import Path
@@ -39,11 +40,8 @@ NOT_SOURCE = {
 
 
 def files():
-    # Outputs log the URL a viewer requested, not a source, and an analyser prints the URL its own
-    # user typed; every other file is checked.
     return sorted(path for pattern in ("lib/**/*.cpp", "lib/**/*.h", "src/**/*.cpp", "src/**/*.h")
-                  for path in ROOT.glob(pattern)
-                  if not path.relative_to(ROOT).parts[:2] in (("src", "output"), ("src", "analysers")))
+                  for path in ROOT.glob(pattern))
 
 
 class SourceUrlLogs(unittest.TestCase):

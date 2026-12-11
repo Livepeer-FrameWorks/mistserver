@@ -179,7 +179,7 @@ namespace Mist{
 
   void OutOGG::onRequest(){
     if (HTTP_R.Read(myConn)){
-      DEVEL_MSG("Received request %s", HTTP_R.getUrl().c_str());
+      DEVEL_MSG("Received request %s", HTTP::logTarget(HTTP_R.getUrl()).c_str());
 
       if (HTTP_R.method == "OPTIONS" || HTTP_R.method == "HEAD"){
         HTTP_S.Clean();

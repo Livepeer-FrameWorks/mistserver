@@ -168,6 +168,7 @@ namespace Mist{
     // No request has arrived yet, so there is nothing to answer.
     responded = true;
     bodyPending = false;
+    wholeRequestPending = false;
     requestDataUp = 0;
     // The process that hands over a request passes the address of its peer, or "PIPE" for a
     // connection without one: never a name. A lookup of it costs seconds where the resolver is slow.
@@ -507,11 +508,16 @@ namespace Mist{
         continue;
       }
       if (H.hasHeader("User-Agent")) { UA = H.GetHeader("User-Agent"); }
-      // If this is not a PUT or POST, we want the whole request.
-      if (H.method != "PUT" && H.method != "POST") {
-        // So, abort if we can't read the whole request here in that case.
+      // If this is not a PUT or POST, we want the whole request. When its body is not in yet, the
+      // next H.Read that succeeds is the one that completes it.
+      if (wholeRequestPending) {
+        wholeRequestPending = false;
+      } else if (H.method != "PUT" && H.method != "POST") {
         H.headerOnly = false;
-        if (!H.Read(myConn, cb)) { break; }
+        if (!H.Read(myConn, cb)) {
+          wholeRequestPending = true;
+          break;
+        }
       }
       lastHTTPRequest = Util::bootSecs();
       responded = false;

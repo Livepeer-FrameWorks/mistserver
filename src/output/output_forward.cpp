@@ -85,13 +85,14 @@ namespace Mist {
       Event::Loop ev;
       auto attemptFinish = [&]() {
         if (response.Read(myConn)) {
-          INFO_MSG("Server response to upload of %s: %s %s", H.url.c_str(), response.url.c_str(), response.method.c_str());
+          INFO_MSG("Server response to upload of %s: %s %s", HTTP::logTarget(H.url).c_str(), response.url.c_str(),
+                   response.method.c_str());
           // If the response is a 2XX code, return 0, otherwise return the default response (2).
           if (response.url.size() && response.url[0] == '2') {
             // Success
           } else {
             // Failure
-            WARN_MSG("Failed to upload %s", H.url.c_str());
+            WARN_MSG("Failed to upload %s", HTTP::logTarget(H.url).c_str());
           }
           gotResponse = true;
         }

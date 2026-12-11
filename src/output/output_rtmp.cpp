@@ -2130,9 +2130,8 @@ namespace Mist {
               std::string authOpaque = authVars.count("opaque") ? authVars["opaque"] : "";
               std::string authChallenge = authVars.count("challenge") ? authVars["challenge"] : "";
               std::string authNonce = authVars.count("nonce") ? authVars["nonce"] : "";
-              INFO_MSG("Adobe auth: sending credentials phase 2 (salt=%s, opaque=%s, challenge=%s, "
-                       "nonce=%s)",
-                       authSalt.c_str(), authOpaque.c_str(), authChallenge.c_str(), authNonce.c_str());
+              // The salt and challenge with the response sent next would allow guessing the password.
+              INFO_MSG("Adobe auth: sending credentials phase 2");
               authAttempts++;
 
               char md5buffer[16];

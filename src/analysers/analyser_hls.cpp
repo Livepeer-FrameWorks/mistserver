@@ -32,13 +32,13 @@ void AnalyserHLS::getParts(const std::string &body){
     if (line[0] != '#'){
       if (line.find("m3u") != std::string::npos){
         root = root.link(line);
-        INFO_MSG("Found a sub-playlist, re-targeting %s", root.getUrl().c_str());
+        INFO_MSG("Found a sub-playlist, re-targeting %s", HTTP::logTarget(root.getUrl()).c_str());
         refreshAt = Util::bootSecs();
         return;
       }
       if (!parsedPart || no > parsedPart){
         HTTP::URL newURL = root.link(line);
-        INFO_MSG("Discovered #%" PRIu64 ": %s", no, newURL.getUrl().c_str());
+        INFO_MSG("Discovered #%" PRIu64 ": %s", no, HTTP::logTarget(newURL.getUrl()).c_str());
         parts.push_back(HLSPart(newURL, no, durat));
       }
       ++no;

@@ -697,7 +697,8 @@ namespace Mist{
 
     const uint64_t mTrack = (mTrackParam.size() && M.getValidTracks().count(requestedMTrack)) ? requestedMTrack : idx;
     if (requestedMTrack != mTrack) {
-      DEBUG_MSG(5, "CMAF segment request %s has no valid mTrack=%s, using request track %zu", url.c_str(),
+      DEBUG_MSG(5, "CMAF segment request %s has no valid mTrack=%s, using request track %zu",
+                HTTP::logTarget(url).c_str(),
                 mTrackParam.size() ? mTrackParam.c_str() : "(missing)", idx);
     }
 
@@ -754,7 +755,7 @@ namespace Mist{
       }
       startTime += partOffset;
       fragmentIndex = M.getFragmentIndexForTime(mTrack, startTime);
-      DEBUG_MSG(5, "partial segment requested: %s st %" PRIu64 " et %" PRIu64, url.c_str(),
+      DEBUG_MSG(5, "partial segment requested: %s st %" PRIu64 " et %" PRIu64, HTTP::logTarget(url).c_str(),
                 startTime, targetTime);
     }else if (sscanf(mediaObject.c_str(), "chunk_%" PRIu64 ".*", &startTime) == 1){
       // Logic: calculate targetTime for full segments
@@ -778,7 +779,7 @@ namespace Mist{
               const uint64_t segmentDuration = M.biggestFragment(mTrack);
               if (!segmentDuration) { break; }
               DEBUG_MSG(5, "Low-latency DASH chunked transfer for forming fragment %s track=%zu start=%" PRIu64,
-                        url.c_str(), idx, startTime);
+                        HTTP::logTarget(url).c_str(), idx, startTime);
               cmafLLStream = true;
               cmafLLFragStart = startTime;
               cmafLLFragEnd = startTime + segmentDuration;
@@ -833,7 +834,7 @@ namespace Mist{
       DEBUG_MSG(5,
                 "full segment requested: %s track=%zu mTrack=%" PRIu64 " msn=%" PRIu64 " dur=%" PRIu64 " st=%" PRIu64
                 " et=%" PRIu64 " fragment=%" PRIu64,
-                url.c_str(), idx, mTrack, msn, dur, startTime, targetTime, fragmentIndex);
+                HTTP::logTarget(url).c_str(), idx, mTrack, msn, dur, startTime, targetTime, fragmentIndex);
     }else{
       sendCmafError("400", "Bad Request: Could not parse the url");
       return;

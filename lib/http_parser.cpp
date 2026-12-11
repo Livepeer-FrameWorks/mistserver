@@ -55,6 +55,7 @@ void HTTP::Parser::CleanPreserveHeaders(){
   seenHeaders = false;
   seenReq = false;
   possiblyComplete = false;
+  isResponse = false;
   responseKeepAlive = false;
   responseBodyAllowed = true;
   responseContentLengthAllowed = true;
@@ -667,7 +668,8 @@ bool HTTP::Parser::parse(std::string & HTTPbuffer, std::function<void(const char
         seenReq = true;
         f = tmpA.find(' ');
         if (f != std::string::npos){
-          if (tmpA.substr(0, 4) == "HTTP"){
+          isResponse = tmpA.substr(0, 4) == "HTTP";
+          if (isResponse) {
             protocol = tmpA.substr(0, f);
             tmpA.erase(0, f + 1);
             f = tmpA.find(' ');
@@ -820,6 +822,12 @@ bool HTTP::Parser::parse(std::string & HTTPbuffer, std::function<void(const char
           continue;
         }else{
           if (protocol.substr(0, 4) == "RTSP" || method.substr(0, 4) == "RTSP"){return true;}
+          // A request without Content-Length or chunked encoding has no body (RFC 9112, section 6.3):
+          // whatever follows its headers is the next request.
+          if (!isResponse) {
+            possiblyComplete = true;
+            return true;
+          }
           unsigned int toappend = HTTPbuffer.size();
           bool shouldAppend = true;
           if (bodyCallback){

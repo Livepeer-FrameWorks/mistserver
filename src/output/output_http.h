@@ -65,6 +65,7 @@ namespace Mist{
       Util::ResizeablePointer bodyData;
       bool responded;
       bool bodyPending; ///< The current request was dispatched from its headers and its body is still arriving
+      bool wholeRequestPending; ///< The headers of a request that is read whole are in, its body is still arriving
       uint64_t requestDataUp; ///< Bytes sent on the connection when the current request arrived
       bool requestAwaitsResponse();
       HTTP::Parser H;

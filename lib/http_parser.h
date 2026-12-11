@@ -82,6 +82,7 @@ namespace HTTP{
     bool seenReq;
     bool getChunks;
     bool possiblyComplete;
+    bool isResponse; ///< Whether the message being read starts with a status line.
     bool responseKeepAlive;
     bool responseBodyAllowed;
     bool responseContentLengthAllowed;

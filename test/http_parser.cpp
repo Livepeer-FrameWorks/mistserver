@@ -3,6 +3,21 @@
 #include <mist/timing.h>
 
 int main(int argc, char ** argv){
+  // With T_STRING, T_HTTP is read as one buffer that holds everything at once, as a connection that
+  // received several requests in one read passes them on.
+  if (getenv("T_STRING") && getenv("T_HTTP")) {
+    std::string buffer = getenv("T_HTTP");
+    HTTP::Parser p;
+    int counter = 0;
+    while (p.Read(buffer)) {
+      INFO_MSG("Read a HTTP message: %s %s %s (%zu bytes)", p.method.c_str(), p.url.c_str(), p.protocol.c_str(), p.body.size());
+      ++counter;
+      p.Clean();
+      if (buffer.empty()) { break; }
+    }
+    INFO_MSG("Total messages: %d", counter);
+    return getenv("T_COUNT") && counter != atoi(getenv("T_COUNT"));
+  }
   bool preMade = false;
   Socket::Connection C(1, 0); // Open stdio by default
   // If there is a T_HTTP environment variable, use that as input instead

@@ -166,7 +166,7 @@ namespace Mist {
             }
           }
           if (!found) {
-            INFO_MSG("Requested NDI source '%s' not found, proceeding with direct output", target.c_str());
+            INFO_MSG("Requested NDI source '%s' not found, proceeding with direct output", HTTP::logTarget(target).c_str());
           }
         }
       }

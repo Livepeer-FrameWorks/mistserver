@@ -185,7 +185,8 @@ namespace Mist{
     while ((!expectTCP || handleTCP()) && HTTP_R.Read(myConn)){
       // check for response codes. Assume a 3-letter URL is a response code.
       if (HTTP_R.url.size() == 3){
-        INFO_MSG("Received response: %s %s", HTTP_R.url.c_str(), HTTP_R.protocol.c_str());
+        const std::string & status = HTTP_R.url;
+        INFO_MSG("Received response: %s %s", status.c_str(), HTTP_R.protocol.c_str());
         if (HTTP_R.url == "501"){
           // Not implemented = probably a response to our ANNOUNCE. Turn them off.
           reqUrl.clear();
@@ -337,7 +338,7 @@ namespace Mist{
                    sdpTrack.transportString.c_str());
         }else{
           HTTP_S.SendResponse("404", "Track not known or allowed", myConn);
-          FAIL_MSG("Could not handle setup for %s", HTTP_R.url.c_str());
+          FAIL_MSG("Could not handle setup for %s", HTTP::logTarget(HTTP_R.url).c_str());
         }
         HTTP_R.Clean();
         continue;
