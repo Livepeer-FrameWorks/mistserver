@@ -1450,6 +1450,29 @@ int Socket::setupTLSContext(mbedtls_ssl_context *ssl, mbedtls_ssl_config *config
 }
 #endif
 
+int Socket::tlsHandshake(mbedtls_ssl_context *ssl, mbedtls_net_context *fd, uint64_t timeoutMs) {
+  // A blocking socket would wait inside mbedtls for as long as the peer stays silent.
+  const int flags = fcntl(fd->fd, F_GETFL, 0);
+  const bool wasBlocking = flags >= 0 && !(flags & O_NONBLOCK);
+  if (wasBlocking) { fcntl(fd->fd, F_SETFL, flags | O_NONBLOCK); }
+  const uint64_t deadline = Util::bootMS() + timeoutMs;
+  int ret;
+  while ((ret = mbedtls_ssl_handshake(ssl)) == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
+    const uint64_t now = Util::bootMS();
+    if (now >= deadline || Util::Config::stopRequested()) {
+      ret = MBEDTLS_ERR_SSL_TIMEOUT;
+      break;
+    }
+    struct pollfd pfd;
+    pfd.fd = fd->fd;
+    pfd.events = ret == MBEDTLS_ERR_SSL_WANT_READ ? POLLIN : POLLOUT;
+    pfd.revents = 0;
+    poll(&pfd, 1, (int)std::min<uint64_t>(deadline - now, 500));
+  }
+  if (wasBlocking) { fcntl(fd->fd, F_SETFL, flags); }
+  return ret;
+}
+
 /// Takes a just-accepted socket and SSL-ifies it.
 bool Socket::Connection::sslAccept(mbedtls_ssl_config * sslConf, mbedtls_ctr_drbg_context * dbgCtx){
   int ret;
@@ -1481,17 +1504,12 @@ bool Socket::Connection::sslAccept(mbedtls_ssl_config * sslConf, mbedtls_ctr_drb
   mbedtls_net_set_nonblock(server_fd);
   blocking = false;
   mbedtls_ssl_set_bio(ssl, server_fd, mbedtls_net_send, mbedtls_net_recv, NULL);
-  // do the SSL handshake
-  while ((ret = mbedtls_ssl_handshake(ssl)) != 0){
-    if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE){
-      char error_buf[200];
-      mbedtls_strerror(ret, error_buf, 200);
-      WARN_MSG("Could not handshake, SSL error: %s (%d)", error_buf, ret);
-      close();
-      return false;
-    }else{
-      Util::sleep(20);
-    }
+  if ((ret = tlsHandshake(ssl, server_fd)) != 0) {
+    char error_buf[200];
+    mbedtls_strerror(ret, error_buf, 200);
+    WARN_MSG("Could not handshake, SSL error: %s (%d)", error_buf, ret);
+    close();
+    return false;
   }
   sslConnected = true;
   HIGH_MSG("Started SSL connection handler");
@@ -1693,20 +1711,18 @@ void Socket::Connection::open(std::string host, int port, bool nonblock, bool wi
       return;
     }
     mbedtls_ssl_set_bio(ssl, server_fd, mbedtls_net_send, mbedtls_net_recv, NULL);
-    while ((ret = mbedtls_ssl_handshake(ssl)) != 0){
-      if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE){
-        char estr[200];
-        mbedtls_strerror(ret, estr, 200);
-        lastErr = estr;
-        if (verifyPeer && mbedtls_ssl_get_verify_result(ssl)) {
-          char verifyInfo[512];
-          mbedtls_x509_crt_verify_info(verifyInfo, sizeof(verifyInfo), "", mbedtls_ssl_get_verify_result(ssl));
-          lastErr = std::string("TLS certificate validation failed: ") + verifyInfo;
-        }
-        FAIL_MSG("SSL handshake error %d: %s", ret, lastErr.c_str());
-        close();
-        return;
+    if ((ret = tlsHandshake(ssl, server_fd)) != 0) {
+      char estr[200];
+      mbedtls_strerror(ret, estr, 200);
+      lastErr = estr;
+      if (verifyPeer && mbedtls_ssl_get_verify_result(ssl)) {
+        char verifyInfo[512];
+        mbedtls_x509_crt_verify_info(verifyInfo, sizeof(verifyInfo), "", mbedtls_ssl_get_verify_result(ssl));
+        lastErr = std::string("TLS certificate validation failed: ") + verifyInfo;
       }
+      FAIL_MSG("SSL handshake error %d: %s", ret, lastErr.c_str());
+      close();
+      return;
     }
     sslConnected = true;
     DONTEVEN_MSG("SSL connect success");

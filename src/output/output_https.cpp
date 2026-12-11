@@ -17,6 +17,8 @@ namespace Mist{
       std::string crtFile, keyFile;
   };
   std::deque<crtAndKey> srvcerts;
+  /// A client that accepts no byte of a response for this long, in milliseconds, is gone.
+  static const uint64_t writeStallTimeout = 60000;
 
   static int cert_callback(void *p_info, mbedtls_ssl_context *ssl, const unsigned char *name, size_t name_len) {
     std::string sniName((char *)name, name_len);
@@ -245,18 +247,13 @@ namespace Mist{
     // We tell it to use non-blocking IO here
     mbedtls_net_set_nonblock(&client_fd);
     mbedtls_ssl_set_bio(&ssl, &client_fd, mbedtls_net_send, mbedtls_net_recv, NULL);
-    // do the SSL handshake
-    while ((ret = mbedtls_ssl_handshake(&ssl)) != 0){
-      if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE){
-        char error_buf[200];
-        mbedtls_strerror(ret, error_buf, 200);
-        MEDIUM_MSG("Could not handshake, SSL error: %s (%d)", error_buf, ret);
-        Util::logExitReason(ER_READ_START_FAILURE, "Could not handshake, SSL error: %s (%d)", error_buf, ret);
-        C.close();
-        return;
-      }else{
-        Util::sleep(20);
-      }
+    if ((ret = Socket::tlsHandshake(&ssl, &client_fd)) != 0) {
+      char error_buf[200];
+      mbedtls_strerror(ret, error_buf, 200);
+      MEDIUM_MSG("Could not handshake, SSL error: %s (%d)", error_buf, ret);
+      Util::logExitReason(ER_READ_START_FAILURE, "Could not handshake, SSL error: %s (%d)", error_buf, ret);
+      C.close();
+      return;
     }
     HIGH_MSG("Started SSL connection handler");
   }
@@ -264,6 +261,8 @@ namespace Mist{
   int OutHTTPS::run(){
     unsigned char buf[1024 * 4]; // 4k internal buffer
     int ret;
+    // The constructor closes the connection when the TLS session could not be set up.
+    if (!myConn) { return 0; }
 
     // Start a MistOutHTTP process, connected to this SSL connection
     int fdErr = 2;
@@ -326,21 +325,28 @@ namespace Mist{
         // We have data - pass it on
         activity = true;
         while (http_buf.size() && http){
-          int toSend = http_buf.get().size();
-          int done = 0;
-          while (done < toSend){
-            ret = mbedtls_ssl_write(&ssl, (const unsigned char *)http_buf.get().data() + done, toSend - done);
-            if (ret == MBEDTLS_ERR_NET_CONN_RESET || ret == MBEDTLS_ERR_SSL_CLIENT_RECONNECT){
+          const std::string & chunk = http_buf.get();
+          size_t done = 0;
+          uint64_t lastProgress = Util::bootMS();
+          while (done < chunk.size()) {
+            ret = mbedtls_ssl_write(&ssl, (const unsigned char *)chunk.data() + done, chunk.size() - done);
+            if (ret > 0) {
+              done += ret;
+              lastProgress = Util::bootMS();
+              continue;
+            }
+            if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
               HIGH_MSG("SSL disconnect!");
               Util::logExitReason(ER_CLEAN_REMOTE_CLOSE, "SSL client disconnected");
               http.close();
               break;
             }
-            if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE){
-              done += ret;
-            }else{
-              Util::sleep(20);
+            if (!config->is_active || Util::bootMS() - lastProgress > writeStallTimeout) {
+              Util::logExitReason(ER_CLEAN_REMOTE_CLOSE, "SSL client accepted no data for %" PRIu64 " ms", Util::bootMS() - lastProgress);
+              http.close();
+              break;
             }
+            Util::sleep(20);
           }
           http_buf.get().clear();
         }

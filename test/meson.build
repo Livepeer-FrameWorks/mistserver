@@ -1087,6 +1087,10 @@ if host_machine.system() != 'windows'
          depends: [exec_tgts.get('MistController'), exec_tgts.get('MistUtilCertbot'), exec_tgts.get('MistOutHTTPS'),
                    exec_tgts.get('MistOutHTTP')],
          suite: 'Controller', timeout: 120, is_parallel: false)
+    test('A TLS client that never speaks is dropped', find_program('python3'),
+         args: [files('https_handshake_deadline_integration.py'), meson.project_build_root()],
+         depends: [exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTPS'), exec_tgts.get('MistOutHTTP')],
+         suite: 'HTTP', timeout: 120, is_parallel: false)
   endif
   if exec_tgts.has_key('MistOutHTTPS')
     handoverprobe = executable('MistOutHandoverProbe',

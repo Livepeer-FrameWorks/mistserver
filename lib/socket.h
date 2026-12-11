@@ -60,6 +60,13 @@ namespace Socket{
   int setupTLSContext(mbedtls_ssl_context *ssl, mbedtls_ssl_config *config, mbedtls_ssl_export_keys_ext_t *keyCallback,
                       void *callbackContext);
 #endif
+  /// How long a peer has to complete a TLS handshake, in milliseconds.
+  const uint64_t tlsHandshakeTimeout = 10000;
+  /// Runs the TLS handshake of ssl over the socket in fd. It waits for the peer instead of spinning,
+  /// and gives up once timeoutMs passed or this process was told to stop, so that a peer that never
+  /// speaks TLS cannot hold the process. The socket keeps its blocking mode. Returns 0, an mbedtls
+  /// error, or MBEDTLS_ERR_SSL_TIMEOUT when the time ran out.
+  int tlsHandshake(mbedtls_ssl_context *ssl, mbedtls_net_context *fd, uint64_t timeoutMs = tlsHandshakeTimeout);
 #endif
 
   class Address {
