@@ -254,9 +254,22 @@ std::string Util::certbotTokenPath() {
   return getTmpFolder() + "certbot.token";
 }
 
+std::string Util::processTokenPath() {
+  return getTmpFolder() + "process.token";
+}
+
 std::string Util::readCertbotToken() {
-  // The folder is writable by everyone, so a link or another kind of file there is not the token.
-  const int fd = open(certbotTokenPath().c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  return readTokenFile(certbotTokenPath());
+}
+
+std::string Util::readProcessToken() {
+  return readTokenFile(processTokenPath());
+}
+
+std::string Util::readTokenFile(const std::string & path) {
+  // The folder is writable by everyone, so a link or another kind of file there is not the token,
+  // and opening it must not wait for a writer as a pipe would.
+  const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0) { return ""; }
   char buffer[65];
   ssize_t got = -1;
@@ -1077,7 +1090,16 @@ void Util::sendUDPApi(JSON::Value & cmd){
     FAIL_MSG("Could not open a socket to the local UDP API at %s", HTTP::logTarget(UDPAddr.getUrl()).c_str());
     return;
   }
-  uSock->SendNow(cmd.toString());
+  // The controller takes status updates and stream tags only with this token. It is read for every
+  // message because a restarted controller writes a new one while this process keeps running.
+  const std::string token = readProcessToken();
+  if (!token.size()) {
+    uSock->SendNow(cmd.toString());
+    return;
+  }
+  JSON::Value signedCmd = cmd;
+  signedCmd["process_token"] = token;
+  uSock->SendNow(signedCmd.toString());
 }
 
 /// Attempt to start a push for streamname to target.

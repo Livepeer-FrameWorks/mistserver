@@ -1064,6 +1064,15 @@ if host_machine.system() != 'windows'
          args: [files('controller_access_integration.py'), mode, exec_tgts.get('MistController')],
          suite: 'Controller', timeout: 90, is_parallel: false)
   endforeach
+  foreach name, mode : {
+    'The UDP API takes stream tags only from Mist\'s own processes': 'tokens',
+    'The UDP API does not open on a routed address without local trust': 'bind',
+  }
+    test(name, find_program('python3'),
+         args: [files('udp_api_process_token_integration.py'), mode, exec_tgts.get('MistController')],
+         depends: [exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
+         suite: 'API', timeout: 120, is_parallel: false)
+  endforeach
   test('The API WebSocket cannot create the first account', find_program('python3'),
        args: [files('controller_websocket_account_integration.py'), exec_tgts.get('MistController')],
        suite: 'Controller', timeout: 90, is_parallel: false)

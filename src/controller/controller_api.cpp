@@ -1036,41 +1036,52 @@ bool Controller::trustsLocalClients() {
 
 /// The token that MistUtilCertbot reads from Util::certbotTokenPath, or empty if there is none.
 static std::string certbotToken;
+/// The token that Mist's own processes read from Util::processTokenPath, or empty if there is none.
+static std::string processToken;
 
-/// Writes a new certbot token to a file that only the user this controller runs as can read, so
-/// that reading it proves to be that user or root: the same that may change the configuration file.
-void Controller::writeCertbotToken() {
-  const std::string path = Util::certbotTokenPath();
+/// Writes a new token to a file that only the user this controller runs as can read, so that
+/// reading it proves to be that user or root: the same that may change the configuration file.
+/// Returns the token, or an empty string if the file could not be written.
+static std::string writeTokenFile(const std::string & path, const char *withoutIt) {
   unlink(path.c_str());
   const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR);
   if (fd < 0) {
-    WARN_MSG("Could not create %s, so MistUtilCertbot cannot install certificates: %s", path.c_str(), strerror(errno));
-    return;
+    WARN_MSG("Could not create %s, so %s: %s", path.c_str(), withoutIt, strerror(errno));
+    return "";
   }
   const std::string token = Util::getRandomAlphanumeric(32);
   const bool written = write(fd, token.data(), token.size()) == (ssize_t)token.size();
   close(fd);
   if (!written) {
     unlink(path.c_str());
-    WARN_MSG("Could not write %s, so MistUtilCertbot cannot install certificates", path.c_str());
-    return;
+    WARN_MSG("Could not write %s, so %s", path.c_str(), withoutIt);
+    return "";
   }
-  certbotToken = token;
+  return token;
 }
 
-/// Removes the certbot token file, unless another controller has replaced it since.
-void Controller::removeCertbotToken() {
-  if (certbotToken.size() && Util::readCertbotToken() == certbotToken) { unlink(Util::certbotTokenPath().c_str()); }
-  certbotToken.clear();
+/// Removes the token file at path, unless another controller has replaced it since.
+static void removeTokenFile(const std::string & path, std::string & token) {
+  if (token.size() && Util::readTokenFile(path) == token) { unlink(path.c_str()); }
+  token.clear();
 }
 
-static bool certbotTokenMatches(const JSON::Value & offered) {
-  if (!certbotToken.size() || !offered.isString() || offered.asStringRef().size() != certbotToken.size()) {
-    return false;
-  }
+void Controller::writeUDPTokens() {
+  certbotToken = writeTokenFile(Util::certbotTokenPath(), "MistUtilCertbot cannot install certificates");
+  processToken = writeTokenFile(Util::processTokenPath(), "status updates and stream tags of Mist's processes are ignored");
+}
+
+void Controller::removeUDPTokens() {
+  removeTokenFile(Util::certbotTokenPath(), certbotToken);
+  removeTokenFile(Util::processTokenPath(), processToken);
+}
+
+/// Compares offered to token in a time that does not depend on where they differ.
+static bool tokenMatches(const std::string & token, const JSON::Value & offered) {
+  if (!token.size() || !offered.isString() || offered.asStringRef().size() != token.size()) { return false; }
   const std::string & given = offered.asStringRef();
   unsigned char difference = 0;
-  for (size_t i = 0; i < given.size(); ++i) { difference |= given[i] ^ certbotToken[i]; }
+  for (size_t i = 0; i < given.size(); ++i) { difference |= given[i] ^ token[i]; }
   return !difference;
 }
 
@@ -1127,10 +1138,13 @@ static bool certbotChangeOnly(const JSON::Value & request) {
   return true;
 }
 
-/// Handles a request received over the UDP API, which has no login. It takes the updates that
-/// Mist's own processes send, the questions MistUtilHealth asks and the certificate updates of
-/// MistUtilCertbot that carry its token, and ignores anything else.
+/// Handles a request received over the UDP API, which has no login. It takes the status updates
+/// and stream tags that Mist's own processes send with their token, the questions MistUtilHealth
+/// asks and the certificate updates of MistUtilCertbot that carry its token, and ignores anything
+/// else.
 void Controller::handleUDPCommands(JSON::Value & Request, JSON::Value & Response) {
+  const bool fromProcess = Request.isMember("process_token") && tokenMatches(processToken, Request["process_token"]);
+  Request.removeMember("process_token");
   if (Controller::trustsLocalClients()) {
     Request.removeMember("certbot_token");
     Response["authorize"]["local"] = true;
@@ -1140,7 +1154,7 @@ void Controller::handleUDPCommands(JSON::Value & Request, JSON::Value & Response
   }
   JSON::Value known;
   if (Request.isMember("certbot_token")) {
-    if (!certbotTokenMatches(Request["certbot_token"]) || !certbotChangeOnly(Request)) {
+    if (!tokenMatches(certbotToken, Request["certbot_token"]) || !certbotChangeOnly(Request)) {
       WARN_MSG("Ignoring a certificate update received over UDP: its token is not valid or it changes more");
       return;
     }
@@ -1148,11 +1162,24 @@ void Controller::handleUDPCommands(JSON::Value & Request, JSON::Value & Response
       if (Request.isMember(name)) { known[name] = Request[name]; }
     }
   }
+  bool refused = false;
   for (const char *name : {"trigger_stat", "push_status_update", "proc_status_update", "tag_sessid", "tag_stream",
-                           "untag_stream", "version", "load"}) {
+                           "untag_stream"}) {
+    if (!Request.isMember(name)) { continue; }
+    if (fromProcess) {
+      known[name] = Request[name];
+    } else {
+      refused = true;
+    }
+  }
+  if (refused) {
+    WARN_MSG("Ignoring status updates and stream tags received over UDP without the token of Mist's processes");
+  }
+  for (const char *name : {"version", "load"}) {
     if (Request.isMember(name)) { known[name] = Request[name]; }
   }
   if (known.isNull()) {
+    if (refused) { return; }
     WARN_MSG("Ignoring a command received over UDP that needs a login");
     return;
   }

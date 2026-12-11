@@ -36,6 +36,25 @@
 #include <sys/wait.h>
 #include <thread>
 
+/// Whether host names only loopback addresses of this host. An empty host means all interfaces.
+static bool loopbackOnly(const std::string & host) {
+  if (!host.size()) { return false; }
+  const std::deque<Socket::Address> addrs = Socket::getAddrs(host, 0);
+  if (!addrs.size()) { return false; }
+  for (const Socket::Address & addr : addrs) {
+    const sockaddr *sa = addr;
+    if (sa->sa_family == AF_INET) {
+      if (((const uint8_t *)&((const sockaddr_in *)sa)->sin_addr)[0] != 127) { return false; }
+      continue;
+    }
+    if (sa->sa_family != AF_INET6) { return false; }
+    const in6_addr & ip6 = ((const sockaddr_in6 *)sa)->sin6_addr;
+    if (IN6_IS_ADDR_LOOPBACK(&ip6)) { continue; }
+    if (!IN6_IS_ADDR_V4MAPPED(&ip6) || ip6.s6_addr[12] != 127) { return false; }
+  }
+  return true;
+}
+
 #ifndef COMPILED_USERNAME
 #define COMPILED_USERNAME ""
 #define COMPILED_PASSWORD ""
@@ -798,7 +817,7 @@ int main_loop(int argc, char **argv){
     if (!aConn->C) { delete aConn; }
   }, 0);
 
-  Controller::writeCertbotToken();
+  Controller::writeUDPTokens();
   // Set up UDP API socket
   Socket::UDPConnection uSock(true);
   Util::Procs::socketList.insert(uSock.getSock());
@@ -808,6 +827,17 @@ int main_loop(int argc, char **argv){
     Util::Procs::socketList.erase(uSock.getSock());
     HTTP::URL udpApiAddr("udp://localhost:4242");
     if (getenv("UDP_API")) { udpApiAddr = HTTP::URL(getenv("UDP_API")); }
+    // The UDP API is for programs on this host. Only an operator who trusts local clients may open it
+    // on an address that other hosts can reach.
+    if (!loopbackOnly(udpApiAddr.host) && !Controller::trustsLocalClients()) {
+      if (!warned) {
+        FAIL_MSG(
+          "Not opening the local UDP API on %s: that address is not loopback, which needs MIST_API_TRUST_LOCAL=1; "
+          "using localhost instead",
+          udpApiAddr.host.size() ? udpApiAddr.host.c_str() : "all interfaces");
+      }
+      udpApiAddr.host = "localhost";
+    }
     boundPort = uSock.bind(udpApiAddr.getPort(), udpApiAddr.host);
     if (!boundPort) {
       boundPort = uSock.bind(0, udpApiAddr.host);
@@ -849,9 +879,11 @@ int main_loop(int argc, char **argv){
     Controller::E.addSocket(uSock.getSock(), [&](void *) {
       while (uSock.Receive()) {
         JSON::Value Request(PARSEJSON, uSock.data, uSock.data.size());
-        if (Request.isMember("certbot_token")) {
+        if (Request.isMember("certbot_token") || Request.isMember("process_token")) {
           JSON::Value shown = Request;
-          shown["certbot_token"] = "(hidden)";
+          for (const char *name : {"certbot_token", "process_token"}) {
+            if (shown.isMember(name)) { shown[name] = "(hidden)"; }
+          }
           MEDIUM_MSG("UDP API: %s", shown.toString().c_str());
         } else {
           MEDIUM_MSG("UDP API: %.*s", (int)uSock.data.size(), (const char *)uSock.data);
@@ -920,7 +952,7 @@ int main_loop(int argc, char **argv){
     Controller::prepareActiveConnectorsForShutdown();
   }
 
-  Controller::removeCertbotToken();
+  Controller::removeUDPTokens();
   // write config
   Controller::writeConfigToDisk(true);
   // stop all child processes

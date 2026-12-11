@@ -66,7 +66,9 @@ namespace Controller{
   void handleAPICommands(JSON::Value &Request, JSON::Value &Response);
   void handleUDPCommands(JSON::Value & Request, JSON::Value & Response);
   bool trustsLocalClients();
-  void writeCertbotToken();
-  void removeCertbotToken();
+  /// Writes the tokens of MistUtilCertbot and of Mist's own processes for the UDP API.
+  void writeUDPTokens();
+  /// Removes the token files that writeUDPTokens wrote, unless another controller replaced them.
+  void removeUDPTokens();
   void handleWebSocket(APIConn *aConn);
 }// namespace Controller

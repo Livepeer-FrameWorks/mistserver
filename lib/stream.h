@@ -29,6 +29,13 @@ namespace Util{
   std::string certbotTokenPath();
   /// The token in certbotTokenPath, or an empty string if it cannot be read or is malformed.
   std::string readCertbotToken();
+  /// The file in which the controller keeps the token that Mist's own processes send with status
+  /// updates and stream tags over the UDP API. Only the controller's user (and root) can read it.
+  std::string processTokenPath();
+  /// The token in processTokenPath, or an empty string if it cannot be read or is malformed.
+  std::string readProcessToken();
+  /// The alphanumeric token in the regular file at path, or an empty string if there is none.
+  std::string readTokenFile(const std::string & path);
   void sanitizeName(std::string &streamname);
   bool streamAlive(std::string &streamname);
   bool streamPullAlive(const std::string & streamname);
@@ -53,6 +60,7 @@ namespace Util{
   void optionsToArguments(const JSON::Value conf, const JSON::Value & capa, std::deque<std::string> & args,
                           const std::map<std::string, std::string> & overrides = {});
   std::unique_ptr<Socket::UDPConnection> openUDPApiSocket(const HTTP::URL & udpApi);
+  /// Sends cmd to the controller's UDP API, with the token of processTokenPath when it can be read.
   void sendUDPApi(JSON::Value & cmd);
   const IPC::sharedPage & streamStatePage(const std::string & streamname);
   uint8_t getStreamStatus(const std::string &streamname);
