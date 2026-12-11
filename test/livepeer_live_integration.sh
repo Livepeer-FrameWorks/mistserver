@@ -38,6 +38,10 @@
 #                 budget (segment duration plus one second); the process skips
 #                 that segment and keeps running, and the rendition continues
 #                 with the next segments.
+#   slow-upload   the upload of segment 3 takes 2 s (as on a slow edge uplink) and the gateway,
+#                 which times the segment's budget from the end of the upload, has no result
+#                 when it answers the first upload 503; the process re-posts the segment
+#                 within that budget and gets its result instead of skipping it.
 #   gateway-down  the gateway has no result for any segment; the process skips
 #                 segments until five consecutive ones missed their budget, then
 #                 exits unrecoverably so the stream falls back.
@@ -97,7 +101,7 @@ fi
 mode=${MIST_LIVEPEER_LIVE_MODE:-backpressure}
 case "$mode" in
   backpressure | stop-stall | restart | kill-resume | stall-kill | resolution | live-end | live-end-resume | republish | \
-    late-segment | gateway-down | session-setup | session-setup-no-warmup) ;;
+    late-segment | slow-upload | gateway-down | session-setup | session-setup-no-warmup) ;;
   srt-first-segment)
     if [ ! -x "${MIST_LIVEPEER_TSSRT:-}" ]; then
       echo "MIST_LIVEPEER_TSSRT does not name the MistOutTSSRT connector" >&2
@@ -196,11 +200,14 @@ broadcaster_port=$((api_port + 2))
 srt_port=$((api_port + 3))
 session_setup_ms=
 refuse_warmup=
+slow_upload_ms=
 case "$mode" in
   session-setup) session_setup_ms=2500 ;;
   session-setup-no-warmup) session_setup_ms=3500 refuse_warmup=1 ;;
+  slow-upload) slow_upload_ms=2000 ;;
 esac
 LIVEPEER_STUB_SESSION_SETUP_MS="$session_setup_ms" LIVEPEER_STUB_REFUSE_WARMUP="$refuse_warmup" \
+  LIVEPEER_STUB_SLOW_UPLOAD_MS="$slow_upload_ms" \
   LIVEPEER_STUB_HOLD_FILE="$hold_file" LIVEPEER_STUB_NO_RESULT_FILE="$no_result_file" LIVEPEER_STUB_ALT_FLAG="$alt_flag" LIVEPEER_STUB_ALT_FILE="$alt_segment" \
   "$broadcaster_stub" "$broadcaster_port" >"$work/broadcaster.log" 2>&1 &
 stub_pid=$!
@@ -223,7 +230,7 @@ if [ "$mode" = stop-sessions ]; then resume_setting=',"resume":1,"inputtimeout":
 # A long configured budget keeps the stall cases from giving segments up; the late-segment cases
 # use the live default, the segment duration plus one second.
 deadline_setting=',"deadline_ms":120000'
-case "$mode" in late-segment | gateway-down | session-setup | session-setup-no-warmup) deadline_setting= ;; esac
+case "$mode" in late-segment | slow-upload | gateway-down | session-setup | session-setup-no-warmup) deadline_setting= ;; esac
 triggers="{\"LIVE_TRACK_LIST\":[{\"handler\":\"$handler\",\"sync\":false,\"streams\":[\"$stream\"]}]}"
 resolves="$work/resolves"
 : >"$resolves"
@@ -262,10 +269,14 @@ start_publisher() {
     publisher_pid=$!
     return
   fi
+  # The slow upload needs segments of a few MB, more than the sockets between process and stub
+  # hold, so that the upload waits for the stub to read it.
+  set -- -preset ultrafast
+  if [ "$mode" = slow-upload ]; then set -- -vf noise=alls=60:allf=t -preset ultrafast -qp 18; fi
   "$ffmpeg" -hide_banner -loglevel error -re \
     -f lavfi -i "testsrc2=size=320x180:rate=25:duration=400" \
     -f lavfi -i "sine=frequency=997:sample_rate=48000:duration=400" \
-    -c:v libx264 -pix_fmt yuv420p -preset ultrafast -g 50 -keyint_min 50 -bf 0 \
+    -c:v libx264 -pix_fmt yuv420p "$@" -g 50 -keyint_min 50 -bf 0 \
     -c:a aac -b:a 96k -f flv "rtmp://127.0.0.1:$rtmp_port/live/$stream" \
     >>"$work/publisher.log" 2>&1 &
   publisher_pid=$!
@@ -547,6 +558,29 @@ case "$mode" in
     fi
     skipped=$(grep -cE 'Skipping seg [0-9]+: no result within its' "$work/controller.log" || true)
     echo "late-segment: PID $pid skipped $skipped late segment(s) and kept transcoding"
+    ;;
+  slow-upload)
+    wait_for 60 "the slow upload of segment 3" logged "$work/broadcaster.log" '^slowupload 3 '
+    took=$(grep '^slowupload 3 ' "$work/broadcaster.log" | cut -d' ' -f3)
+    if [ "$took" -lt 1500 ]; then
+      echo "the upload of segment 3 took $took ms; the stub could not slow it down, so this proves nothing" >&2
+      exit 1
+    fi
+    segment3_done() {
+      logged "$work/broadcaster.log" '^responded 3$' || logged "$work/controller.log" 'Skipping seg 3: no result within its'
+    }
+    wait_for 15 "segment 3 to be given up or transcoded" segment3_done
+    if grep -qE 'Skipping seg 3: no result within its' "$work/controller.log"; then
+      echo "segment 3 was skipped although the gateway's budget, which starts after its $took ms upload, had not ended" >&2
+      exit 1
+    fi
+    if ! grep -q '^lateresult 3$' "$work/broadcaster.log" || ! grep -q '^responded 3$' "$work/broadcaster.log"; then
+      echo "segment 3 was not re-posted within the gateway's budget after its $took ms upload" >&2
+      exit 1
+    fi
+    grep -E '^(deadline|slowupload|noresult|lateresult|responded) 3( |$)' "$work/broadcaster.log"
+    grep -E 'seg 3[: ]' "$work/controller.log" || true
+    echo "slow-upload: segment 3 took $took ms to upload and was re-posted and transcoded within its budget"
     ;;
   gateway-down)
     pid=$(livepeer_pid)

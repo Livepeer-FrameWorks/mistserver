@@ -76,6 +76,18 @@ namespace {
   // With LIVEPEER_STUB_REFUSE_WARMUP=1 warm-ups are answered 400 and start nothing, as by a
   // gateway without the session warm-up endpoint.
   bool refuseWarmup = false;
+  // With LIVEPEER_STUB_SLOW_UPLOAD_MS set, the stub takes that long to read the body of the first
+  // upload of segment LIVEPEER_STUB_SLOW_UPLOAD_SEGMENT (default 3), with a small receive buffer
+  // so that the upload itself takes that long ("slowupload" in the log). Like the gateway, it
+  // times that segment's budget from the moment the whole body was read: the first upload is
+  // answered 503 500 ms before the budget ends, an upload of the segment that arrives while the
+  // budget lasts is answered with the result ("lateresult" in the log), and one that arrives later
+  // with 503 again.
+  uint64_t slowUploadMs = 0;
+  uint64_t slowUploadSegment = 3;
+  std::mutex slowUploadMutex;
+  bool slowUploadStarted = false;
+  uint64_t slowUploadBudgetEndMs = 0;
   std::mutex sessionMutex;
   bool sessionStarted = false;
   uint64_t sessionReadyMs = 0;
@@ -185,6 +197,14 @@ namespace {
     }
     const size_t bodySize = contentLength(request.substr(0, headerEnd + 4));
     const size_t bodyStart = headerEnd + 4;
+    bool slowUpload = false;
+    if (slowUploadMs && request.find(".ts ") < request.find("\r\n") && segmentNumber(request) == slowUploadSegment) {
+      std::lock_guard<std::mutex> guard(slowUploadMutex);
+      slowUpload = !slowUploadStarted;
+      slowUploadStarted = true;
+    }
+    const uint64_t uploadStartMs = monotonicMs();
+    if (slowUpload) { usleep((useconds_t)(slowUploadMs * 1000)); }
     while (request.size() - bodyStart < bodySize) {
       const ssize_t received = recv(fd, buffer, sizeof(buffer), 0);
       if (received <= 0) {
@@ -226,6 +246,53 @@ namespace {
     }
 
     const uint64_t segment = segmentNumber(request);
+    if (slowUploadMs && segment == slowUploadSegment) {
+      const uint64_t now = monotonicMs();
+      const size_t field = lowerHeaders.find("\"deadlinems\":");
+      const uint64_t deadline = field == std::string::npos ? 3000 : strtoull(lowerHeaders.c_str() + field + 13, 0, 10);
+      if (slowUpload) {
+        {
+          std::lock_guard<std::mutex> guard(slowUploadMutex);
+          slowUploadBudgetEndMs = now + deadline;
+        }
+        {
+          std::lock_guard<std::mutex> logGuard(logMutex);
+          fprintf(stdout, "slowupload %llu %llu\n", (unsigned long long)segment, (unsigned long long)(now - uploadStartMs));
+          fflush(stdout);
+        }
+        sleepUntilMs(now + (deadline > 500 ? deadline - 500 : 0));
+        const std::string response =
+          "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        sendAll(fd, response.data(), response.size());
+        close(fd);
+        std::lock_guard<std::mutex> logGuard(logMutex);
+        fprintf(stdout, "noresult %llu\n", (unsigned long long)segment);
+        fflush(stdout);
+        return;
+      }
+      uint64_t budgetEnd;
+      {
+        std::lock_guard<std::mutex> guard(slowUploadMutex);
+        budgetEnd = slowUploadBudgetEndMs;
+      }
+      // A re-POST joins the segment's work if it arrives while the budget lasts; after that the
+      // gateway has given the segment up.
+      if (budgetEnd && uploadStartMs >= budgetEnd) {
+        const std::string response =
+          "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        sendAll(fd, response.data(), response.size());
+        close(fd);
+        std::lock_guard<std::mutex> logGuard(logMutex);
+        fprintf(stdout, "noresult %llu\n", (unsigned long long)segment);
+        fflush(stdout);
+        return;
+      }
+      if (budgetEnd) {
+        std::lock_guard<std::mutex> logGuard(logMutex);
+        fprintf(stdout, "lateresult %llu\n", (unsigned long long)segment);
+        fflush(stdout);
+      }
+    }
     if (uploadFile) {
       const int upload = open(uploadFile, O_CREAT | O_EXCL | O_WRONLY, 0600);
       if (upload >= 0) {
@@ -397,6 +464,10 @@ int main(int argc, char **argv) {
   if (sessionWorkEnv && *sessionWorkEnv) { sessionWorkMs = strtoull(sessionWorkEnv, 0, 10); }
   const char *responseDelayEnv = getenv("LIVEPEER_STUB_RESPONSE_DELAY_MS");
   if (responseDelayEnv && *responseDelayEnv) { responseDelayMs = strtoull(responseDelayEnv, 0, 10); }
+  const char *slowUploadEnv = getenv("LIVEPEER_STUB_SLOW_UPLOAD_MS");
+  if (slowUploadEnv && *slowUploadEnv) { slowUploadMs = strtoull(slowUploadEnv, 0, 10); }
+  const char *slowSegmentEnv = getenv("LIVEPEER_STUB_SLOW_UPLOAD_SEGMENT");
+  if (slowSegmentEnv && *slowSegmentEnv) { slowUploadSegment = strtoull(slowSegmentEnv, 0, 10); }
   const char *refuseWarmupEnv = getenv("LIVEPEER_STUB_REFUSE_WARMUP");
   refuseWarmup = refuseWarmupEnv && !strcmp(refuseWarmupEnv, "1");
   const char *altFileEnv = getenv("LIVEPEER_STUB_ALT_FILE");
@@ -421,6 +492,11 @@ int main(int argc, char **argv) {
   }
   int enabled = 1;
   setsockopt(serverFd, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled));
+  if (slowUploadMs) {
+    // Accepted connections inherit it: a body that the stub does not read yet stays with the sender.
+    int receiveBuffer = 4096;
+    setsockopt(serverFd, SOL_SOCKET, SO_RCVBUF, &receiveBuffer, sizeof(receiveBuffer));
+  }
   sockaddr_in address;
   memset(&address, 0, sizeof(address));
   address.sin_family = AF_INET;

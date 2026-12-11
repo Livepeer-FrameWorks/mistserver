@@ -153,9 +153,17 @@ int main() {
   assert(!Mist::livepeerFatalUploadStatus(503));
   assert(!Mist::livepeerFatalUploadStatus(422));
   assert(!Mist::livepeerFatalUploadStatus(500));
-  assert(!Mist::livepeerSegmentBudgetSpent(2999, 3000));
-  assert(Mist::livepeerSegmentBudgetSpent(3000, 3000));
-  assert(Mist::livepeerSegmentBudgetSpent(3600, 3000));
+  // The budget counts from the end of the first upload's body, as the gateway's does; an upload
+  // that took 2 s leaves the whole budget after it, up to twice the budget from the first send.
+  assert(!Mist::livepeerSegmentBudgetSpent(2999, 0, 0, 3000));
+  assert(Mist::livepeerSegmentBudgetSpent(3000, 0, 0, 3000));
+  assert(Mist::livepeerSegmentBudgetSpent(3600, 0, 0, 3000));
+  assert(!Mist::livepeerSegmentBudgetSpent(4999, 0, 2000, 3000));
+  assert(Mist::livepeerSegmentBudgetSpent(5000, 0, 2000, 3000));
+  assert(!Mist::livepeerSegmentBudgetSpent(5999, 0, 4000, 3000));
+  assert(Mist::livepeerSegmentBudgetSpent(6000, 0, 4000, 3000));
+  assert(!Mist::livepeerSegmentBudgetSpent(12999, 10000, 0, 3000));
+  assert(Mist::livepeerSegmentBudgetSpent(13000, 10000, 0, 3000));
   // Until as many consecutive budgets were missed as segments may be
   // rejected, a live segment that missed its budget is skipped and a VOD or
   // processing segment is sent again; then every job falls back.

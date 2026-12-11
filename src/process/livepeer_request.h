@@ -148,9 +148,16 @@ namespace Mist {
   static const uint32_t LIVEPEER_DOWNLOADER_RETRY_COUNT = 1;
 
   /// A 503 means the gateway had no result for the segment yet; its work goes
-  /// on until the deadline and a re-POST of the same segment joins it.
-  inline bool livepeerSegmentBudgetSpent(uint64_t elapsedMs, uint64_t deadlineMs) {
-    return elapsedMs >= deadlineMs;
+  /// on until the deadline and a re-POST of the same segment joins it. The
+  /// gateway's deadline starts once it has read the whole upload, so the
+  /// budget counts from bodySentMs, when the first upload's body was written;
+  /// a slow upload does not use it up. The upload itself may take as long as
+  /// the budget again: past twice the budget from firstSendMs the segment is
+  /// spent however late its body arrived, so it cannot hold up live segments.
+  /// Without a written body (bodySentMs 0) the budget counts from firstSendMs.
+  inline bool livepeerSegmentBudgetSpent(uint64_t nowMs, uint64_t firstSendMs, uint64_t bodySentMs, uint64_t deadlineMs) {
+    if (nowMs - firstSendMs >= 2 * deadlineMs) { return true; }
+    return nowMs - (bodySentMs ? bodySentMs : firstSendMs) >= deadlineMs;
   }
 
   enum class LivepeerBudgetMissStep { SkipSegment, ResendSegment, Fallback };

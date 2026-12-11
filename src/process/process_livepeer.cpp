@@ -952,6 +952,9 @@ void uploadThread(size_t myNum){
     std::string segAddr;
     std::set<std::string> failedHere;
     uint64_t segFirstSendMs = 0;
+    // When the first upload of this segment finished writing its body: the gateway's budget for
+    // the segment starts about then (see livepeerSegmentBudgetSpent).
+    uint64_t segBodySentMs = 0;
     do{
       HTTP::URL target;
       bool startsSession = false;
@@ -993,6 +996,7 @@ void uploadThread(size_t myNum){
       statActiveUploads.fetch_add(1, std::memory_order_relaxed);
       bool postOk = upper.post(target, mySeg.data, mySeg.data.size());
       statActiveUploads.fetch_sub(1, std::memory_order_relaxed);
+      if (!segBodySentMs && upper.requestWasSent()) { segBodySentMs = upper.bodySentAt(); }
       if (postOk) {
         uplTime = Util::getMicros(uplTime);
         statTotalExternalUs.fetch_add(uplTime, std::memory_order_relaxed);
@@ -1113,12 +1117,13 @@ void uploadThread(size_t myNum){
           // Once the segment's whole budget is spent it is given up or, for
           // a VOD job, sent again with a new budget.
           ++statFailN200;
-          uint64_t elapsedMs = Util::bootMS() - segFirstSendMs;
+          const uint64_t nowMs = Util::bootMS();
+          uint64_t elapsedMs = nowMs - (segBodySentMs ? segBodySentMs : segFirstSendMs);
           WARN_MSG("No result for seg %s from %s after %.2f ms (%" PRIu64 " of %" PRIu64 " ms budget used): %" PRIu32 " %s",
                    JSON::Value(mySeg.keyNo).asString().c_str(), HTTP::logTarget(target.getUrl()).c_str(),
                    uplTime / 1000.0, elapsedMs,
                    deadlineMs, upper.getStatusCode(), upper.getStatusText().c_str());
-          if (Mist::livepeerSegmentBudgetSpent(elapsedMs, deadlineMs)) {
+          if (Mist::livepeerSegmentBudgetSpent(nowMs, segFirstSendMs, segBodySentMs, deadlineMs)) {
             uint32_t misses = consecutiveBudgetMisses.fetch_add(1, std::memory_order_relaxed) + 1;
             Mist::LivepeerBudgetMissStep missStep = Mist::livepeerBudgetMissStep(Mist::opt, Util::streamName, misses);
             if (missStep == Mist::LivepeerBudgetMissStep::Fallback) {
@@ -1140,6 +1145,7 @@ void uploadThread(size_t myNum){
               WARN_MSG("Re-sending seg %s with a new %" PRIu64 " ms budget (%" PRIu32 " consecutive misses)",
                        JSON::Value(mySeg.keyNo).asString().c_str(), deadlineMs, misses);
               segFirstSendMs = 0;
+              segBodySentMs = 0;
               continue;
             }
             WARN_MSG("Skipping seg %s: no result within its %" PRIu64 " ms budget (%" PRIu32 " consecutive)",

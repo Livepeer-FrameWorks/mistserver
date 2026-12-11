@@ -533,6 +533,9 @@ if ffmpeg_program.found() and ffprobe_program.found()
     test('A live Livepeer segment that misses its budget is skipped without stopping the process', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'late-segment'},
          suite: 'Processing', timeout: 150, is_parallel: false)
+    test('A live Livepeer segment with a slow upload is re-posted within the budget that starts after it', livepeerlivetest,
+         args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'slow-upload'},
+         suite: 'Processing', timeout: 150, is_parallel: false)
     test('A live Livepeer process falls back after consecutive segments miss their budget', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'gateway-down'},
          suite: 'Processing', timeout: 150, is_parallel: false)

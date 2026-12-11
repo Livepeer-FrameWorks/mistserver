@@ -263,6 +263,7 @@ namespace HTTP{
     optionalResource = false;
     followSourceRules = true;
     reqSent = false;
+    bodySentMs = 0;
     ssl = false;
     proxied = false;
     sPtr = 0;
@@ -779,6 +780,7 @@ namespace HTTP{
                         bool sync, uint8_t maxRecursiveDepth){
     if (!canRequest(link)){return false;}
     reqSent = false;
+    bodySentMs = 0;
     size_t loop = 0;
     while (++loop <= retryCount){// loop while we are unsuccessful
       reqSent = false;
@@ -821,6 +823,7 @@ namespace HTTP{
       // (the endpoint accepted the upload), which callers treat differently from
       // a send/connect failure.
       reqSent = true;
+      bodySentMs = Util::bootMS();
       uint64_t postrequest = Util::getMicros();
       uint64_t preresponse = 0;
       // Not synced? Ignore the response and immediately return true.

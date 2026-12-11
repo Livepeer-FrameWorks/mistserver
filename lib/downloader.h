@@ -89,6 +89,9 @@ namespace HTTP{
     /// elsewhere) from a response-phase timeout, where a re-send should go to the
     /// same endpoint so an idempotent server can join the in-flight work.
     bool requestWasSent() const { return reqSent; }
+    /// Util::bootMS() at which the most recent post() finished writing its request body, or 0 if
+    /// it did not. A server that times its work from the whole request starts its clock about then.
+    uint64_t bodySentAt() const { return bodySentMs; }
     uint32_t retryCount, dataTimeout;
     /// True while the requested resource may legitimately not exist (an optional sidecar such as a
     /// .dtsh header): failing to retrieve it is then logged as a detail, not as a failure.
@@ -104,6 +107,7 @@ namespace HTTP{
   private:
     bool isComplete;
     bool reqSent; ///< True once post() has fully sent its request body; see requestWasSent().
+    uint64_t bodySentMs; ///< See bodySentAt().
     std::map<std::string, std::string> extraHeaders; ///< Holds extra headers to sent with request
     std::string connectedHost;                       ///< Currently connected host name
     uint32_t connectedPort;                          ///< Currently connected port number
