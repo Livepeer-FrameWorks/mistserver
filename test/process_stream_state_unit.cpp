@@ -95,10 +95,21 @@ int main() {
     return fail("processing statistics must round-trip through the shared stream-state layout");
   }
 
-  std::array<char, STRMSTATE_PAGE_LEN - 1> oldPage;
+  std::array<char, STRMSTATE_MEDIA_GAPS_OFFSET - 1> oldPage;
   oldPage.fill(0);
   if (written.writeStatistics(oldPage.data(), oldPage.size()) || read.read(oldPage.data(), oldPage.size())) {
     return fail("readers and writers must reject stream-state pages without the complete diagnostics block");
+  }
+  // A page of a running stream made before the runs of lost frames followed the diagnostics.
+  std::array<char, STRMSTATE_MEDIA_GAPS_OFFSET> diagnosticsPage;
+  diagnosticsPage.fill(0);
+  if (!written.writeStatistics(diagnosticsPage.data(), diagnosticsPage.size()) ||
+      !read.read(diagnosticsPage.data(), diagnosticsPage.size()) || read.ticks != written.ticks) {
+    return fail("a page that ends with the diagnostics block must still carry them");
+  }
+  if (Mist::MediaGaps::record(diagnosticsPage.data(), diagnosticsPage.size(), 0, 0) ||
+      Mist::MediaGaps::newest(diagnosticsPage.data(), diagnosticsPage.size())) {
+    return fail("a page without room for the runs of lost frames must not get them");
   }
   return 0;
 }

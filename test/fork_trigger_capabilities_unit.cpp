@@ -64,7 +64,10 @@ int main() {
       Triggers::actionFromString(triggers["PROCESS_REPLACE"]["actions"][0u].asStringRef()) != Triggers::ACT_VALUE) {
     return fail("PROCESS_REPLACE does not publish its replacement contract");
   }
-  if (!hasLine(triggers["RECORDING_END"], "recorded track and processing speed summary (JSON object, optional)")) {
+  if (!hasLine(triggers["RECORDING_END"],
+               "recorded track, processing speed and lost frame summary (JSON object, optional; \"gap\" holds "
+               "\"frames\", \"missing_ms\" and \"ranges\" of \"firstms\", \"lastms\" and \"frames\" when the live "
+               "stream lost frames within the recorded time)")) {
     return fail("RECORDING_END does not publish its structured diagnostics tail");
   }
   if (!expectEvent(triggers, "RECORDING_SEGMENT", "ignored") ||

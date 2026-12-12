@@ -1540,6 +1540,7 @@ iolivepageflip_test = executable('iolivepageflip_test', ['io_live_page_flip_unit
 test('Live page flips read the meta being buffered into', iolivepageflip_test, suite: 'DTSC')
 test('Live subtitles start without producer key flags', iolivepageflip_test, args: ['subtitle'], suite: 'DTSC')
 test('The index only lists live frames that fit on their page', iolivepageflip_test, args: ['full'], suite: 'DTSC')
+test('Live frames that are not stored count as lost', iolivepageflip_test, args: ['lost'], suite: 'DTSC')
 test('Reserved live pages fit the 32-bit sizes in the page list', iolivepageflip_test, args: ['reserve'], suite: 'DTSC')
 test('Live tracks with oversized data pages leave shared memory for other tracks', iolivepageflip_test, args: ['growth'], suite: 'DTSC')
 if host_machine.system() == 'linux'
@@ -2545,7 +2546,7 @@ if host_machine.system() != 'windows' and ffmpeg_program.found()
        depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutRTMP'], exec_tgts['MistInBuffer'],
                  exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
        suite: 'Controller', timeout: 120, is_parallel: false)
-  test('A plain live recording of a stream that misses a frame fails', find_program('python3'),
+  test('A plain live recording of a stream that lost frames finishes and reports them', find_program('python3'),
        args: [files('live_recording_refused_frame_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistInMP4'], exec_tgts['MistOutEBML'],
                  exec_tgts['MistInBuffer'], exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],

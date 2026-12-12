@@ -4,7 +4,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <algorithm>
 #include <cstring>
+#include <map>
 #include <vector>
 
 namespace Mist {
@@ -70,7 +72,7 @@ namespace Mist {
       /// Writes what fits on the page; false when the page is too short to hold any of it. The
       /// buffer only adds the tracks of readers that fit as a whole and that pack.
       bool write(char *page, size_t length) const {
-        if (!page || length < STRMSTATE_PAGE_LEN) { return false; }
+        if (!page || length < STRMSTATE_MEDIA_GAPS_OFFSET) { return false; }
         for (size_t i = 0; i < STRMSTATE_PROCESS_FEED_HOLDS_COUNT; ++i) {
           uint64_t entry = 0;
           if (i < tracks.size() && !pack(tracks[i], entry)) { entry = 0; }
@@ -84,7 +86,7 @@ namespace Mist {
       bool read(const char *page, size_t length) {
         thresholdMs = 0;
         tracks.clear();
-        if (!page || length < STRMSTATE_PAGE_LEN) { return false; }
+        if (!page || length < STRMSTATE_MEDIA_GAPS_OFFSET) { return false; }
         memcpy(&thresholdMs, page + STRMSTATE_PROCESS_FEED_HOLD_MS_OFFSET, sizeof(thresholdMs));
         for (size_t i = 0; i < STRMSTATE_PROCESS_FEED_HOLDS_COUNT; ++i) {
           uint64_t entry;
@@ -123,7 +125,6 @@ namespace Mist {
       bool sourceEof = false;
       bool processProducersFinished = false;
       uint8_t frameRefused = FRAME_REFUSED_NONE; ///< why a frame is missing from the stream
-      uint32_t frameRefusedSec = 0; ///< media second of the newest refused frame, plus one; 0 if none
       uint32_t ticks = 0;
       uint32_t speedMin = 0;
       uint32_t speedMax = 0;
@@ -165,11 +166,10 @@ namespace Mist {
       }
 
       bool read(const char *page, size_t length) {
-        if (!page || length < STRMSTATE_PAGE_LEN) { return false; }
+        if (!page || length < STRMSTATE_MEDIA_GAPS_OFFSET) { return false; }
         sourceEof = page[STRMSTATE_PROCESS_SOURCE_EOF_OFFSET];
         processProducersFinished = page[STRMSTATE_PROCESS_PRODUCERS_FINISHED_OFFSET];
         frameRefused = page[STRMSTATE_FRAME_REFUSED_OFFSET];
-        copyFrom(page, STRMSTATE_FRAME_REFUSED_SEC_OFFSET, frameRefusedSec);
         copyFrom(page, STRMSTATE_SPEED_TICKS_OFFSET, ticks);
         copyFrom(page, STRMSTATE_SPEED_MIN_OFFSET, speedMin);
         copyFrom(page, STRMSTATE_SPEED_MAX_OFFSET, speedMax);
@@ -191,7 +191,7 @@ namespace Mist {
       }
 
       bool writeStatistics(char *page, size_t length) const {
-        if (!page || length < STRMSTATE_PAGE_LEN) { return false; }
+        if (!page || length < STRMSTATE_MEDIA_GAPS_OFFSET) { return false; }
         copyTo(page, STRMSTATE_SPEED_TICKS_OFFSET, ticks);
         copyTo(page, STRMSTATE_SPEED_MIN_OFFSET, speedMin);
         copyTo(page, STRMSTATE_SPEED_MAX_OFFSET, speedMax);
@@ -218,6 +218,124 @@ namespace Mist {
       }
       template<typename T> static void copyTo(char *page, size_t offset, const T & value) {
         memcpy(page + offset, &value, sizeof(T));
+      }
+  };
+
+  /// A run of frames a live stream lost: frames its writer refused or dropped instead of storing.
+  struct MediaGap {
+      uint32_t seq = 0; ///< numbers the runs of a stream from 1
+      uint32_t frames = 0;
+      uint64_t firstMs = 0; ///< the frame before the first lost one on its track, or that lost frame
+      uint64_t lastMs = 0; ///< the last lost frame
+  };
+
+  /// The runs of lost frames of a live stream on its state page, in a ring of the newest
+  /// STRMSTATE_MEDIA_GAPS_COUNT. Its writer adds every lost frame; a recording reads them to report
+  /// what is missing from the time it recorded.
+  struct MediaGaps {
+      /// A lost frame this close to the newest run, in milliseconds, extends it.
+      static const uint64_t mergeMs = 1000;
+
+      /// Adds a frame lost at ms to the page. fromMs is where the hole starts: the frame stored
+      /// before it on its track, or ms itself.
+      static bool record(char *page, size_t length, uint64_t fromMs, uint64_t ms) {
+        if (!page || length < STRMSTATE_PAGE_LEN) { return false; }
+        if (fromMs > ms) { fromMs = ms; }
+        const uint32_t newestSeq = newest(page, length);
+        MediaGap gap;
+        if (newestSeq && entry(page, length, newestSeq, gap) && ms + mergeMs >= gap.firstMs && ms <= gap.lastMs + mergeMs) {
+          gap.firstMs = std::min(gap.firstMs, fromMs);
+          gap.lastMs = std::max(gap.lastMs, ms);
+          ++gap.frames;
+          write(page, gap);
+          return true;
+        }
+        gap.seq = newestSeq + 1;
+        gap.frames = 1;
+        gap.firstMs = fromMs;
+        gap.lastMs = ms;
+        write(page, gap);
+        memcpy(page + STRMSTATE_MEDIA_GAPS_OFFSET, &gap.seq, sizeof(gap.seq));
+        return true;
+      }
+
+      /// The number of the newest run, 0 if the stream lost no frame.
+      static uint32_t newest(const char *page, size_t length) {
+        if (!page || length < STRMSTATE_PAGE_LEN) { return 0; }
+        uint32_t seq;
+        memcpy(&seq, page + STRMSTATE_MEDIA_GAPS_OFFSET, sizeof(seq));
+        return seq;
+      }
+
+      /// Reads run seq; false once the ring no longer holds it.
+      static bool entry(const char *page, size_t length, uint32_t seq, MediaGap & gap) {
+        if (!page || length < STRMSTATE_PAGE_LEN || !seq) { return false; }
+        const char *at = slot(page, seq);
+        memcpy(&gap.seq, at, 4);
+        memcpy(&gap.frames, at + 4, 4);
+        memcpy(&gap.firstMs, at + 8, 8);
+        memcpy(&gap.lastMs, at + 16, 8);
+        return gap.seq == seq;
+      }
+
+    private:
+      static const char *slot(const char *page, uint32_t seq) {
+        return page + STRMSTATE_MEDIA_GAPS_OFFSET + 8 + STRMSTATE_MEDIA_GAP_LEN * ((seq - 1) % STRMSTATE_MEDIA_GAPS_COUNT);
+      }
+      static void write(char *page, const MediaGap & gap) {
+        char *at = page + (slot(page, gap.seq) - page);
+        memcpy(at + 4, &gap.frames, 4);
+        memcpy(at + 8, &gap.firstMs, 8);
+        memcpy(at + 16, &gap.lastMs, 8);
+        memcpy(at, &gap.seq, 4);
+      }
+  };
+
+  /// What a recording learned of the lost frames of its stream. It collects the runs from the
+  /// state page while it records, as the ring only holds the newest, and at its end reports those
+  /// within the time it recorded.
+  struct RecordingGaps {
+      std::map<uint32_t, MediaGap> runs;
+      uint32_t seen = 0; ///< the newest run read so far, which may still grow
+      bool incomplete = false; ///< runs left the ring before they were read
+
+      void collect(const char *page, size_t length) {
+        const uint32_t newestSeq = MediaGaps::newest(page, length);
+        if (!newestSeq) { return; }
+        // A restarted writer numbers its runs from 1 again.
+        if (newestSeq < seen) { seen = 0; }
+        uint32_t from = seen ? seen : 1;
+        if (newestSeq - from >= STRMSTATE_MEDIA_GAPS_COUNT) {
+          if (seen) { incomplete = true; }
+          from = newestSeq - STRMSTATE_MEDIA_GAPS_COUNT + 1;
+        }
+        for (uint32_t seq = from; seq <= newestSeq; ++seq) {
+          MediaGap gap;
+          if (MediaGaps::entry(page, length, seq, gap)) { runs[seq] = gap; }
+        }
+        seen = newestSeq;
+      }
+
+      /// The runs that overlap fromMs to toMs, cut to that time, with their frames and the
+      /// milliseconds they span.
+      struct Totals {
+          uint64_t frames = 0;
+          uint64_t missingMs = 0;
+          std::vector<MediaGap> ranges;
+      };
+      Totals within(uint64_t fromMs, uint64_t toMs) const {
+        Totals totals;
+        for (const auto & it : runs) {
+          const MediaGap & run = it.second;
+          if (run.lastMs < fromMs || run.firstMs > toMs) { continue; }
+          MediaGap cut = run;
+          cut.firstMs = std::max(run.firstMs, fromMs);
+          cut.lastMs = std::min(run.lastMs, toMs);
+          totals.frames += cut.frames;
+          totals.missingMs += cut.lastMs - cut.firstMs;
+          totals.ranges.push_back(cut);
+        }
+        return totals;
       }
   };
 } // namespace Mist

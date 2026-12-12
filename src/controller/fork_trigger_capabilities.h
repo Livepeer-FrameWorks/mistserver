@@ -62,7 +62,9 @@ namespace Controller {
       "time recording stopped (integer)\ntotal milliseconds of media data recorded "
       "(integer)\nmillisecond timestamp of first media packet (integer)\nmillisecond timestamp "
       "of last media packet (integer)\nmachine-readable reason for exit (string, enum)\nhuman-readable reason for exit "
-      "(string)\nrecorded track and processing speed summary (JSON object, optional)";
+      "(string)\nrecorded track, processing speed and lost frame summary (JSON object, optional; \"gap\" holds "
+      "\"frames\", \"missing_ms\" and \"ranges\" of \"firstms\", \"lastms\" and \"frames\" when the live stream lost "
+      "frames within the recorded time)";
 
     JSON::Value & recordingSegment = triggers["RECORDING_SEGMENT"];
     recordingSegment["when"] = "When a segment is recorded to disk as part of a DVR workflow";

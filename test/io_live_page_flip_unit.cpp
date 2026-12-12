@@ -1,6 +1,8 @@
 #include "../src/data_page_growth.h"
 #include "../src/io.h"
 
+#include <mist/process_stream_state.h>
+
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -70,6 +72,60 @@ int main(int argc, char **argv) {
     }
     if (state.mapped[STRMSTATE_FRAME_REFUSED_OFFSET] != FRAME_REFUSED_PAGE_FULL) {
       fprintf(stderr, "FAIL: the stream state does not say a frame was refused\n");
+      return 1;
+    }
+    return 0;
+  }
+  if (argc > 1 && std::string(argv[1]) == "lost") {
+    // Every frame a live writer does not store counts in the runs of lost frames on the stream
+    // state page: frames before the first keyframe of a track and frames out of order, like the
+    // frames a page refuses ("full").
+    char stateName[NAME_BUFFER_SIZE];
+    snprintf(stateName, sizeof(stateName), SHM_STREAM_STATE, name.c_str());
+    IPC::sharedPage state(stateName, STRMSTATE_PAGE_LEN, true, false);
+    h.liveMeta.setLive(true);
+    const char frame[64] = {0};
+    for (uint64_t ms = 0; ms <= 80; ms += 40) {
+      h.bufferLivePacket(ms, 0, 0, frame, sizeof(frame), 0, false, h.liveMeta);
+    }
+    for (uint64_t ms = 120; ms <= 400; ms += 40) {
+      h.bufferLivePacket(ms, 0, 0, frame, sizeof(frame), 0, ms == 120, h.liveMeta);
+    }
+    h.bufferLivePacket(200, 0, 0, frame, sizeof(frame), 0, false, h.liveMeta);
+    h.bufferLivePacket(10000, 0, 0, frame, sizeof(frame), 0, true, h.liveMeta);
+    h.bufferLivePacket(10040, 0, 0, frame, sizeof(frame), 0, false, h.liveMeta);
+    h.bufferLivePacket(9000, 0, 0, frame, sizeof(frame), 0, false, h.liveMeta);
+    Mist::MediaGap first, second;
+    const uint32_t newest = Mist::MediaGaps::newest(state.mapped, state.len);
+    if (newest != 2 || !Mist::MediaGaps::entry(state.mapped, state.len, 1, first) ||
+        !Mist::MediaGaps::entry(state.mapped, state.len, 2, second)) {
+      fprintf(stderr, "FAIL: the stream state holds %" PRIu32 " runs of lost frames instead of 2\n", newest);
+      return 1;
+    }
+    if (first.frames != 4 || first.firstMs != 0 || first.lastMs != 200 || second.frames != 1 ||
+        second.firstMs != 9000 || second.lastMs != 9000) {
+      fprintf(stderr, "FAIL: runs %" PRIu32 " frames %" PRIu64 "-%" PRIu64 " ms and %" PRIu32 " frames %" PRIu64 "-%" PRIu64 " ms\n",
+              first.frames, first.firstMs, first.lastMs, second.frames, second.firstMs, second.lastMs);
+      return 1;
+    }
+    // A recording reports the runs within its time, cut to it.
+    Mist::RecordingGaps recording;
+    recording.collect(state.mapped, state.len);
+    Mist::RecordingGaps::Totals in = recording.within(100, 9500);
+    Mist::RecordingGaps::Totals out = recording.within(300, 8000);
+    if (in.frames != 5 || in.missingMs != 100 || in.ranges.size() != 2 || in.ranges[0].firstMs != 100 || out.frames) {
+      fprintf(stderr, "FAIL: a recording of 100-9500 ms reports %" PRIu64 " frames over %" PRIu64 " ms, one of 300-8000 ms %" PRIu64 "\n",
+              in.frames, in.missingMs, out.frames);
+      return 1;
+    }
+    // Runs that leave the ring before the recording read them make its report incomplete.
+    for (uint64_t i = 1; i <= STRMSTATE_MEDIA_GAPS_COUNT + 2; ++i) {
+      Mist::MediaGaps::record(state.mapped, state.len, 20000 * i, 20000 * i);
+    }
+    recording.collect(state.mapped, state.len);
+    if (!recording.incomplete || recording.within(0, UINT64_MAX).frames != 5 + STRMSTATE_MEDIA_GAPS_COUNT) {
+      fprintf(stderr, "FAIL: after an overflowing ring the recording knows %" PRIu64 " frames, incomplete %d\n",
+              recording.within(0, UINT64_MAX).frames, (int)recording.incomplete);
       return 1;
     }
     return 0;

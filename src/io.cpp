@@ -2,6 +2,8 @@
 
 #include "data_page_growth.h"
 
+#include <mist/process_stream_state.h>
+
 #include <mist/auth.h>
 #include <mist/bitfields.h>
 #include <mist/config.h>
@@ -342,13 +344,13 @@ namespace Mist{
     if (pageSize - pageOffset < packDataLen){
       FAIL_MSG("Track %" PRIu32 "p%" PRIu32 " : Pack %" PRIu64 "ms of %zub exceeds size %" PRIu64 " @ bpos %" PRIu64,
                packTrack, currPagNum, packTime, packDataLen, pageSize, pageOffset);
-      if (!aMeta.getVod()) { markFrameRefused(pageFullReason, packTime); }
+      if (!aMeta.getVod()) { markFrameRefused(pageFullReason, packTime, aMeta.getLastms(packTrack)); }
       return false;
     }
     if (!aMeta.getVod() && (pageOffset + packDataLen > DEFAULT_DATA_PAGE_SIZE || pageBacking.count(packTrack))) {
       const uint8_t refused = backLivePage(packTrack, page, pageSize, pageOffset, pageOffset + packDataLen, isKeyframe);
       if (refused != FRAME_REFUSED_NONE) {
-        markFrameRefused(refused, packTime);
+        markFrameRefused(refused, packTime, aMeta.getLastms(packTrack));
         return false;
       }
     }
@@ -484,6 +486,7 @@ namespace Mist{
                    " (rate-limited warning, more may follow silently)",
                    packTrack, packTime, aMeta.getLastms(packTrack));
         }
+        noteLostFrame(packTime, packTime);
         return;
       }
       if (packTime > aMeta.getNowms(packTrack) + 30000 && aMeta.getNowms(packTrack)) {
@@ -540,7 +543,7 @@ namespace Mist{
         if (!bufferStart(packTrack, curPageNum[packTrack], livePage[packTrack], aMeta)){
           // if this fails, return instantly without actually buffering the packet
           WARN_MSG("Dropping packet %s:%" PRIu32 "@%" PRIu64, streamName.c_str(), packTrack, packTime);
-          markFrameRefused(FRAME_REFUSED_NO_PAGE, packTime);
+          markFrameRefused(FRAME_REFUSED_NO_PAGE, packTime, aMeta.getLastms(packTrack));
           return;
         }
       }else{
@@ -584,7 +587,7 @@ namespace Mist{
           if (!bufferStart(packTrack, curPageNum[packTrack], livePage[packTrack], aMeta)){
             // if this fails, return instantly without actually buffering the packet
             WARN_MSG("Dropping packet %s:%" PRIu32 "@%" PRIu64, streamName.c_str(), packTrack, packTime);
-            markFrameRefused(FRAME_REFUSED_NO_PAGE, packTime);
+            markFrameRefused(FRAME_REFUSED_NO_PAGE, packTime, aMeta.getLastms(packTrack));
             return;
           }
         }
@@ -597,6 +600,7 @@ namespace Mist{
                  ": page %zu not starting with a keyframe (rate-limited warning)",
                  packTrack, curPageNum[packTrack]);
       }
+      if (aMeta.getLive()) { noteLostFrame(packTime, aMeta.getLastms(packTrack)); }
       return;
     }
 
@@ -689,21 +693,29 @@ namespace Mist{
   }
 
   /// Records on the stream state page that a frame is missing from the stream, so that a
-  /// recording of it cannot end as complete. The first reason is kept, and the newest time: a
-  /// recording that starts after it has every frame.
-  void InOutBase::markFrameRefused(uint8_t reason, uint64_t packTime) {
+  /// processing recording of it cannot end as complete. The first reason is kept. The frame also
+  /// counts as lost (noteLostFrame), with prevMs the newest time stored on its track.
+  void InOutBase::markFrameRefused(uint8_t reason, uint64_t packTime, uint64_t prevMs) {
+    noteLostFrame(packTime, prevMs);
+    if (!lostFrameState || lostFrameState.len <= STRMSTATE_FRAME_REFUSED_OFFSET) { return; }
+    if (lostFrameState.mapped[STRMSTATE_FRAME_REFUSED_OFFSET] == FRAME_REFUSED_NONE) {
+      lostFrameState.mapped[STRMSTATE_FRAME_REFUSED_OFFSET] = reason;
+    }
+  }
+
+  /// Adds a frame of the live stream that was not stored to the runs of lost frames on its state
+  /// page (Mist::MediaGaps), so a recording can report what it misses. The hole starts at prevMs,
+  /// the newest time stored on the track of the frame, when that is shortly before it.
+  void InOutBase::noteLostFrame(uint64_t packTime, uint64_t prevMs) {
     char pageName[NAME_BUFFER_SIZE];
     snprintf(pageName, NAME_BUFFER_SIZE, SHM_STREAM_STATE, streamName.c_str());
-    IPC::sharedPage state(pageName, STRMSTATE_PAGE_LEN, false, false);
-    if (!state || state.len <= STRMSTATE_FRAME_REFUSED_OFFSET) { return; }
-    if (state.mapped[STRMSTATE_FRAME_REFUSED_OFFSET] == FRAME_REFUSED_NONE) {
-      state.mapped[STRMSTATE_FRAME_REFUSED_OFFSET] = reason;
+    // A restarted buffer makes a new page under the same name.
+    if (!lostFrameState || lostFrameState.name != pageName || !lostFrameState.exists()) {
+      lostFrameState.init(pageName, STRMSTATE_PAGE_LEN, false, false);
     }
-    if (state.len < STRMSTATE_FRAME_REFUSED_SEC_OFFSET + sizeof(uint32_t)) { return; }
-    const uint32_t second = (uint32_t)std::min<uint64_t>(packTime / 1000 + 1, UINT32_MAX);
-    uint32_t newest = 0;
-    memcpy(&newest, state.mapped + STRMSTATE_FRAME_REFUSED_SEC_OFFSET, sizeof(newest));
-    if (second > newest) { memcpy(state.mapped + STRMSTATE_FRAME_REFUSED_SEC_OFFSET, &second, sizeof(second)); }
+    if (!lostFrameState) { return; }
+    const bool holeFromPrev = prevMs < packTime && packTime - prevMs <= MediaGaps::mergeMs;
+    MediaGaps::record(lostFrameState.mapped, lostFrameState.len, holeFromPrev ? prevMs : packTime, packTime);
   }
 
   /// In a process: called by a reader of the process to record which tracks of which stream it

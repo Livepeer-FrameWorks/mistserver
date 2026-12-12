@@ -876,7 +876,7 @@ namespace Mist{
     if (streamStatus && streamStatus.len >= 16) {
       memcpy(streamStatus.mapped + STRMSTATE_EFFECTIVE_SPEED_OFFSET, &effectiveSpeed, sizeof(uint64_t));
     }
-    if (streamStatus && streamStatus.len >= STRMSTATE_PAGE_LEN) {
+    if (streamStatus && streamStatus.len >= STRMSTATE_MEDIA_GAPS_OFFSET) {
       speedStats.writeStatistics(streamStatus.mapped, streamStatus.len);
     }
   }

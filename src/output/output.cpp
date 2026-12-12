@@ -2841,10 +2841,13 @@ namespace Mist{
       } else if (!failForRefusedFrame() && processing && reachedEnd && cleanReason) {
         failForTrackCutShort();
       }
-      if (!processing && liveRecordingGap && cleanReason) {
-        Util::exitReason[0] = 0;
-        outputFailed = true;
-        logRefusedFrame(liveRecordingGap);
+      collectRecordingGaps();
+      if (firstPacketTime != 0xFFFFFFFFFFFFFFFFull) {
+        const RecordingGaps::Totals gaps = recordingGaps.within(firstPacketTime, lastPacketTime);
+        if (gaps.frames) {
+          WARN_MSG("The stream lost %" PRIu64 " frames in %zu runs spanning %" PRIu64 " ms within this recording",
+                   gaps.frames, gaps.ranges.size(), gaps.missingMs);
+        }
       }
     }
     if (!Util::Config::is_active) { Util::logExitReason(ER_UNKNOWN, "set inactive"); }
@@ -3640,6 +3643,7 @@ namespace Mist{
     // unless force is set to true
     uint64_t now = thisBootMs / 1000;
     if (now <= lastStats && !force){return;}
+    collectRecordingGaps();
 
     if (isRecording()) {
       if (lastPushUpdate + 5 <= now){
@@ -3836,6 +3840,22 @@ namespace Mist{
       }
       JSON::Value trackSummary;
       trackSummary["tracks"] = tracks;
+      // The frames the live stream lost within the media time of this recording.
+      if (isRecordingToFile && firstPacketTime != 0xFFFFFFFFFFFFFFFFull) {
+        const RecordingGaps::Totals gaps = recordingGaps.within(firstPacketTime, lastPacketTime);
+        if (gaps.frames) {
+          JSON::Value & gap = trackSummary["gap"];
+          gap["frames"] = gaps.frames;
+          gap["missing_ms"] = gaps.missingMs;
+          for (const MediaGap & range : gaps.ranges) {
+            JSON::Value & r = gap["ranges"].append();
+            r["firstms"] = range.firstMs;
+            r["lastms"] = range.lastMs;
+            r["frames"] = range.frames;
+          }
+          if (recordingGaps.incomplete) { gap["incomplete"] = true; }
+        }
+      }
       // Per-job feeder speed stats from the buffer's rate controller, for
       // process-controlled recordings. Lets RECORDING_END consumers see how
       // fast the job actually ran and what gated it, instead of inferring
@@ -3877,7 +3897,7 @@ namespace Mist{
   }
 
   void Output::discardFailedRecording() {
-    if (!isRecordingToFile || !outputFailed || liveRecordingGap || !currentTarget.size() || currentTarget == "-" ||
+    if (!isRecordingToFile || !outputFailed || !currentTarget.size() || currentTarget == "-" ||
         targetParams.count("append") || targetParams.count("m3u8")) {
       return;
     }
@@ -4282,14 +4302,10 @@ namespace Mist{
 
   /// Fails a processing recording of a stream that misses a frame, unless it already failed by
   /// itself. A recording that waits for media does so at once: what it waits for may be the frame
-  /// that was refused. A plain live recording only notes a frame missing from its time
-  /// (noteLiveRecordingGap) and records on.
+  /// that was refused. A plain live recording records on and reports the frames it misses
+  /// (collectRecordingGaps).
   bool Output::failForRefusedFrame() {
-    if (!isRecordingToFile) { return false; }
-    if (!processingControlledRealtime()) {
-      noteLiveRecordingGap();
-      return false;
-    }
+    if (!isRecordingToFile || !processingControlledRealtime()) { return false; }
     if (Util::exitReason[0] && strncmp(Util::mRExitReason, "CLEAN", 5)) { return false; }
     refreshProcessStreamState();
     if (processStreamState.frameRefused == FRAME_REFUSED_NONE) { return false; }
@@ -4299,19 +4315,13 @@ namespace Mist{
     return true;
   }
 
-  /// Notes that this plain live recording misses a frame: the stream refused one within the time it
-  /// recorded. Its media cannot be recorded again, so it keeps recording what follows and keeps its
-  /// file, but it ends as failed instead of with a hole nobody knows about. The stream state page
-  /// holds whole seconds: a frame refused in the second the recording starts or ends counts.
-  void Output::noteLiveRecordingGap() {
-    if (liveRecordingGap || !M || !M.getLive() || firstPacketTime == 0xFFFFFFFFFFFFFFFFull) { return; }
-    refreshProcessStreamState();
-    const uint32_t second = processStreamState.frameRefusedSec;
-    if (!second) { return; }
-    const uint64_t refusedFrom = (uint64_t)(second - 1) * 1000;
-    if (refusedFrom + 999 < firstPacketTime || refusedFrom > lastPacketTime) { return; }
-    liveRecordingGap = processStreamState.frameRefused ? processStreamState.frameRefused : FRAME_REFUSED_PAGE_FULL;
-    WARN_MSG("The stream missed a frame at %" PRIu64 "s, within this recording; it records on and ends as failed", refusedFrom / 1000);
+  /// Reads the runs of frames the stream lost from its state page while this recording runs, so
+  /// that its end can report those within the time it recorded, as ffmpeg and OBS do: a lost frame
+  /// cannot be recorded again, and the rest of the recording is still good.
+  void Output::collectRecordingGaps() {
+    if (!isRecordingToFile || !streamName.size()) { return; }
+    const IPC::sharedPage & statePage = Util::streamStatePage(streamName);
+    if (statePage) { recordingGaps.collect(statePage.mapped, statePage.len); }
   }
 
   /// Logs why a frame is missing from the stream as the exit reason of this recording.
@@ -4392,7 +4402,6 @@ namespace Mist{
     if (!statePage || !current.read(statePage.mapped, statePage.len)) { return; }
     // A frame that was refused stays missing, also when a restarted buffer cleared the page.
     if (current.frameRefused == FRAME_REFUSED_NONE) { current.frameRefused = processStreamState.frameRefused; }
-    if (!current.frameRefusedSec) { current.frameRefusedSec = processStreamState.frameRefusedSec; }
     const bool sourceResumed = processStreamState.sourceEof && !current.sourceEof;
     processStreamState = current;
     if (current.sourceEof) {

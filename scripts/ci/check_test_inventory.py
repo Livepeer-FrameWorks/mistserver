@@ -186,7 +186,8 @@ required.update({
     'A processing recording keeps its hold when the stream configuration page is removed',
     'An input leaves its processing buffer at the end of its source while the stream configuration page is removed',
     'A stream started by stream key while its page is withdrawn does not run without its processes',
-    'A plain live recording of a stream that misses a frame fails',
+    'A plain live recording of a stream that lost frames finishes and reports them',
+    'Live frames that are not stored count as lost',
     'A blocking send ends on a stop or a destination that accepts nothing for its stall limit',
     'A tag-filtered trigger fires when the stream tags cannot be read',
 })
