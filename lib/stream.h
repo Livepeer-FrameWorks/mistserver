@@ -55,6 +55,7 @@ namespace Util{
                   pid_t *spawn_pid = NULL, bool *outOffline = NULL);
   int startPush(const std::string & streamname, std::string & target, int debugLvl = -1, const JSON::Value & params = empty);
   JSON::Value getStreamConfig(const std::string &streamname);
+  bool streamConfigWithdrawn(const std::string & streamname);
   JSON::Value getGlobalConfig(const std::string & optionName, bool waitForPage = true);
   JSON::Value getInputBySource(const std::string &filename, bool isProvider = false);
   void optionsToArguments(const JSON::Value conf, const JSON::Value & capa, std::deque<std::string> & args,

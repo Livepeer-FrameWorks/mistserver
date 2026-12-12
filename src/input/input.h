@@ -100,6 +100,8 @@ namespace Mist {
     bool feedBufferRunning();
     pid_t feedBufferPid = 0; ///< the stream's buffer, from its input PID page
     void releaseDrainingBuffer();
+    bool processControlledStream();
+    bool processControlledLast = false; ///< What the last configuration page read said, see processControlledStream()
     bool isAlwaysOn();
 
     virtual void userLeadIn();

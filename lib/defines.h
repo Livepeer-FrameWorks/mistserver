@@ -276,6 +276,10 @@ static inline void prime_stackframe() {}
 // Controller-published capacity wake-up generation. It is a hint; buffers also retry on a timer.
 #define SHM_PROCESSING_CAPACITY "/MstProcessingCapacity"
 #define SHM_GLOBAL_CONF "/MstGlobalConfig"
+// Field of SHM_GLOBAL_CONF: the configured streams whose SHM_STREAM_CONF page the controller removed
+// because it could not write its replacement, separated by spaces, or "*" when they do not all fit.
+#define GLOBAL_CONF_WITHDRAWN "withdrawnStreams"
+#define GLOBAL_CONF_WITHDRAWN_LEN 1024
 #define SHM_STREAMKEYS "/MstStrmKeys"
 // Stream state values stored at SHM_STREAM_STATE byte 0.
 // OFF vs OFFLINE:

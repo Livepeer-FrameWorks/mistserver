@@ -4083,7 +4083,9 @@ namespace Mist{
   /// answer is kept while that page is: the controller flags it for reload and unlinks it before
   /// it writes a changed configuration on a new page. While the new page is not complete yet the
   /// previous answer stands. A stream without a configuration page is looked up again at most
-  /// once a second.
+  /// once a second. The answer of the last real page also stands while the page is missing: the
+  /// controller removes a page that it cannot replace, and a recording that read its stream as not
+  /// process-controlled from then on would end without the renditions it waits for.
   bool Output::processingControlledRealtime() const {
     std::string strName = streamName.substr(0, streamName.find_first_of("+ "));
     if (strName != streamConfName) {
@@ -4104,8 +4106,7 @@ namespace Mist{
     streamConfPage.init(tmpBuf, 0, false, false);
     if (!streamConfPage) {
       streamConfMissingMs = now;
-      streamConfProcessControlled = false;
-      return false;
+      return streamConfProcessControlled;
     }
     streamConfMissingMs = 0;
     Util::RelAccX conf(streamConfPage.mapped);

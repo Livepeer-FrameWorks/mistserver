@@ -794,6 +794,29 @@ namespace Controller{
     return true;
   }
 
+  static std::string publishedWithdrawn; ///< The withdrawn streams the global page lists.
+
+  /// Lists the streams whose page was withdrawn on the global page, so that a process that finds
+  /// no page for a stream can tell it is configured and must not start it with built-in defaults.
+  /// The global page is written in place, which works when no new page can be. Requires
+  /// streamPagesMutex.
+  static void publishWithdrawnStreams(bool force = false) {
+    std::string names;
+    for (const auto & it : streamPages) {
+      if (!it.second.withdrawn) { continue; }
+      if (names.size()) { names += ' '; }
+      names += it.first;
+    }
+    if (names.size() >= GLOBAL_CONF_WITHDRAWN_LEN) { names = "*"; }
+    if (!force && names == publishedWithdrawn) { return; }
+    IPC::sharedPage globCfg(SHM_GLOBAL_CONF, 0, false, false);
+    if (!globCfg.mapped) { return; }
+    Util::RelAccX globAccX(globCfg.mapped, false);
+    if (!globAccX.isReady() || !globAccX.getFieldAccX(GLOBAL_CONF_WITHDRAWN)) { return; }
+    globAccX.setString(GLOBAL_CONF_WITHDRAWN, names);
+    publishedWithdrawn = names;
+  }
+
   /// Writes the page of a stream that does not have its current configuration. Requires
   /// streamPagesMutex.
   static void updateStreamPage(const std::string & stream, StreamPage & page) {
@@ -845,6 +868,7 @@ namespace Controller{
       streamPages.erase(sName);
       streamPagesUnchecked = true; // In case its page cannot be removed now.
       removeStreamPage(streamPageName(SHM_STREAM_CONF, sName));
+      publishWithdrawnStreams();
       return;
     }
     const bool known = streamPages.count(sName);
@@ -854,6 +878,7 @@ namespace Controller{
       page.written = false;
     }
     if (!page.written) { updateStreamPage(sName, page); }
+    publishWithdrawnStreams();
   }
 
   /// Writes the pages of all configured streams, and removes those of all other streams. Requires
@@ -884,6 +909,7 @@ namespace Controller{
     for (auto & it : streamPages) {
       if (!it.second.written) { updateStreamPage(it.first, it.second); }
     }
+    publishWithdrawnStreams();
     if (streamPagesComplete && streamPagesUnchecked) { removeOtherStreamPages(); }
   }
 
@@ -947,7 +973,8 @@ namespace Controller{
               !globAccX.getFieldAccX("sessionViewerMode") || !globAccX.getFieldAccX("sessionInputMode") ||
               !globAccX.getFieldAccX("sessionOutputMode") || !globAccX.getFieldAccX("sessionUnspecifiedMode") ||
               !globAccX.getFieldAccX("sessionStreamInfoMode") || !globAccX.getFieldAccX("tknMode") ||
-              !globAccX.getFieldAccX("udpApi") || !globAccX.getFieldAccX("iid") || !globAccX.getFieldAccX("hrn") || !haveWeights) {
+              !globAccX.getFieldAccX("udpApi") || !globAccX.getFieldAccX("iid") || !globAccX.getFieldAccX("hrn") ||
+              !globAccX.getFieldAccX(GLOBAL_CONF_WITHDRAWN) || !haveWeights) {
             globAccX.setReload();
             globCfg.master = true;
             globCfg.close();
@@ -968,6 +995,7 @@ namespace Controller{
           globAccX.addField("iid", RAX_64STRING);
           globAccX.addField("hrn", RAX_128STRING);
           for (const char *w : MIST_WEIGHTS) { globAccX.addField(std::string("weight_") + w, RAX_16UINT); }
+          globAccX.addField(GLOBAL_CONF_WITHDRAWN, RAX_STRING, GLOBAL_CONF_WITHDRAWN_LEN);
           globAccX.setRCount(1);
           globAccX.setEndPos(1);
           globAccX.setReady();
@@ -989,6 +1017,11 @@ namespace Controller{
         globCfg.master = false; // leave the page after closing
         addShmPage(SHM_GLOBAL_CONF);
       }
+    }
+    {
+      // The page can be new, so it may not list them yet.
+      std::lock_guard<std::mutex> guard(streamPagesMutex);
+      publishWithdrawnStreams(true);
     }
 
     // Write streamkeys to shared memory

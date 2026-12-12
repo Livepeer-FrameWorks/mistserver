@@ -183,6 +183,9 @@ required.update({
     'The FFMPEG process encodes a rendition at its configured resolution',
     'The FFMPEG process builds a layer with a path longer than 255 bytes',
     'The FFMPEG process does not run ffmpeg where it is not allowed',
+    'A processing recording keeps its hold when the stream configuration page is removed',
+    'An input leaves its processing buffer at the end of its source while the stream configuration page is removed',
+    'A stream started by stream key while its page is withdrawn does not run without its processes',
 })
 if sys.platform.startswith('linux'):
     required.add('The session of an input without a peer address looks up no host name')

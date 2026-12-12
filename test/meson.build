@@ -1817,6 +1817,16 @@ feedpausewaittest = executable('feedpausewaittest', ['output_feed_pause_wait_uni
                                header_tgts, dependencies: libmist_dep)
 test('A processing reader waits a full data wait after a feed pause ends', feedpausewaittest, suite: 'Processing')
 
+confwithdrawntest = executable('confwithdrawntest', ['processing_config_withdrawn_unit.cpp', '../src/output/output.cpp', io_cpp],
+                               header_tgts, dependencies: libmist_dep)
+test('A processing recording keeps its hold when the stream configuration page is removed', confwithdrawntest,
+     suite: 'Processing', is_parallel: false)
+inconfwithdrawntest = executable('inconfwithdrawntest',
+                                 files('input_config_withdrawn_unit.cpp', '../src/input/input.cpp', '../src/io.cpp'),
+                                 header_tgts, dependencies: libmist_dep)
+test('An input leaves its processing buffer at the end of its source while the stream configuration page is removed',
+     inconfwithdrawntest, suite: 'Processing', is_parallel: false)
+
 
 
 binformstest = executable('binformstest', 'socket_binforms_unit.cpp', header_tgts, dependencies: libmist_dep)
@@ -2512,6 +2522,12 @@ if host_machine.system() != 'windows' and ffmpeg_program.found()
        depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutRTMP'], exec_tgts['MistInBuffer'],
                  exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
        suite: 'Controller', timeout: 90, is_parallel: false)
+  test('A stream started by stream key while its page is withdrawn does not run without its processes',
+       find_program('python3'),
+       args: [files('stream_key_withdrawn_page_integration.py'), exec_tgts['MistController'], ffmpeg_program],
+       depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutRTMP'], exec_tgts['MistInBuffer'],
+                 exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
+       suite: 'Controller', timeout: 120, is_parallel: false)
   if host_machine.system() == 'linux' and exec_tgts.has_key('MistOutHLS')
     test('A file stream in 64 MiB of shared memory serves segments far apart without its input dying',
          find_program('python3'),

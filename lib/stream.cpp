@@ -498,6 +498,30 @@ JSON::Value Util::getStreamConfig(const std::string &streamname){
   return stream_cfg.asJSON();
 }
 
+/// Whether the controller withdrew the configuration page of this stream: the stream is configured,
+/// but its page could not be written and was removed. Without a controller, or with one that does
+/// not publish this, no stream reads as withdrawn.
+bool Util::streamConfigWithdrawn(const std::string & streamname) {
+  const std::string base = streamname.substr(0, streamname.find_first_of("+ "));
+  IPC::sharedPage globCfg(SHM_GLOBAL_CONF, 0, false, false);
+  if (!globCfg.mapped) { return false; }
+  Util::RelAccX cfgData(globCfg.mapped);
+  if (!cfgData.isReady()) { return false; }
+  const Util::RelAccXFieldData field = cfgData.getFieldData(GLOBAL_CONF_WITHDRAWN);
+  if ((field.type & 0xF0) != RAX_STRING) { return false; }
+  const char *list = cfgData.getPointer(field);
+  const std::string names(list, strnlen(list, field.size));
+  if (names == "*") { return true; }
+  size_t start = 0;
+  while (start < names.size()) {
+    size_t end = names.find(' ', start);
+    if (end == std::string::npos) { end = names.size(); }
+    if (names.compare(start, end - start, base) == 0) { return true; }
+    start = end + 1;
+  }
+  return false;
+}
+
 JSON::Value Util::getGlobalConfig(const std::string & optionName, bool waitForPage) {
   IPC::sharedPage globCfg(SHM_GLOBAL_CONF, 0, false, waitForPage);
   if (!globCfg.mapped){
@@ -787,6 +811,17 @@ bool Util::startInput(std::string streamname, std::string filename, bool forkFir
   std::string smp = streamname.substr(0, streamname.find_first_of("+ "));
   // check if base name (everything before + or space) exists
   JSON::Value stream_cfg = getStreamConfig(streamname);
+  // A stream whose page the controller withdrew is configured, but its settings cannot be read. A
+  // source given by the caller or a trigger would start it with built-in defaults instead: without
+  // its processes, with every original track visible. The page may be written again shortly.
+  for (size_t tries = 0; !stream_cfg && streamConfigWithdrawn(smp); ++tries) {
+    if (tries >= 20 || Util::Config::stopRequested()) {
+      FAIL_MSG("Not starting stream %s: the controller could not write its configuration page", streamname.c_str());
+      return false;
+    }
+    Util::sleep(250);
+    stream_cfg = getStreamConfig(streamname);
+  }
   if (!stream_cfg){
     HIGH_MSG("Stream %s not configured - attempting to ignore", streamname.c_str());
   }

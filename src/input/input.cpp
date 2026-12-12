@@ -1124,6 +1124,7 @@ namespace Mist{
     }
 
     INFO_MSG("Input started");
+    processControlledStream();
 
     //Simulated real time inputs bypass most normal logic
     if (config->getBool("realtime")){
@@ -1172,11 +1173,7 @@ namespace Mist{
   /// and the buffer of an input that was told to stop, stops with this input.
   void Input::releaseDrainingBuffer() {
     if (!bufferPid || strcmp(Util::mRExitReason, ER_CLEAN_EOF)) { return; }
-    const std::string name = streamName.substr(0, streamName.find_first_of("+ "));
-    char confPage[NAME_BUFFER_SIZE];
-    snprintf(confPage, NAME_BUFFER_SIZE, SHM_STREAM_CONF, name.c_str());
-    Util::DTSCShmReader configuration(confPage);
-    if (!configuration.getScan().getMember("process_controlled_realtime").asBool()) { return; }
+    if (!processControlledStream()) { return; }
     INFO_MSG("Source ended; leaving the processing buffer to play out to its readers");
     // Once this input is gone, a new start of the stream has to see that its source ended. The
     // buffer marks that on its first pass after this input disconnected.
@@ -1189,6 +1186,19 @@ namespace Mist{
     }
     Util::Procs::forget(bufferPid);
     bufferPid = 0;
+  }
+
+  /// Whether the stream of this input is process-controlled, by its configuration page. While that
+  /// page is missing the answer of the last page read stands: the controller removes a page it
+  /// cannot replace, and a processing buffer stopped with this input would cut its recordings short.
+  bool Input::processControlledStream() {
+    const std::string name = streamName.substr(0, streamName.find_first_of("+ "));
+    char confPage[NAME_BUFFER_SIZE];
+    snprintf(confPage, NAME_BUFFER_SIZE, SHM_STREAM_CONF, name.c_str());
+    Util::DTSCShmReader configuration(confPage);
+    const DTSC::Scan conf = configuration.getScan();
+    if (conf) { processControlledLast = conf.getMember("process_controlled_realtime").asBool(); }
+    return processControlledLast;
   }
 
   bool Input::bufferActive(){
