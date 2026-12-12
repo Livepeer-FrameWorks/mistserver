@@ -1519,6 +1519,29 @@ namespace {
     input.preRun();
     check(!input.processControlledRealtime && !paused(), "a missing configuration held an ordinary feed");
   }
+
+  /// A process with tags_inhibit does not start while the stream's tags are unknown: neither the
+  /// controller's list of streams nor the stream's configuration can be read. Once its configured
+  /// tags can be read and do not hold the inhibiting tag, it runs.
+  void testTagsInhibitWhileTagsUnknown(Util::Config & config) {
+    const std::string stream = "tagsunknown" + std::to_string(getpid());
+    JSON::Value legacy;
+    legacy["process"] = "Legacy";
+    legacy["track_select"] = "video=H264";
+    legacy["tags_inhibit"] = "noai";
+    JSON::Value configured;
+    configured.append(legacy);
+    InputBufferProbe input(&config);
+    input.initMetadata(stream);
+    input.addTrack("video", "H264", 1280, 720);
+    const Mist::ProcessGraph *graph = &input.resolveProcessGraph(configured);
+    check(!graph->runs.count(input.key(legacy)), "a process with tags_inhibit starts while the stream's tags are unknown");
+    IPC::sharedPage page;
+    writeStreamPage(page, "/MstSCnf" + stream, false);
+    check(bool(page), "tags fixture owns its configuration page");
+    graph = &input.resolveProcessGraph(configured);
+    check(graph->runs.count(input.key(legacy)), "a process with tags_inhibit does not start once the stream's tags are known");
+  }
 } // namespace
 
 int main() {
@@ -1544,6 +1567,7 @@ int main() {
     }
   }
   testHoldWithoutConfiguration(config);
+  testTagsInhibitWhileTagsUnknown(config);
   testInhibitSeesNewSourceAtGraphSelection(config);
   testInhibitors(config);
   testGraph(config);

@@ -207,14 +207,19 @@ namespace Mist {
   }
 
   /// Why a tags_inhibit tag set on the stream keeps a process from running; empty when none does.
-  inline std::string tagInhibitReason(const JSON::Value & proc, const std::set<std::string> & streamTags) {
+  /// While the stream's tags cannot be read (tagsKnown false) a process with tags_inhibit does not
+  /// run: one of its tags may be set.
+  inline std::string tagInhibitReason(const JSON::Value & proc, const std::set<std::string> & streamTags, bool tagsKnown) {
     if (!proc.isMember("tags_inhibit")) { return ""; }
+    const JSON::Value & inhibit = proc["tags_inhibit"];
+    if (!tagsKnown && ((inhibit.isString() && inhibit.asStringRef().size()) || (inhibit.isArray() && inhibit.size()))) {
+      return "inhibited while the stream's tags cannot be read";
+    }
     auto matchesTag = [&streamTags](const JSON::Value & tag) {
       if (!tag.isString()) { return false; }
       const std::string & name = tag.asStringRef();
       return streamTags.count(name.size() && name[0] == '#' ? name.substr(1) : name) != 0;
     };
-    const JSON::Value & inhibit = proc["tags_inhibit"];
     if (inhibit.isString() && matchesTag(inhibit)) { return "inhibited by stream tag '" + inhibit.asString() + "'"; }
     if (inhibit.isArray()) {
       jsonForEachConst (inhibit, it) {
@@ -230,7 +235,7 @@ namespace Mist {
   /// never inhibit. Empty when nothing inhibits it.
   inline std::string processInhibitReason(const JSON::Value & proc, const DTSC::Meta & M, const std::set<std::string> & streamTags,
                                           const JSON::Value & declaration = JSON::Value(), bool mayWait = false) {
-    const std::string tagged = tagInhibitReason(proc, streamTags);
+    const std::string tagged = tagInhibitReason(proc, streamTags, true);
     if (tagged.size()) { return tagged; }
     return decideRenditions(M, proc, declaration, mayWait).reason;
   }

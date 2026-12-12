@@ -1224,12 +1224,13 @@ namespace Mist{
     }
     const bool mayWait = !sourceEndedAtCheck && Util::bootMS() < renditionDecisionSince + RENDITION_DECISION_WAIT_MS;
     std::vector<ProcessGraphNode> nodes;
-    const std::set<std::string> tags = Util::streamTags(streamName);
+    std::set<std::string> tags;
+    const bool tagsKnown = Util::streamTags(streamName, tags);
     std::string inputs = procs.toString() + "\n";
     for (const size_t track : originalSnapshot) { inputs += std::to_string(track) + ","; }
     inputs += "\n";
     for (const std::string & tag : tags) { inputs += tag + ","; }
-    inputs += "\n";
+    inputs += tagsKnown ? "\n" : "?\n";
     jsonForEachConst (procs, it) {
       if (!it->isObject() || !(*it)["process"].isString()) { continue; }
       ProcessGraphNode node;
@@ -1244,7 +1245,7 @@ namespace Mist{
         node.decision = decideRenditions(M, node.proc, node.declaration, mayWait);
         if (node.decision.decided) { renditionDecisions[node.config] = node.decision; }
       }
-      node.inhibited = tagInhibitReason(node.proc, tags);
+      node.inhibited = tagInhibitReason(node.proc, tags, tagsKnown);
       if (node.inhibited.empty()) { node.inhibited = node.decision.reason; }
       if (node.proc["sink"].isString() && node.proc["sink"].asStringRef().size()) {
         std::string sink = node.proc["sink"].asStringRef();

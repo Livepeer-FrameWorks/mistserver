@@ -41,7 +41,7 @@ namespace Util{
   bool streamPullAlive(const std::string & streamname);
   void replaceDrainedProcessingBuffer(const std::string & streamname);
   pid_t streamInputPid(const std::string & streamname);
-  std::set<std::string> streamTags(const std::string &streamname);
+  bool streamTags(const std::string & streamname, std::set<std::string> & tags);
   bool checkStreamKey(std::string & streamName);
   /// startInput override that lets the name of the started source resolve to a private address,
   /// where the stream's configuration otherwise refuses that (public_source_names).
@@ -70,7 +70,7 @@ namespace Util{
   void setStreamOffline(const std::string & streamname);
   void clearStreamOffline(const std::string & streamname);
   void reportAttemptOffline();
-  bool streamMatches(const std::string & stream, const std::string & matchString);
+  bool streamMatches(const std::string & stream, const std::string & matchString, bool unknownTagMatches);
   bool checkException(const JSON::Value &ex, const std::string &useragent);
   std::string codecString(const std::string & codec, const std::string & initData = "", bool webCodec = false);
 

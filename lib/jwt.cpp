@@ -196,7 +196,7 @@ namespace JWT {
       return false;
     }
 
-    if (pld.isMember("sub") && streamName.size() && !Util::streamMatches(streamName, pld["sub"])) {
+    if (pld.isMember("sub") && streamName.size() && !Util::streamMatches(streamName, pld["sub"], false)) {
       INFO_MSG("JWT mismatch on subject: %s doesn't match %s", streamName.c_str(), pld["sub"].toString().c_str());
       return false;
     }

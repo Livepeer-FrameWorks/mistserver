@@ -950,6 +950,9 @@ test('Buffered packets start out with every field cleared', sortedpageinfotest, 
 streamstatepagetest = executable('streamstatepagetest', 'stream_state_page_unit.cpp', header_tgts,
                                  dependencies: libmist_dep)
 test('A stream state page stays mapped between reads and follows its inputs', streamstatepagetest, suite: 'Streams')
+streamtagstest = executable('streamtagstest', 'stream_tags_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('A tag-filtered trigger fires when the stream tags cannot be read', streamtagstest, suite: 'Streams',
+     is_parallel: false)
 
 semaphoretimedwaittest = executable('semaphoretimedwaittest', 'semaphore_timed_wait_unit.cpp', header_tgts,
                                     dependencies: libmist_dep)

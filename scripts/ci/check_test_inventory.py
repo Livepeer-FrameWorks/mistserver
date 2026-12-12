@@ -187,6 +187,7 @@ required.update({
     'An input leaves its processing buffer at the end of its source while the stream configuration page is removed',
     'A stream started by stream key while its page is withdrawn does not run without its processes',
     'A plain live recording of a stream that misses a frame fails',
+    'A tag-filtered trigger fires when the stream tags cannot be read',
 })
 if sys.platform.startswith('linux'):
     required.add('The session of an input without a peer address looks up no host name')

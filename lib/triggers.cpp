@@ -365,7 +365,9 @@ namespace Triggers{
           onlyNegative = false;
         }
 
-        if (Util::streamMatches(streamName, std::string(currPtr, stringLen))) {
+        // A stream whose tags cannot be read matches a tag filter, so the trigger fires and its
+        // handler decides, and does not match a negated one, which would leave it out.
+        if (Util::streamMatches(streamName, std::string(currPtr, stringLen), !negated)) {
           isHandled = !negated;
           onlyNegative = false; // Prevent catch-all matching since anything matched
           continue;

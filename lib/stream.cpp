@@ -631,50 +631,44 @@ pid_t Util::streamInputPid(const std::string & streamname) {
   return 0;
 }
 
-/// Returns active tags for an exact-matching (already sanitized) streamname
-std::set<std::string> Util::streamTags(const std::string &streamname){
-  std::set<std::string> ret;
-
+/// Reads the active tags of an exact-matching (already sanitized) streamname into tags: those the
+/// controller lists for it, or else those configured for it. Returns false, with tags empty, when
+/// neither can be read: the tags are unknown then, which is not the same as having none.
+bool Util::streamTags(const std::string & streamname, std::set<std::string> & tags) {
+  tags.clear();
   IPC::sharedPage shmStreams(SHM_STATE_STREAMS, 0, false, false);
-  // Abort silently if page cannot be loaded
-  if (!shmStreams){return ret;}
+  Util::RelAccX rlxStreams(shmStreams ? shmStreams.mapped : 0);
+  if (shmStreams && rlxStreams.isReady()) {
+    uint64_t startPos = rlxStreams.getDeleted();
+    uint64_t endPos = rlxStreams.getEndPos();
+    for (uint64_t cPos = startPos; cPos < endPos; ++cPos) {
+      const std::string & strm = rlxStreams.getPointer("stream", cPos);
+      if (strm != streamname) { continue; }
 
-  Util::RelAccX rlxStreams(shmStreams.mapped);
-  // Abort silently if page cannot be loaded
-  if (!rlxStreams.isReady()){return ret;}
-
-  uint64_t startPos = rlxStreams.getDeleted();
-  uint64_t endPos = rlxStreams.getEndPos();
-  for (uint64_t cPos = startPos; cPos < endPos; ++cPos){
-    const std::string & strm = rlxStreams.getPointer("stream", cPos);
-    if (strm != streamname){continue;}
-
-    // Found it! Fill and return, since only one match can exist.
-    std::string tags = rlxStreams.getPointer("tags", cPos);
-    while (tags.size()){
-      size_t endPos = tags.find(' ');
-      if (!endPos){
-        //extra space, ignore
-        tags.erase(0, 1);
-        continue;
+      // Found it! Fill and return, since only one match can exist.
+      std::string list = rlxStreams.getPointer("tags", cPos);
+      while (list.size()) {
+        size_t endPos = list.find(' ');
+        if (!endPos) {
+          // extra space, ignore
+          list.erase(0, 1);
+          continue;
+        }
+        if (endPos == std::string::npos) { endPos = list.size(); }
+        tags.insert(list.substr(0, endPos));
+        if (endPos == list.size()) { break; }
+        list.erase(0, endPos + 1);
       }
-      if (endPos == std::string::npos){endPos = tags.size();}
-      ret.insert(tags.substr(0, endPos));
-      if (endPos == tags.size()){break;}
-      tags.erase(0, endPos+1);
+      return true;
     }
-    return ret;
   }
-  // Not found - grab the defaults from the config, if any
+  // Not listed, or no list: the tags configured for it.
   const JSON::Value stream_cfg = getStreamConfig(streamname);
-  if (stream_cfg){
-    if (stream_cfg.isMember("tags")){
-      jsonForEachConst(stream_cfg["tags"], it){
-        ret.insert(it->asStringRef());
-      }
-    }
+  if (!stream_cfg) { return false; }
+  if (stream_cfg.isMember("tags")) {
+    jsonForEachConst (stream_cfg["tags"], it) { tags.insert(it->asStringRef()); }
   }
-  return ret;
+  return true;
 }
 
 /// Checks if the given stream is matched by the given matchString.
@@ -683,7 +677,10 @@ std::set<std::string> Util::streamTags(const std::string &streamname){
 /// - wildcard matching when ending in '+'
 /// - wildcard matching when containing a single '*'
 /// - tag matches (when starting with '#')
-bool Util::streamMatches(const std::string & stream, const std::string & matchString) {
+/// A tag match of a stream whose tags cannot be read gives unknownTagMatches: true where matching
+/// leads to a check (a trigger whose handler decides), false where it grants something (a token
+/// limited to the tag).
+bool Util::streamMatches(const std::string & stream, const std::string & matchString, bool unknownTagMatches) {
   // Exact match check
   if (stream == matchString) { return true; }
 
@@ -691,7 +688,11 @@ bool Util::streamMatches(const std::string & stream, const std::string & matchSt
   if (*matchString.rbegin() == '+' && stream.substr(0, matchString.size()) == matchString) { return true; }
 
   // Tag match, when starting with #
-  if (matchString[0] == '#') { return streamTags(stream).count(matchString.substr(1)); }
+  if (matchString[0] == '#') {
+    std::set<std::string> tags;
+    if (!streamTags(stream, tags)) { return unknownTagMatches; }
+    return tags.count(matchString.substr(1));
+  }
 
   // Wildcard match, when containing a single '*' (further appearances are taken verbatim and thus can't match)
   size_t aster = matchString.find_first_of('*');
