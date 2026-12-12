@@ -2528,6 +2528,11 @@ if host_machine.system() != 'windows' and ffmpeg_program.found()
        depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutRTMP'], exec_tgts['MistInBuffer'],
                  exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
        suite: 'Controller', timeout: 120, is_parallel: false)
+  test('A plain live recording of a stream that misses a frame fails', find_program('python3'),
+       args: [files('live_recording_refused_frame_integration.py'), meson.project_build_root(), ffmpeg_program],
+       depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistInMP4'], exec_tgts['MistOutEBML'],
+                 exec_tgts['MistInBuffer'], exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
+       suite: 'Processing', timeout: 180, is_parallel: false)
   if host_machine.system() == 'linux' and exec_tgts.has_key('MistOutHLS')
     test('A file stream in 64 MiB of shared memory serves segments far apart without its input dying',
          find_program('python3'),

@@ -227,6 +227,9 @@ namespace Mist{
     void rememberRecordedTrack(size_t trackIdx);
     void refreshProcessStreamState();
     bool failForRefusedFrame();
+    void noteLiveRecordingGap();
+    void logRefusedFrame(uint8_t refused);
+    uint8_t liveRecordingGap = FRAME_REFUSED_NONE; ///< Why this plain live recording misses a frame, see noteLiveRecordingGap()
     bool failForTrackCutShort();
     bool reachedEnd = false; ///< playback stopped at the end of the stream or at its planned stop point
     bool bufferEndedOutput();

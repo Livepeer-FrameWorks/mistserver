@@ -52,7 +52,7 @@ namespace Mist{
     /// Rate-limits the live-packet drop warnings (per track, ~10s) so silent
     /// data loss is visible without flooding the log per packet.
     bool shouldLogPacketDrop(uint32_t packTrack);
-    void markFrameRefused(uint8_t reason);
+    void markFrameRefused(uint8_t reason, uint64_t packTime);
     void publishProcessSource(uint64_t readMs);
     void measureJitterAgainstSource(uint32_t packTrack, DTSC::Meta & aMeta);
     ReadTracks publishedSource; ///< what this reader in a process last published as its source

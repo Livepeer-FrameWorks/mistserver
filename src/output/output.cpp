@@ -2837,6 +2837,11 @@ namespace Mist{
       } else if (!failForRefusedFrame() && processing && reachedEnd && cleanReason) {
         failForTrackCutShort();
       }
+      if (!processing && liveRecordingGap && cleanReason) {
+        Util::exitReason[0] = 0;
+        outputFailed = true;
+        logRefusedFrame(liveRecordingGap);
+      }
     }
     if (!Util::Config::is_active) { Util::logExitReason(ER_UNKNOWN, "set inactive"); }
     if (!myConn){Util::logExitReason(ER_CLEAN_REMOTE_CLOSE, "connection closed");}
@@ -3868,7 +3873,7 @@ namespace Mist{
   }
 
   void Output::discardFailedRecording() {
-    if (!isRecordingToFile || !outputFailed || !currentTarget.size() || currentTarget == "-" ||
+    if (!isRecordingToFile || !outputFailed || liveRecordingGap || !currentTarget.size() || currentTarget == "-" ||
         targetParams.count("append") || targetParams.count("m3u8")) {
       return;
     }
@@ -4273,15 +4278,41 @@ namespace Mist{
 
   /// Fails a processing recording of a stream that misses a frame, unless it already failed by
   /// itself. A recording that waits for media does so at once: what it waits for may be the frame
-  /// that was refused.
+  /// that was refused. A plain live recording only notes a frame missing from its time
+  /// (noteLiveRecordingGap) and records on.
   bool Output::failForRefusedFrame() {
-    if (!isRecordingToFile || !processingControlledRealtime()) { return false; }
+    if (!isRecordingToFile) { return false; }
+    if (!processingControlledRealtime()) {
+      noteLiveRecordingGap();
+      return false;
+    }
     if (Util::exitReason[0] && strncmp(Util::mRExitReason, "CLEAN", 5)) { return false; }
     refreshProcessStreamState();
     if (processStreamState.frameRefused == FRAME_REFUSED_NONE) { return false; }
     Util::exitReason[0] = 0;
     outputFailed = true;
-    switch (processStreamState.frameRefused) {
+    logRefusedFrame(processStreamState.frameRefused);
+    return true;
+  }
+
+  /// Notes that this plain live recording misses a frame: the stream refused one within the time it
+  /// recorded. Its media cannot be recorded again, so it keeps recording what follows and keeps its
+  /// file, but it ends as failed instead of with a hole nobody knows about. The stream state page
+  /// holds whole seconds: a frame refused in the second the recording starts or ends counts.
+  void Output::noteLiveRecordingGap() {
+    if (liveRecordingGap || !M || !M.getLive() || firstPacketTime == 0xFFFFFFFFFFFFFFFFull) { return; }
+    refreshProcessStreamState();
+    const uint32_t second = processStreamState.frameRefusedSec;
+    if (!second) { return; }
+    const uint64_t refusedFrom = (uint64_t)(second - 1) * 1000;
+    if (refusedFrom + 999 < firstPacketTime || refusedFrom > lastPacketTime) { return; }
+    liveRecordingGap = processStreamState.frameRefused ? processStreamState.frameRefused : FRAME_REFUSED_PAGE_FULL;
+    WARN_MSG("The stream missed a frame at %" PRIu64 "s, within this recording; it records on and ends as failed", refusedFrom / 1000);
+  }
+
+  /// Logs why a frame is missing from the stream as the exit reason of this recording.
+  void Output::logRefusedFrame(uint8_t refused) {
+    switch (refused) {
       case FRAME_REFUSED_SOURCE_PAGE_FULL:
         // The only reason that is the same on every node and in every attempt.
         Util::logExitReason(ER_UNSUPPORTED, "a frame of the source did not fit its data page");
@@ -4297,7 +4328,6 @@ namespace Mist{
         break;
       default: Util::logExitReason(ER_INTERNAL_ERROR, "a frame of the stream did not fit its data page");
     }
-    return true;
   }
 
   /// Remembers how far the source of every derived track this recording wrote has reached.
@@ -4358,6 +4388,7 @@ namespace Mist{
     if (!statePage || !current.read(statePage.mapped, statePage.len)) { return; }
     // A frame that was refused stays missing, also when a restarted buffer cleared the page.
     if (current.frameRefused == FRAME_REFUSED_NONE) { current.frameRefused = processStreamState.frameRefused; }
+    if (!current.frameRefusedSec) { current.frameRefusedSec = processStreamState.frameRefusedSec; }
     const bool sourceResumed = processStreamState.sourceEof && !current.sourceEof;
     processStreamState = current;
     if (current.sourceEof) {

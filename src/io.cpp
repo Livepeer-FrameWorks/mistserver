@@ -342,13 +342,13 @@ namespace Mist{
     if (pageSize - pageOffset < packDataLen){
       FAIL_MSG("Track %" PRIu32 "p%" PRIu32 " : Pack %" PRIu64 "ms of %zub exceeds size %" PRIu64 " @ bpos %" PRIu64,
                packTrack, currPagNum, packTime, packDataLen, pageSize, pageOffset);
-      if (!aMeta.getVod()) { markFrameRefused(pageFullReason); }
+      if (!aMeta.getVod()) { markFrameRefused(pageFullReason, packTime); }
       return false;
     }
     if (!aMeta.getVod() && (pageOffset + packDataLen > DEFAULT_DATA_PAGE_SIZE || pageBacking.count(packTrack))) {
       const uint8_t refused = backLivePage(packTrack, page, pageSize, pageOffset, pageOffset + packDataLen, isKeyframe);
       if (refused != FRAME_REFUSED_NONE) {
-        markFrameRefused(refused);
+        markFrameRefused(refused, packTime);
         return false;
       }
     }
@@ -540,7 +540,7 @@ namespace Mist{
         if (!bufferStart(packTrack, curPageNum[packTrack], livePage[packTrack], aMeta)){
           // if this fails, return instantly without actually buffering the packet
           WARN_MSG("Dropping packet %s:%" PRIu32 "@%" PRIu64, streamName.c_str(), packTrack, packTime);
-          markFrameRefused(FRAME_REFUSED_NO_PAGE);
+          markFrameRefused(FRAME_REFUSED_NO_PAGE, packTime);
           return;
         }
       }else{
@@ -584,7 +584,7 @@ namespace Mist{
           if (!bufferStart(packTrack, curPageNum[packTrack], livePage[packTrack], aMeta)){
             // if this fails, return instantly without actually buffering the packet
             WARN_MSG("Dropping packet %s:%" PRIu32 "@%" PRIu64, streamName.c_str(), packTrack, packTime);
-            markFrameRefused(FRAME_REFUSED_NO_PAGE);
+            markFrameRefused(FRAME_REFUSED_NO_PAGE, packTime);
             return;
           }
         }
@@ -689,8 +689,9 @@ namespace Mist{
   }
 
   /// Records on the stream state page that a frame is missing from the stream, so that a
-  /// processing recording of it cannot end as complete. The first reason is kept.
-  void InOutBase::markFrameRefused(uint8_t reason) {
+  /// recording of it cannot end as complete. The first reason is kept, and the newest time: a
+  /// recording that starts after it has every frame.
+  void InOutBase::markFrameRefused(uint8_t reason, uint64_t packTime) {
     char pageName[NAME_BUFFER_SIZE];
     snprintf(pageName, NAME_BUFFER_SIZE, SHM_STREAM_STATE, streamName.c_str());
     IPC::sharedPage state(pageName, STRMSTATE_PAGE_LEN, false, false);
@@ -698,6 +699,11 @@ namespace Mist{
     if (state.mapped[STRMSTATE_FRAME_REFUSED_OFFSET] == FRAME_REFUSED_NONE) {
       state.mapped[STRMSTATE_FRAME_REFUSED_OFFSET] = reason;
     }
+    if (state.len < STRMSTATE_FRAME_REFUSED_SEC_OFFSET + sizeof(uint32_t)) { return; }
+    const uint32_t second = (uint32_t)std::min<uint64_t>(packTime / 1000 + 1, UINT32_MAX);
+    uint32_t newest = 0;
+    memcpy(&newest, state.mapped + STRMSTATE_FRAME_REFUSED_SEC_OFFSET, sizeof(newest));
+    if (second > newest) { memcpy(state.mapped + STRMSTATE_FRAME_REFUSED_SEC_OFFSET, &second, sizeof(second)); }
   }
 
   /// In a process: called by a reader of the process to record which tracks of which stream it

@@ -323,6 +323,10 @@ static inline void prime_stackframe() {}
 #define STRMSTATE_PROCESSOR_LIMITED_TICKS_OFFSET 64 // u32 proc-capacity-limited ticks
 #define STRMSTATE_NODE_LIMITED_TICKS_OFFSET 68 // u32 node-pressure hold/slow ticks
 #define STRMSTATE_CAPACITY_SAMPLES_OFFSET 72 // u32 capacity samples included in sum
+// u32 media time of the newest refused frame (see STRMSTATE_FRAME_REFUSED_OFFSET) in whole seconds,
+// plus one; 0 when no frame was refused. Any live stream sets it, so a recording can tell whether a
+// frame is missing from the time it recorded.
+#define STRMSTATE_FRAME_REFUSED_SEC_OFFSET 76
 #define STRMSTATE_INPUT_SPEED_SUM_OFFSET 80 // u64 sum Q16.16 achieved input speed
 #define STRMSTATE_OUTPUT_SPEED_SUM_OFFSET 88 // u64 sum Q16.16 achieved output speed
 #define STRMSTATE_CAPACITY_SPEED_SUM_OFFSET 96 // u64 sum Q16.16 clean proc capacity
