@@ -1692,6 +1692,16 @@ void Controller::fillActive(JSON::Value &req, JSON::Value &rep){
             IPC::sharedPage pidPage(pageName, 8, false, false);
             if (pidPage){F.prepend(*(uint64_t*)(pidPage.mapped));}
           }
+        } else if (j->asStringRef() == "buffer_pid") {
+          // "pid" names angel processes; this is the buffer child they run, the
+          // process whose STREAM_BUFFER triggers carry its PID. Null when unknown.
+          char pageName[NAME_BUFFER_SIZE];
+          snprintf(pageName, NAME_BUFFER_SIZE, SHM_STREAM_IPID, it->first.c_str());
+          IPC::sharedPage pidPage(pageName, 8, false, false);
+          if (pidPage) {
+            uint64_t bufferPid = Controller::angelChildPid("/proc", *(uint64_t *)(pidPage.mapped));
+            if (bufferPid) { F = bufferPid; }
+          }
         }
       }
     }
