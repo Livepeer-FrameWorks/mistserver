@@ -1152,6 +1152,7 @@ namespace Mist{
     }
 
     streamMainLoop();
+    endFeedDiscard();
     closeStreamSource();
 
     // Ensure pushed tracks are unclaimed on (clean) shutdown
@@ -1209,13 +1210,59 @@ namespace Mist{
   }
 
   /// Whether this input leaves its source unread because the buffer pauses the feed of its
-  /// process-controlled stream for a lagging reader. Only a source that waits (sourceWaits) is left
-  /// unread: a pipe writer or TCP sender blocks and loses nothing, where a datagram source would
-  /// lose what is not read. Before any of its tracks is valid the input reads on, since processes
-  /// start only once tracks are. The input also stops where the buffer would pause the feed
-  /// (FeedHolds): a sender that waited sends what it fell behind on at once, and the buffer notices
-  /// the lead that makes only on its next scan of its readers.
+  /// process-controlled stream for a lagging reader (feedPaused). A source whose sender drops a
+  /// connection it cannot send on (sourceHoldLimited) is left unread for at most limitedHoldMs of
+  /// one pause; from then on the input reads it and drops what it reads (discardFeedPacket) until
+  /// the pause ends, as losing that part beats losing the source. The next pause holds it again.
   bool Input::sourceHeldByFeedPause() {
+    if (!feedPaused()) {
+      endFeedDiscard();
+      feedPausedSinceMs = 0;
+      return false;
+    }
+    if (!sourceHoldLimited) { return true; }
+    const uint64_t now = Util::bootMS();
+    if (!feedPausedSinceMs) { feedPausedSinceMs = now; }
+    if (feedDiscardSinceMs) { return false; }
+    if (now - feedPausedSinceMs < limitedHoldMs) { return true; }
+    INFO_MSG("The feed stayed paused for %" PRIu64 " ms: reading the source on and dropping it until the pause ends",
+             now - feedPausedSinceMs);
+    feedDiscardSinceMs = now;
+    feedDiscardFrames = 0;
+    return false;
+  }
+
+  /// Ends dropping the source for a feed pause that outlasted its hold, if this input does, and logs
+  /// what it dropped: once per pause, when the pause or the input ends.
+  void Input::endFeedDiscard() {
+    if (!feedDiscardSinceMs) { return; }
+    WARN_MSG("Dropped %" PRIu64 " frames, %" PRIu64 " ms of the source, in %" PRIu64
+             " ms of a feed pause that outlasted the %" PRIu64 " ms its sender waits",
+             feedDiscardFrames, feedDiscardFrames ? feedDiscardLastMs - feedDiscardFirstMs : 0,
+             Util::bootMS() - feedDiscardSinceMs, limitedHoldMs);
+    feedDiscardSinceMs = 0;
+  }
+
+  /// Drops a packet this input read from its source while a feed pause outlasted the hold of its
+  /// source (sourceHeldByFeedPause), counting it among the frames the stream lost; false while the
+  /// input buffers what it reads.
+  bool Input::discardFeedPacket(uint64_t packTime, size_t track) {
+    if (!feedDiscardSinceMs) { return false; }
+    if (!feedDiscardFrames || packTime < feedDiscardFirstMs) { feedDiscardFirstMs = packTime; }
+    if (!feedDiscardFrames || packTime > feedDiscardLastMs) { feedDiscardLastMs = packTime; }
+    ++feedDiscardFrames;
+    noteLostFrame(packTime, M.getLastms(track));
+    return true;
+  }
+
+  /// Whether the buffer pauses the feed of the process-controlled stream of this input for a
+  /// lagging reader, for a source that waits (sourceWaits): a pipe writer or TCP sender blocks and
+  /// loses nothing, where a datagram source would lose what is not read. Before any of its tracks
+  /// is valid the input reads on, since processes start only once tracks are. The input also stops
+  /// where the buffer would pause the feed (FeedHolds): a sender that waited sends what it fell
+  /// behind on at once, and the buffer notices the lead that makes only on its next scan of its
+  /// readers.
+  bool Input::feedPaused() {
     if (!sourceWaits || !M) { return false; }
     const std::set<size_t> tracks = M.getMySourceTracks(getpid());
     if (tracks.empty()) { return false; }
@@ -1298,7 +1345,7 @@ namespace Mist{
     }
     while (thisPacket && config->is_active && userSelect[thisIdx]) {
       if (!keepFeeding()) { return; }
-      bufferLivePacket(thisPacket);
+      if (!discardFeedPacket(thisPacket.getTime(), thisIdx)) { bufferLivePacket(thisPacket); }
       // A source that waits is left unread while the feed is paused, so its writer waits on the full
       // pipe or socket. The pause is a flag on the stream state page that nothing signals, so it is polled at
       // the interval the realtime file input polls it at.

@@ -16,7 +16,11 @@
 #
 # MIST_PIPE_HOLD_MODE=http-ts, http-mkv: as ts and mkv, with the source served over HTTP and pulled
 # by MistInTS and MistInEBML. A TCP connection holds its sender like a pipe does: while the input
-# leaves it unread, the server blocks on its full socket.
+# leaves it unread, the server blocks on its full socket. Unlike a pipe writer, the server drops a
+# connection that accepted no data for 25 s, as nginx (send_timeout), CloudFront and Mist's own
+# outputs do after 15 to 60 s. A pause outlasts that, so the input holds the source for at most
+# 20 s of each pause and drops what it reads after that: the server keeps sending the whole
+# source, the input logs what it dropped, and the recording misses only that.
 #
 # MIST_PIPE_HOLD_MODE=http-mkv-unheld: as unheld, with the source served over HTTP and pulled by
 # MistInEBML. A live HTTP source cannot be seeked in, so the input has to start a buffer and feed it.
@@ -278,6 +282,7 @@ case "$mode" in
     cat >"$work/server.py" <<'SERVER'
 import os, socket, subprocess, sys
 port_file, script = sys.argv[1], sys.argv[2]
+SEND_TIMEOUT = 25
 server = socket.socket()
 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 server.bind(('127.0.0.1', 0))
@@ -301,12 +306,16 @@ while True:
         continue
     source = subprocess.Popen([script], stdout=subprocess.PIPE)
     sent = 0
+    # Each write of a small part may wait SEND_TIMEOUT for the reader, which makes it the longest
+    # time between two writes that accepted data, as nginx's send_timeout.
+    conn.settimeout(SEND_TIMEOUT)
     try:
         while True:
             data = source.stdout.read1(65536)
             if not data:
                 break
-            conn.sendall(data)
+            for part in range(0, len(data), 8192):
+                conn.sendall(data[part:part + 8192])
             sent += len(data)
     except OSError as error:
         source.kill()
@@ -486,19 +495,21 @@ if [ -n "$unheld" ]; then
 fi
 
 # The sink reads nothing until the buffer logs that it paused the feed for the recording (or 60 s
-# passed, which fails the hold check below), then drains at sink_speed x the source bitrate. It
-# writes unbuffered, so the recording's size shows how far the sink got at any moment.
+# passed, which fails the hold check below), then drains at sink_speed x the source bitrate, after
+# sink_stall more seconds. It writes unbuffered, so the recording's size shows how far the sink got
+# at any moment.
 recording="$work/recording.mkv"
 throttle="$work/throttle.py"
 cat >"$throttle" <<'EOF'
 import sys, time
-dst, rate, log = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+dst, rate, log, stall = sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.argv[4])
 deadline = time.monotonic() + 60
 while time.monotonic() < deadline:
     with open(log, errors='replace') as f:
         if 'Processing feed paused: source leads the slowest reader' in f.read():
             break
     time.sleep(0.1)
+time.sleep(stall)
 with open(dst, 'wb', buffering=0) as o:
     start = time.monotonic()
     n = 0
@@ -512,8 +523,12 @@ with open(dst, 'wb', buffering=0) as o:
         if ahead > 0:
             time.sleep(ahead)
 EOF
-recording_timeout=$((source_duration / sink_speed + 180))
-("$timeout_program" "$recording_timeout" env TMP="$ipc_root" MIST_CONTROL=1 "$output_ebml" -s "$stream" -- - 2>"$work/output.log" | "$python" "$throttle" "$recording" "$sink_rate" "$work/input.log" || true) &
+# For an HTTP source the sink reads nothing for sink_stall seconds of the first pause as well, as a
+# recording that finalizes a chapter does: a pause longer than the server waits for its reader.
+sink_stall=0
+case "$mode" in http-ts | http-mkv) sink_stall=45 ;; esac
+recording_timeout=$((source_duration / sink_speed + 180 + sink_stall))
+("$timeout_program" "$recording_timeout" env TMP="$ipc_root" MIST_CONTROL=1 "$output_ebml" -s "$stream" -- - 2>"$work/output.log" | "$python" "$throttle" "$recording" "$sink_rate" "$work/input.log" "$sink_stall" || true) &
 recorder_pid=$!
 if [ -n "$gate" ]; then
   wait_for 60 "the recorder to join the stream" "$work/output.log" 'Recording will start at timestamp'
@@ -576,6 +591,20 @@ if [ "$recorded_bytes" -eq 0 ]; then
   echo "recording is empty" >&2
   exit 1
 fi
+case "$mode" in
+  http-*) limited_hold=1 ;;
+  *) limited_hold= ;;
+esac
+if [ -n "$limited_hold" ]; then
+  if grep -hE 'the reader left after [1-9][0-9]* bytes' "$work/server.log"; then
+    echo "the server dropped the connection of an input that left it unread for its whole send timeout" >&2
+    exit 1
+  fi
+  if ! grep -hE 'Dropped [0-9]+ frames, [0-9]+ ms of the source' "$work/input.log"; then
+    echo "no feed pause outlasted the input's hold of an HTTP source" >&2
+    exit 1
+  fi
+fi
 if grep -hE 'Data page .* was deleted|Timeout while waiting for requested key|data wait timeout|refused|ended the recording before' \
   "$work"/*.log; then
   echo "processing readers lost source data" >&2
@@ -588,6 +617,13 @@ fi
 if [ "$pauses" -lt 1 ]; then
   echo "slow sink never exercised the processing feed hold" >&2
   exit 1
+fi
+# What the input dropped leaves a gap in the stream's time, which the source leads the recording by
+# at the next pause; the checks below are about a source that loses nothing.
+if [ -n "$limited_hold" ]; then
+  echo "the $scheme input kept its connection through $pauses feed pauses; the recording holds $recorded_packets of" \
+    "$source_packets video packets"
+  exit 0
 fi
 # The input stops reading where the buffer pauses the feed, so each pause finds the source at most
 # one read past the hold threshold. An input that reads what its writer fell behind on until the

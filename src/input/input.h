@@ -91,12 +91,30 @@ namespace Mist {
     }; // For live streams: to update the stats with correct values.
     virtual void streamMainLoop();
     virtual void realtimeMainLoop();
+  public:
+    bool discardFeedPacket(uint64_t packTime, size_t track);
+
+  protected:
     /// Whether the sender of this live input's source waits while the input does not read it: a
     /// pipe (a command it started, standard input, a passed descriptor or a named pipe) blocks its
     /// writer while it is full, and a TCP connection, such as an HTTP pull, its sender. Such a
     /// source can wait out a processing feed pause without losing data.
     bool sourceWaits = false;
+    /// Whether the sender of a source that waits drops a connection it cannot send on for a while,
+    /// as HTTP servers and CDNs do after 15 to 60 s: such a source is held for at most
+    /// limitedHoldMs of one feed pause (see sourceHeldByFeedPause).
+    bool sourceHoldLimited = false;
+    /// How long one feed pause leaves a source whose sender drops it (sourceHoldLimited) unread, in
+    /// milliseconds, before the input reads on and drops what it reads until the pause ends.
+    static const uint64_t limitedHoldMs = 20000;
+    uint64_t feedPausedSinceMs = 0; ///< when the current feed pause began, 0 outside one
+    uint64_t feedDiscardSinceMs = 0; ///< when this input began dropping its source, 0 while it buffers
+    uint64_t feedDiscardFrames = 0; ///< frames dropped since feedDiscardSinceMs
+    uint64_t feedDiscardFirstMs = 0; ///< time of the first of them
+    uint64_t feedDiscardLastMs = 0; ///< time of the newest of them
     bool sourceHeldByFeedPause();
+    bool feedPaused();
+    void endFeedDiscard();
     virtual uint64_t feedTrackReadMs(size_t track);
     bool feedBufferRunning();
     pid_t feedBufferPid = 0; ///< the stream's buffer, from its input PID page

@@ -137,6 +137,7 @@ void parseThread(Mist::InputTS *input){
               continue;
             }
           }
+          if (input->discardFeedPacket(adjustTime, idx)) { continue; }
           input->bufferLivePacket(adjustTime, pack.getInt("offset"), idx, data, dataLen,
                                 pack.getInt("bpos"), pack.getFlag("keyframe"));
         }
@@ -452,6 +453,7 @@ namespace Mist{
     standAlone = reader.isSeekable();
     // A live source read this way comes over a TCP connection (HTTP) or from a pipe.
     sourceWaits = !standAlone;
+    sourceHoldLimited = sourceWaits && !url.isLocalPath();
     if (!reader){
       Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", HTTP::logTarget(inCfg).c_str());
       return false;

@@ -704,10 +704,10 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('An mkv-exec source into a processing stream waits for a slow recording', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'mkv'},
            suite: 'Processing', timeout: 420, is_parallel: false)
-      test('An HTTP TS pull into a processing stream waits for a slow recording', processingpipeholdtest,
+      test('An HTTP TS pull into a processing stream waits for a slow recording as long as its server waits', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'http-ts'},
            suite: 'Processing', timeout: 420, is_parallel: false)
-      test('An HTTP MKV pull into a processing stream waits for a slow recording', processingpipeholdtest,
+      test('An HTTP MKV pull into a processing stream waits for a slow recording as long as its server waits', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'http-mkv'},
            suite: 'Processing', timeout: 420, is_parallel: false)
       test('A ts-exec source into a processing stream that nothing holds goes at its own pace', processingpipeholdtest,

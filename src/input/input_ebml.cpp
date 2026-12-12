@@ -184,6 +184,7 @@ namespace Mist{
       standAlone = inFile.isSeekable();
       // A live source read this way comes over a TCP connection (HTTP) or from a pipe.
       sourceWaits = !standAlone;
+      sourceHoldLimited = sourceWaits && !HTTP::localURIResolver().link(config->getString("input")).isLocalPath();
     }
     inFile.binaryMode();
     return true;
