@@ -311,7 +311,7 @@ dashAnalyser::dashAnalyser(Util::Config conf) : analysers(conf){
   // url:
   INFO_MSG("server: %s port: %d", server.c_str(), port);
   urlPrependStuff = url.substr(0, url.rfind("/") + 1);
-  INFO_MSG("prepend stuff: %s", urlPrependStuff.c_str());
+  INFO_MSG("prepend stuff: %s", HTTP::logTarget(urlPrependStuff).c_str());
   if (!conn){conn.open(server, port, false);}
 
   pos = 0;
@@ -360,7 +360,8 @@ dashAnalyser::dashAnalyser(Util::Config conf) : analysers(conf){
     snprintf(charBuf, 512, streamData[i].initialization.c_str(), streamData[i].trackID);
     streamData[i].initURL.assign(charBuf);
     INFO_MSG("init url for adaptationSet %d trackID %ld: %s ", streamData[i].adaptationSet,
-             streamData[i].trackID, streamData[i].initURL.c_str());
+             streamData[i].trackID,
+             HTTP::logTarget(streamData[i].initURL).c_str());
   }
 }
 
@@ -504,7 +505,7 @@ int main2(int argc, char **argv){
   // url:
   INFO_MSG("server: %s port: %d", server.c_str(), port);
   std::string urlPrependStuff = url.substr(0, url.rfind("/") + 1);
-  INFO_MSG("prepend stuff: %s", urlPrependStuff.c_str());
+  INFO_MSG("prepend stuff: %s", HTTP::logTarget(urlPrependStuff).c_str());
   if (!conn){conn.open(server, port, false);}
   unsigned int pos = 0;
   HTTP::Parser H;
@@ -551,7 +552,8 @@ int main2(int argc, char **argv){
     snprintf(charBuf, 512, streamData[i].initialization.c_str(), streamData[i].trackID);
     streamData[i].initURL.assign(charBuf);
     INFO_MSG("init url for adaptationSet %d trackID %ld: %s ", streamData[i].adaptationSet,
-             streamData[i].trackID, streamData[i].initURL.c_str());
+             streamData[i].trackID,
+             HTTP::logTarget(streamData[i].initURL).c_str());
   }
 
   while (currentPos.size() && (abortTime <= 0 || Util::bootSecs() < startTime + abortTime)){

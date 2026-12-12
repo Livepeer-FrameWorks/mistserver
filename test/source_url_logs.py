@@ -25,6 +25,7 @@ SOURCE = re.compile(
     r"""|\bcmd(?:line)?\.str\(\)|(?:\.|->)uri\.c_str\(\)"""
     r"""|(?<!\w)(?:inCfg|inpt|input|uri|url|uriSrc|relurl|urlBuffer|newUrl|lastRequestedSetup|location"""
     r"""|serviceUrl|snapshotUri|xaddrs|mediaXAddr|webControlUrl|srcPath|playlistFile|playlistLocation|tmpFn"""
+    r"""|ctrlUrl|urlPrependStuff|initURL"""
     r"""|streamid|source|oriSource|currentSource)\.c_str\(\)|\burl\.(?:path|args)\.c_str\(\)""")
 # Names that hold a source URL in one file and something else elsewhere.
 LOCAL = {

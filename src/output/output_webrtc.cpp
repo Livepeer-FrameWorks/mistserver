@@ -515,7 +515,7 @@ namespace Mist{
 
       if (dl.getHeader("Location").size()){
         ctrlUrl = HTTP::URL(config->getString("target")).link(dl.getHeader("Location")).getUrl();
-        INFO_MSG("Control URL: %s", ctrlUrl.c_str());
+        INFO_MSG("Control URL: %s", HTTP::logTarget(ctrlUrl).c_str());
       }
 
       SDP::Session response;
@@ -554,7 +554,7 @@ namespace Mist{
     if (ctrlUrl.size()){
       HTTP::Downloader dl;
       dl.destinationCheck = HTTP::pushMayConnect;
-      INFO_MSG("Sending DELETE to %s", ctrlUrl.c_str());
+      INFO_MSG("Sending DELETE to %s", HTTP::logTarget(ctrlUrl).c_str());
       dl.get(HTTP::URL(ctrlUrl), "DELETE");
     }
   }
