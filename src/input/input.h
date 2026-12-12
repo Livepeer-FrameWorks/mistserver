@@ -91,10 +91,11 @@ namespace Mist {
     }; // For live streams: to update the stats with correct values.
     virtual void streamMainLoop();
     virtual void realtimeMainLoop();
-    /// Whether this live input reads its source from a pipe (a command it started, standard input,
-    /// a passed descriptor or a named pipe). The writer of a pipe blocks while it is full, so such a
+    /// Whether the sender of this live input's source waits while the input does not read it: a
+    /// pipe (a command it started, standard input, a passed descriptor or a named pipe) blocks its
+    /// writer while it is full, and a TCP connection, such as an HTTP pull, its sender. Such a
     /// source can wait out a processing feed pause without losing data.
-    bool pipeSource = false;
+    bool sourceWaits = false;
     bool sourceHeldByFeedPause();
     virtual uint64_t feedTrackReadMs(size_t track);
     bool feedBufferRunning();

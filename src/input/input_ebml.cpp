@@ -144,7 +144,7 @@ namespace Mist{
   bool InputEBML::preRun(){
     if (config->getString("input").substr(0, 9) == "mkv-exec:"){
       standAlone = false;
-      pipeSource = true;
+      sourceWaits = true;
       std::deque<std::string> args;
       Util::shellSplit(config->getString("input").substr(9), args);
       if (!Util::Procs::prepareConfigured(args)) {
@@ -171,7 +171,7 @@ namespace Mist{
     }
     if (config->getString("input") == "-"){
       standAlone = false;
-      pipeSource = true;
+      sourceWaits = true;
       inFile.open(0);
     }else{
       // open File
@@ -182,6 +182,8 @@ namespace Mist{
         return false;
       }
       standAlone = inFile.isSeekable();
+      // A live source read this way comes over a TCP connection (HTTP) or from a pipe.
+      sourceWaits = !standAlone;
     }
     inFile.binaryMode();
     return true;

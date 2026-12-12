@@ -24,7 +24,7 @@ namespace Mist{
   }
 
   bool InputH264::openStreamSource(){
-    pipeSource = true;
+    sourceWaits = true;
     if (config->getString("input") != "-"){
       std::deque<std::string> args;
       Util::shellSplit(config->getString("input").substr(10), args);

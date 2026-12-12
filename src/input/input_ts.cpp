@@ -25,7 +25,7 @@ TS::Stream liveStream;
 Util::Config *cfgPointer = NULL;
 
 #define THREAD_TIMEOUT 15
-/// How much of a pipe source the track threads may have left to buffer before it is read further.
+/// How much of a source that waits the track threads may have left to buffer before it is read further.
 #define PIPE_UNBUFFERED_MS 5000
 std::map<size_t, uint64_t> threadTimer;
 
@@ -391,7 +391,7 @@ namespace Mist{
     // streamed standard input
     if (inCfg == "-"){
       standAlone = false;
-      pipeSource = true;
+      sourceWaits = true;
       if (skipPipes){return true;}
       reader.open(0);
       return reader;
@@ -399,7 +399,7 @@ namespace Mist{
     //file descriptor input
     if (inCfg.substr(0, 5) == "fd://"){
       standAlone = false;
-      pipeSource = true;
+      sourceWaits = true;
       if (skipPipes){return true;}
       int fd = atoi(inCfg.c_str() + 5);
       INFO_MSG("Opening file descriptor %s (%d)", HTTP::logTarget(inCfg).c_str(), fd);
@@ -410,7 +410,7 @@ namespace Mist{
     if (inCfg.substr(0, 8) == "ts-exec:" || srtCommand.size()) {
       standAlone = false;
       // srt-live-transmit receives over UDP: whatever it cannot write to a full pipe, SRT drops.
-      pipeSource = srtCommand.empty();
+      sourceWaits = srtCommand.empty();
       if (skipPipes){return true;}
       std::deque<std::string> args = srtCommand;
       if (args.size() && !pinSrtSource(srtCommand[1], args[1])) {
@@ -435,7 +435,7 @@ namespace Mist{
     // streamed file, usually a named pipe
     if (inCfg.substr(0, 9) == "stream://"){
       standAlone = false;
-      pipeSource = true;
+      sourceWaits = true;
       FILE *inFile = fopen(inCfg.c_str() + 9, "r");
       if (!inFile){
         Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", HTTP::logTarget(inCfg).c_str());
@@ -450,6 +450,8 @@ namespace Mist{
     if (url.protocol == "https-ts"){url.protocol = "https";}
     reader.open(url);
     standAlone = reader.isSeekable();
+    // A live source read this way comes over a TCP connection (HTTP) or from a pipe.
+    sourceWaits = !standAlone;
     if (!reader){
       Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", HTTP::logTarget(inCfg).c_str());
       return false;
@@ -677,7 +679,7 @@ namespace Mist{
     }
     while (config->is_active){
       bool held = false;
-      if (pipeSource) {
+      if (sourceWaits) {
         std::lock_guard<std::mutex> guard(threadClaimMutex);
         held = sourceHeldByFeedPause();
         // The packets read after a hold arrive late by its length; the track threads buffer under
@@ -693,19 +695,19 @@ namespace Mist{
         }
         wasHeld = held;
         if (held) {
-          // The track threads have nothing to parse until the pipe is read again; a held pipe is
+          // The track threads have nothing to parse until the source is read again; a held source is
           // not a source that went quiet.
           for (std::map<size_t, uint64_t>::iterator it = threadTimer.begin(); it != threadTimer.end(); ++it) {
             it->second = Util::bootSecs();
           }
         }
       }
-      // The track threads buffer what this loop parsed. A pipe source is not read further while a
+      // The track threads buffer what this loop parsed. A source that waits is not read further while a
       // thread has more than PIPE_UNBUFFERED_MS of it left to buffer: a thread that fell behind
       // on a busy host would otherwise buffer seconds of source at once, and the readers of the
       // stream would see that as a jump instead of the pace the feed holds them to.
       bool behind = false;
-      if (pipeSource && !held && M) {
+      if (sourceWaits && !held && M) {
         std::lock_guard<std::mutex> guard(threadClaimMutex);
         for (const size_t track : M.getMySourceTracks(getpid())) {
           if (!M.trackLoaded(track) || !M.trackValid(track)) { continue; }
@@ -730,7 +732,7 @@ namespace Mist{
           Util::logExitReason(ER_SHM_LOST, "buffer gone while it paused the feed");
           return;
         }
-        // The pipe stays unread while the feed is paused, so its writer waits on the full pipe. The
+        // The source stays unread while the feed is paused, so its writer waits on the full pipe or socket. The
         // pause is a flag on the stream state page that nothing signals, so it is polled at the
         // interval the realtime file input polls it at.
         noDataSince = Util::bootSecs();

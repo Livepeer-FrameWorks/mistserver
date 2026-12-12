@@ -1209,14 +1209,14 @@ namespace Mist{
   }
 
   /// Whether this input leaves its source unread because the buffer pauses the feed of its
-  /// process-controlled stream for a lagging reader. Only a pipe source waits: its writer blocks on
-  /// the full pipe and loses nothing, where a network source would lose what it cannot send. Before
-  /// any of its tracks is valid the input reads on, since processes start only once tracks are.
-  /// The input also stops where the buffer would pause the feed (FeedHolds): a writer that waited
-  /// on the pipe sends what it fell behind on at once, and the buffer notices the lead that makes
-  /// only on its next scan of its readers.
+  /// process-controlled stream for a lagging reader. Only a source that waits (sourceWaits) is left
+  /// unread: a pipe writer or TCP sender blocks and loses nothing, where a datagram source would
+  /// lose what is not read. Before any of its tracks is valid the input reads on, since processes
+  /// start only once tracks are. The input also stops where the buffer would pause the feed
+  /// (FeedHolds): a sender that waited sends what it fell behind on at once, and the buffer notices
+  /// the lead that makes only on its next scan of its readers.
   bool Input::sourceHeldByFeedPause() {
-    if (!pipeSource || !M) { return false; }
+    if (!sourceWaits || !M) { return false; }
     const std::set<size_t> tracks = M.getMySourceTracks(getpid());
     if (tracks.empty()) { return false; }
     const IPC::sharedPage & statePage = Util::streamStatePage(streamName);
@@ -1299,8 +1299,8 @@ namespace Mist{
     while (thisPacket && config->is_active && userSelect[thisIdx]) {
       if (!keepFeeding()) { return; }
       bufferLivePacket(thisPacket);
-      // A pipe source is left unread while the feed is paused, so its writer waits on the full
-      // pipe. The pause is a flag on the stream state page that nothing signals, so it is polled at
+      // A source that waits is left unread while the feed is paused, so its writer waits on the full
+      // pipe or socket. The pause is a flag on the stream state page that nothing signals, so it is polled at
       // the interval the realtime file input polls it at.
       bool held = false;
       while (config->is_active && sourceHeldByFeedPause()) {
