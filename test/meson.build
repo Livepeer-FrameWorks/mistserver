@@ -37,6 +37,11 @@ socketblockedsendtest = executable('socketblockedsendtest', 'socket_blocked_send
 test('A blocking send keeps calling back while its destination reads nothing', socketblockedsendtest,
      suite: 'Sockets')
 
+socketsendstalltest = executable('socketsendstalltest', 'socket_send_stall_unit.cpp', header_tgts,
+                                 dependencies: libmist_dep)
+test('A blocking send ends on a stop or a destination that accepts nothing for its stall limit',
+     socketsendstalltest, suite: 'Sockets', timeout: 90)
+
 sourceaddresstest = executable('sourceaddresstest', 'source_address_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Sources reach public hosts and their own host only', sourceaddresstest, suite: 'HTTP')
 if exec_tgts.has_key('MistInTS')

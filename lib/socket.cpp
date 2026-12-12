@@ -84,6 +84,14 @@ void Socket::setBlockedSendCallback(void (*callback)()) {
   blockedSendCallback = callback;
 }
 
+static bool blockedSendEndsOnStop = false;
+static uint64_t blockedSendStallMs = 0;
+
+void Socket::setBlockedSendLimits(bool endOnStop, uint64_t stallMs) {
+  blockedSendEndsOnStop = endOnStop;
+  blockedSendStallMs = stallMs;
+}
+
 int Socket::getAddrInfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
   AddrInfoResolver resolve = addrInfoResolver ? addrInfoResolver : ::getaddrinfo;
   uint64_t deadline = Util::bootMS() + connectTimeoutMs;
@@ -1856,11 +1864,11 @@ void Socket::Connection::send(const char *data, size_t len) {
   // Let's not write nothing, shall we?
   if (!len) { return; }
 
-  // A blocking send with a blocked-send callback writes non-blocking and waits for the
-  // destination in one-second poll() slices, so the callback runs while the destination is not
-  // reading. The descriptor's own flags are restored before returning.
+  // A blocking send with a blocked-send callback or limits writes non-blocking and waits for the
+  // destination in one-second poll() slices, so the callback runs and the limits apply while the
+  // destination is not reading. The descriptor's own flags are restored before returning.
   int restoreFlags = -1;
-  bool sliceWaits = blocking && blockedSendCallback && sSend >= 0;
+  bool sliceWaits = blocking && (blockedSendCallback || blockedSendEndsOnStop || blockedSendStallMs) && sSend >= 0;
 #ifdef SSL
   if (sslConnected) { sliceWaits = false; }
 #endif
@@ -1874,6 +1882,7 @@ void Socket::Connection::send(const char *data, size_t len) {
 
   // Attempt to send the (new) data immediately without buffering
   size_t i = 0;
+  uint64_t lastProgress = Util::bootMS();
   do {
     size_t written = iwrite(data + i, std::min(len - i, (size_t)SOCKETSIZE));
     // A write that failed closed the connection: the rest has nowhere to go.
@@ -1885,12 +1894,32 @@ void Socket::Connection::send(const char *data, size_t len) {
       break;
     }
     i += written;
+    if (written) { lastProgress = Util::bootMS(); }
     if (!written && restoreFlags != -1 && i < len && connected()) {
       struct pollfd pfd;
       pfd.fd = sSend;
       pfd.events = POLLOUT;
       pfd.revents = 0;
-      if (poll(&pfd, 1, 1000) == 0) { blockedSendCallback(); }
+      int sliceMs = 1000;
+      if (blockedSendStallMs) {
+        const uint64_t waited = Util::bootMS() - lastProgress;
+        sliceMs = waited >= blockedSendStallMs ? 0 : (int)std::min<uint64_t>(sliceMs, blockedSendStallMs - waited);
+      }
+      const int ready = poll(&pfd, 1, sliceMs);
+      if (ready == 0 && blockedSendCallback) { blockedSendCallback(); }
+      const uint64_t stalledMs = Util::bootMS() - lastProgress;
+      if (blockedSendStallMs && stalledMs >= blockedSendStallMs) {
+        Util::logExitReason(ER_CLEAN_REMOTE_CLOSE, "client accepted no data for %" PRIu64 " ms", stalledMs);
+        WARN_MSG("Dropping a connection that accepted no data for %" PRIu64 " ms", stalledMs);
+        close();
+        break;
+      }
+      // Once told to stop, a destination that took nothing for a whole slice is not waited for.
+      if (blockedSendEndsOnStop && ready == 0 && Util::Config::stopRequested()) {
+        MEDIUM_MSG("Stopping with %zu bytes unsent to a destination that accepts no data", len - i);
+        close();
+        break;
+      }
     }
   } while (i < len && connected());
   // A send that failed closed the connection; its descriptor number may be reused already.

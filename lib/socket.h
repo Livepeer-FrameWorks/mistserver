@@ -123,6 +123,15 @@ namespace Socket{
   /// accept more data. While one is set, blocking sends on plain descriptors wait in poll() instead
   /// of inside write(); null restores waiting inside write().
   void setBlockedSendCallback(void (*callback)());
+  /// How long a destination may accept no byte of pending data, in milliseconds, before a send
+  /// limited by setBlockedSendLimits drops it, like nginx's send_timeout.
+  const uint64_t sendStallTimeout = 60000;
+  /// Limits the blocking sends on plain descriptors of this process, which then wait for their
+  /// destination in one-second poll() slices. A send closes its connection and returns once this
+  /// process was told to stop (endOnStop) and its destination accepted nothing for a slice, or once
+  /// its destination accepted no data for stallMs (0: no limit). The stall time runs from the start
+  /// of a send or its last progress, so a connection with nothing pending is never timed.
+  void setBlockedSendLimits(bool endOnStop, uint64_t stallMs);
   // Returns a list of local addresses
   void getLocal(std::deque<std::string> & addrs);
   /// Returns true if given human-readable address (address, not hostname) is a local address.

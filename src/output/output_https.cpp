@@ -17,8 +17,6 @@ namespace Mist{
       std::string crtFile, keyFile;
   };
   std::deque<crtAndKey> srvcerts;
-  /// A client that accepts no byte of a response for this long, in milliseconds, is gone.
-  static const uint64_t writeStallTimeout = 60000;
 
   static int cert_callback(void *p_info, mbedtls_ssl_context *ssl, const unsigned char *name, size_t name_len) {
     std::string sniName((char *)name, name_len);
@@ -341,7 +339,7 @@ namespace Mist{
               http.close();
               break;
             }
-            if (!config->is_active || Util::bootMS() - lastProgress > writeStallTimeout) {
+            if (!config->is_active || Util::bootMS() - lastProgress > Socket::sendStallTimeout) {
               Util::logExitReason(ER_CLEAN_REMOTE_CLOSE, "SSL client accepted no data for %" PRIu64 " ms", Util::bootMS() - lastProgress);
               http.close();
               break;

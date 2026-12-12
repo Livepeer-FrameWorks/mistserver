@@ -229,6 +229,10 @@ namespace Mist{
       if (targetParams.count("unmask")){DTSC::trackValidMask = TRACK_VALID_ALL;}
     }
     /*LTS-END*/
+    // A send blocked on a viewer that stopped reading ends with a stop, as does one blocked on a
+    // recording or push target; only a viewer is dropped after accepting nothing for a while, as a
+    // target's own errors and timeouts end the output.
+    Socket::setBlockedSendLimits(true, isRecording() ? 0 : Socket::sendStallTimeout);
   }
 
   bool Output::isFileTarget(){
