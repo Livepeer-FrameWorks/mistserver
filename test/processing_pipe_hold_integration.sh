@@ -14,6 +14,13 @@
 # MIST_PIPE_HOLD_MODE=mkv: as ts, with an mkv-exec: source read by MistInEBML, whose packets go
 # through the generic live input loop.
 #
+# MIST_PIPE_HOLD_MODE=http-ts, http-mkv: as ts and mkv, with the source served over HTTP and pulled
+# by MistInTS and MistInEBML. A TCP connection holds its sender like a pipe does: while the input
+# leaves it unread, the server blocks on its full socket.
+#
+# MIST_PIPE_HOLD_MODE=http-mkv-unheld: as unheld, with the source served over HTTP and pulled by
+# MistInEBML. A live HTTP source cannot be seeked in, so the input has to start a buffer and feed it.
+#
 # MIST_PIPE_HOLD_MODE=h264: as ts, with a video-only h264-exec: source of raw Annex B read by
 # MistInH264. The input has to end at the end of its source with every frame recorded.
 #
@@ -93,6 +100,16 @@ case "$mode" in
     scheme=mkv-exec
     muxer=matroska
     ;;
+  http-ts)
+    input=$input_ts
+    scheme=http-ts
+    muxer=mpegts
+    ;;
+  http-mkv | http-mkv-unheld)
+    input=$input_ebml
+    scheme=http
+    muxer=matroska
+    ;;
   h264 | h264-unheld)
     input=$input_h264
     scheme=h264-exec
@@ -113,6 +130,7 @@ controller_pid=
 input_pid=
 recorder_pid=
 sampler_pid=
+server_pid=
 
 cleanup() {
   status=$?
@@ -142,6 +160,10 @@ cleanup() {
   if [ -n "$input_pid" ]; then
     kill -TERM "$input_pid" >/dev/null 2>&1 || true
     wait "$input_pid" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$server_pid" ]; then
+    kill -TERM "$server_pid" >/dev/null 2>&1 || true
+    wait "$server_pid" >/dev/null 2>&1 || true
   fi
   if [ -n "$controller_pid" ]; then
     TMP="$ipc_root" MIST_CONTROL=1 "$util_nuke" "$stream" >/dev/null 2>&1 || true
@@ -207,7 +229,7 @@ always_on=false
 # the source goes at real time until the recorder joined, and at its own pace from then on.
 gate=
 case "$mode" in
-  ts | mkv | h264 | ts-buffer-killed | mkv-buffer-killed)
+  ts | mkv | h264 | ts-buffer-killed | mkv-buffer-killed | http-ts | http-mkv)
     gate="$work/recorder.joined"
     realtime_rate=$(awk -v b="$source_bytes" -v d="$source_duration" 'BEGIN { printf "%d", b / d }')
     cat >"$work/source.sh" <<EOF
@@ -240,6 +262,66 @@ EOF
     chmod +x "$work/source.sh"
     source_url="$scheme:$work/source.sh"
     allowed_commands="$work/source.sh"
+    ;;
+esac
+if [ "$mode" = "http-mkv-unheld" ]; then
+  cat >"$work/source.sh" <<EOF
+#!/bin/sh
+exec "$ffmpeg" -hide_banner -loglevel error -nostdin -readrate $source_speed -i "$source_media" $source_streams -f $muxer pipe:1
+EOF
+  chmod +x "$work/source.sh"
+fi
+case "$mode" in
+  http-*)
+    # Serves the output of source.sh to each GET, without a length, so the response ends with the
+    # source. A blocking send holds the source while the input does not read.
+    cat >"$work/server.py" <<'SERVER'
+import os, socket, subprocess, sys
+port_file, script = sys.argv[1], sys.argv[2]
+server = socket.socket()
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(('127.0.0.1', 0))
+server.listen(4)
+with open(port_file + '.tmp', 'w') as f:
+    f.write(str(server.getsockname()[1]))
+os.rename(port_file + '.tmp', port_file)
+while True:
+    conn, _ = server.accept()
+    request = b''
+    while b'\r\n\r\n' not in request:
+        data = conn.recv(4096)
+        if not data:
+            break
+        request += data
+    sys.stderr.write('request: %s\n' % request.split(b'\r\n', 1)[0].decode(errors='replace'))
+    sys.stderr.flush()
+    conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n')
+    if not request.startswith(b'GET '):
+        conn.close()
+        continue
+    source = subprocess.Popen([script], stdout=subprocess.PIPE)
+    sent = 0
+    try:
+        while True:
+            data = source.stdout.read1(65536)
+            if not data:
+                break
+            conn.sendall(data)
+            sent += len(data)
+    except OSError as error:
+        source.kill()
+        sys.stderr.write('the reader left after %d bytes: %s\n' % (sent, error))
+    sys.stderr.write('sent %d bytes\n' % sent)
+    sys.stderr.flush()
+    conn.close()
+    source.wait()
+SERVER
+    "$python" "$work/server.py" "$work/server.port" "$work/source.sh" 2>"$work/server.log" &
+    server_pid=$!
+    wait_for 10 "the source server" "$work/server.port" '[0-9]'
+    extension=ts
+    case "$mode" in http-mkv*) extension=mkv ;; esac
+    source_url="$scheme://127.0.0.1:$(cat "$work/server.port")/source.$extension"
     ;;
 esac
 process_controlled=true
@@ -366,7 +448,7 @@ if [ -n "$silent_source" ]; then
 fi
 
 case "$mode" in
-  unheld | h264-unheld | restart) unheld=1 ;;
+  unheld | h264-unheld | restart | http-mkv-unheld) unheld=1 ;;
   *) unheld= ;;
 esac
 if [ -n "$unheld" ]; then

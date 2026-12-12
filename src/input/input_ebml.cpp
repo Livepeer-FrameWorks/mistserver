@@ -115,6 +115,21 @@ namespace Mist{
         Util::logExitReason(ER_FORMAT_SPECIFIC, "File output in player mode not supported");
         return false;
       }
+      // The angel process takes the lock of the sole input of the stream when needsLock() says so,
+      // before preRun() opened the source. A URL that cannot be seeked in (a live HTTP pull) is
+      // read into a buffer this input starts, which that lock would keep from starting, so whether
+      // it can be seeked in is known before then. The probe is closed so that the angel process
+      // keeps no connection to the source.
+      const std::string input = config->getString("input");
+      if (input != "-" && input.substr(0, 9) != "mkv-exec:" && input.find("://") != std::string::npos) {
+        HTTP::URIReader probe;
+        if (!probe.open(input)) {
+          Util::logExitReason(ER_READ_START_FAILURE, "Opening input '%s' failed", HTTP::logTarget(input).c_str());
+          return false;
+        }
+        standAlone = probe.isSeekable();
+        probe.close();
+      }
     }
     return true;
   }

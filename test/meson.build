@@ -702,6 +702,9 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('A ts-exec source into a processing stream that nothing holds goes at its own pace', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'unheld'},
            suite: 'Processing', timeout: 120, is_parallel: false)
+      test('An HTTP pull of live MKV feeds a buffer', processingpipeholdtest,
+           args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'http-mkv-unheld'},
+           suite: 'Processing', timeout: 120, is_parallel: false)
       test('Thumbs tracks of a ts-exec source that goes silent for 25 s do not count the silence as their jitter',
            processingpipeholdtest, args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts-silent'},
            suite: 'Processing', timeout: 180, is_parallel: false)
