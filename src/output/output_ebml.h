@@ -67,6 +67,7 @@ namespace Mist{
     void byteSeek(size_t startPos);
     bool liveEBMLMode();
     bool sourceWasLive;
+    bool boundedCut; ///< An HTTP request for a time range of the stream instead of the whole file
     std::set<size_t> declaredTracks;
     bool liveClusterBoundaryReady(uint64_t clusterEnd, size_t *readyTracks = 0, size_t *totalTracks = 0);
     void waitForLiveClusterBoundary(uint64_t clusterEnd);

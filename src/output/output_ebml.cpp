@@ -28,6 +28,7 @@ namespace Mist{
     seekSize = 0;
     liveFileClusterOpen = false;
     sourceWasLive = false;
+    boundedCut = false;
     doctype = "matroska";
     readPos = 0;
     seenTime = false;
@@ -292,7 +293,7 @@ namespace Mist{
 
   bool OutEBML::liveEBMLMode() {
     if (!M) { return false; }
-    return sourceWasLive || useLiveEbmlLayout(M.getLive(), isRecording(), isFileTarget(), recordingSourceWasLive);
+    return sourceWasLive || boundedCut || useLiveEbmlLayout(M.getLive(), isRecording(), isFileTarget(), recordingSourceWasLive);
   }
 
   bool OutEBML::bufferedLiveFileClusters() {
@@ -834,6 +835,13 @@ namespace Mist{
       H.SendResponse("200", "OK", myConn);
       myConn.close();
       return;
+    }
+
+    // The byte layout of a VoD file covers all of its media. A time range of it is a different
+    // file whose cluster sizes are only known once they are muxed, so it is streamed like live.
+    boundedCut = false;
+    for (const char *limit : {"start", "stop", "startunix", "stopunix", "duration"}) {
+      if (targetParams.count(limit)) { boundedCut = true; }
     }
 
     // If non-live, we accept range requests
