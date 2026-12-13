@@ -1855,7 +1855,7 @@ namespace Mist{
         size_t mainTrack = getMainSelectedTrack();
         if (mainTrack != INVALID_TRACK_ID){
           int64_t startRec = atoll(targetParams["start"].c_str());
-          if (startRec > M.getNowms(mainTrack)){
+          if (startRec > (int64_t)M.getNowms(mainTrack)) {
             if (!M.getLive()){
               onFail("Playback start past end of non-live source", true);
               return;
