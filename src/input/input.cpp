@@ -1495,6 +1495,11 @@ namespace Mist{
     //That means this must be the first entry in this realtime stream. Create the tracks!
     if (!timeOffset || !validTracks.size()){
       liveMeta.setBootMsOffset(Util::bootMS());
+      // The live timeline is the source's shifted by timeOffset, and its pace follows the
+      // playback speed, so the boot clock maps it to the time of this playback. A source
+      // with a wall clock (HLS PROGRAM-DATE-TIME, Matroska DateUTC) keeps that clock, so
+      // recordings and unix-time cuts of this stream carry the source's own times.
+      if (M.getUTCOffset()) { liveMeta.setUTCOffset(M.getUTCOffset() - timeOffset, M.getUTCSource()); }
       validTracks = M.getValidTracks();
       size_t newID = 0;
       for (std::set<size_t>::iterator it = validTracks.begin(); it != validTracks.end(); ++it){
