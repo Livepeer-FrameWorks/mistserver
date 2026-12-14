@@ -146,8 +146,11 @@ def main():
         print("PASS a simulated live recording keeps its source's wall clock for unix-time cuts", flush=True)
     finally:
         if controller:
-            subprocess.run([str(build / "MistUtilNuke"), stream], env=env, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=10)
+            # Inputs detach from the controller and outlive it until their idle timeout, so stop
+            # both streams' inputs (the cuts boot the VoD's) while the controller owns their IPC.
+            for name in (stream, vod):
+                subprocess.run([str(build / "MistUtilNuke"), name], env=env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=10)
         if controller and controller.poll() is None:
             controller.send_signal(signal.SIGINT)
             try:
