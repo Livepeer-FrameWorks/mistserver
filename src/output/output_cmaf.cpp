@@ -759,7 +759,9 @@ namespace Mist{
                 startTime, targetTime);
     }else if (sscanf(mediaObject.c_str(), "chunk_%" PRIu64 ".*", &startTime) == 1){
       // Logic: calculate targetTime for full segments
-      if (M.getVod()){startTime += M.getFirstms(idx);}
+      // DASH names a timing track fragment exactly, counted from that track's first packet. HLS
+      // sends the duration and shifts the same span onto the request track's own first packet.
+      if (M.getVod()) { startTime += M.getFirstms(dur ? idx : mTrack); }
       DTSC::Fragments fragments(M.fragments(mTrack));
       fragmentIndex = M.getFragmentIndexForTime(mTrack, startTime);
       // A request for the still-forming fragment (duration not yet known) is served
@@ -830,6 +832,11 @@ namespace Mist{
       } else {
         sendCmafError("404", "Segment outside live window");
         return;
+      }
+      // A track that starts inside the timing track's first fragment has media only from its own
+      // first packet on.
+      if (M.getVod() && !requestedMuxed && startTime < M.getFirstms(idx) && targetTime > M.getFirstms(idx)) {
+        startTime = M.getFirstms(idx);
       }
       DEBUG_MSG(5,
                 "full segment requested: %s track=%zu mTrack=%" PRIu64 " msn=%" PRIu64 " dur=%" PRIu64 " st=%" PRIu64
@@ -1086,7 +1093,9 @@ namespace Mist{
           continue; // skip last fragment when live
         }
       }
-      if (M.getVod()) { starttime -= M.getFirstms(idx); }
+      // VoD times count from the timing track's first packet: the keys are the timing track's, so
+      // subtracting a later-starting rendered track's first ms would wrap below zero.
+      if (M.getVod()) { starttime -= M.getFirstms(timingTrack); }
       if (minStartTime && starttime + duration <= minStartTime) { continue; }
       if (maxEndTime && starttime >= maxEndTime) { continue; }
       if (!window.count) { window.start = starttime; }

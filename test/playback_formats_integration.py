@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Request playback formats from a running controller and check what each one answers.
+
+Usage: playback_formats_integration.py <build dir> <ffmpeg> <ffprobe> <case>
+"""
+from pathlib import Path
+import http.client
+import json
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from controller_capacity_lifecycle_integration import Fixture
+
+build, ffmpeg, ffprobe, case = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4]
+
+
+def fetch(fixture, path, timeout=15, limit=None):
+    """Return (status, headers, body) for a GET, or (None, None, None) when nothing arrives in time."""
+    url = 'http://127.0.0.1:%d%s' % (fixture.http, path)
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            return response.status, response.headers, response.read(limit) if limit else response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers, error.read()
+    except (OSError, http.client.HTTPException):
+        return None, None, None
+
+
+def make_media(fixture, name, args):
+    path = fixture.root / name
+    subprocess.run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-y', *args, str(path)],
+                   env=fixture.tool_env, check=True, timeout=60)
+    return path
+
+
+def tracks(fixture):
+    status, _, body = fetch(fixture, '/json_%s.js' % fixture.stream, timeout=30)
+    assert status == 200, ('stream info unavailable', status)
+    return json.loads(body)['meta']['tracks'].values()
+
+
+def case_dash_vod_late_audio(fixture):
+    # Audio that starts after the video's first keyframe.
+    source = make_media(fixture, 'late-audio.mkv', [
+        '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25:duration=8',
+        '-itsoffset', '0.1', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=8',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-bf', '0', '-c:a', 'aac'])
+    fixture.start(streams_override={fixture.stream: {'source': str(source)}}, extra_protocols=[{'connector': 'CMAF'}])
+    first = {track['type']: track['firstms'] for track in tracks(fixture)}
+    assert first['audio'] > first['video'], ('fixture audio does not start after video', first)
+    status, _, body = fetch(fixture, '/cmaf/%s/index.mpd' % fixture.stream, timeout=30)
+    assert status == 200, ('DASH manifest unavailable', status, body)
+    ns = {'d': 'urn:mpeg:dash:schema:mpd:2011'}
+    mpd = ET.fromstring(body)
+    duration_ms = max(track['lastms'] for track in tracks(fixture))
+    checked = set()
+    for adaptation in mpd.iter('{%s}AdaptationSet' % ns['d']):
+        template = adaptation.find('d:SegmentTemplate', ns)
+        times = [int(s.get('t')) for s in template.iter('{%s}S' % ns['d']) if s.get('t') is not None]
+        assert times, ('AdaptationSet without a timeline start', ET.tostring(adaptation))
+        start = times[0]
+        assert start <= duration_ms, ('DASH segment start lies outside the presentation', adaptation.get('mimeType'), start)
+        for representation in adaptation.iter('{%s}Representation' % ns['d']):
+            media = template.get('media').replace('$RepresentationID$', representation.get('id')).replace('$Time$', str(start))
+            status, _, segment = fetch(fixture, '/cmaf/%s/%s' % (fixture.stream, media), timeout=30)
+            assert status == 200 and segment, ('first DASH segment unavailable', adaptation.get('mimeType'), media, status, segment[:200] if segment else segment)
+            checked.add(adaptation.get('mimeType'))
+    assert checked == {'video/mp4', 'audio/mp4'}, ('DASH manifest lacks an audio or video set', checked)
+    probe = subprocess.run([ffprobe, '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json',
+                            'http://127.0.0.1:%d/cmaf/%s/index.mpd' % (fixture.http, fixture.stream)],
+                           env=fixture.tool_env, capture_output=True, text=True, timeout=60)
+    kinds = sorted(stream['codec_type'] for stream in json.loads(probe.stdout or '{}').get('streams', []))
+    assert probe.returncode == 0 and kinds == ['audio', 'video'], ('ffprobe cannot read the DASH VoD', probe.returncode, kinds, probe.stderr[-2000:])
+    print('PASS DASH VoD with late audio starts every set inside the presentation', flush=True)
+
+
+CASES = {
+    'dash-vod-late-audio': case_dash_vod_late_audio,
+}
+
+fixture = Fixture(build / 'MistController', ffmpeg)
+success = False
+try:
+    CASES[case](fixture)
+    success = True
+finally:
+    fixture.close(failed=not success)

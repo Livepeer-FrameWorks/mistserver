@@ -2618,3 +2618,21 @@ if python_program.found()
   test('Inputs and libraries log source URLs without credentials or tokens', python_program,
        args: [meson.project_source_root() / 'test/source_url_logs.py'], suite: 'HTTP')
 endif
+
+playback_format_cases = {
+  'dash-vod-late-audio': ['MistOutCMAF', 'MistInEBML'],
+}
+if host_machine.system() != 'windows' and ffmpeg_program.found() and ffprobe_program.found()
+  foreach playback_case, playback_targets : playback_format_cases
+    playback_deps = []
+    foreach target : ['MistController', 'MistOutHTTP', 'MistSession', 'MistUtilLog', 'MistUtilNuke'] + playback_targets
+      if exec_tgts.has_key(target)
+        playback_deps += exec_tgts[target]
+      endif
+    endforeach
+    test('Playback format ' + playback_case, find_program('python3'),
+         args: [files('playback_formats_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program,
+                playback_case],
+         depends: playback_deps, suite: 'Playback', timeout: 180, is_parallel: false)
+  endforeach
+endif
