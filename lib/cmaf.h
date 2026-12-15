@@ -10,6 +10,10 @@
 #include <vector>
 
 namespace CMAF{
+  /// The time a VoD track's fragments count from: the earliest first packet of the stream's audio,
+  /// video and subtitle tracks, so tracks keep their offsets to each other, but never later than
+  /// the track's own first packet.
+  uint64_t vodTimeBase(const DTSC::Meta & M, size_t track);
   size_t payloadSize(const DTSC::Meta &M, size_t track, uint64_t startTime, uint64_t endTime);
   std::string trackHeader(const DTSC::Meta & M, size_t trackIndex, bool simplifyTrackIds = false);
   size_t keyHeaderSize(const DTSC::Meta &M, size_t track, size_t fragment);

@@ -7,6 +7,7 @@ from pathlib import Path
 import http.client
 import json
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -39,7 +40,11 @@ def make_media(fixture, name, args):
 
 
 def tracks(fixture):
-    status, _, body = fetch(fixture, '/json_%s.js' % fixture.stream, timeout=30)
+    return tracks_of(fixture, fixture.stream)
+
+
+def tracks_of(fixture, stream):
+    status, _, body = fetch(fixture, '/json_%s.js' % stream, timeout=30)
     assert status == 200, ('stream info unavailable', status)
     return json.loads(body)['meta']['tracks'].values()
 
@@ -210,6 +215,89 @@ def case_flac_vod(fixture):
     print('PASS FLAC VoD serves every frame', frames, flush=True)
 
 
+def box_payload(data, kind):
+    at = data.find(kind)
+    assert at >= 4, ('missing box', kind)
+    return data[at + 4:]
+
+
+def media_seconds(init, segment):
+    """Return the first decode time of a CMAF segment in seconds, read from its tfdt and its init's mdhd."""
+    mdhd = box_payload(init, b'mdhd')
+    timescale = struct.unpack_from('>I', mdhd, 20 if mdhd[0] == 1 else 12)[0]
+    tfdt = box_payload(segment, b'tfdt')
+    decode = struct.unpack_from('>Q' if tfdt[0] == 1 else '>I', tfdt, 4)[0]
+    return decode / timescale
+
+
+def get(fixture, path):
+    status, _, body = fetch(fixture, path, timeout=30)
+    assert status == 200 and body, (path, status, body[:200] if body else body)
+    return body
+
+
+def dash_starts(fixture, stream):
+    """Per media type: (first timeline t in seconds, first segment tfdt in seconds)."""
+    ns = {'d': 'urn:mpeg:dash:schema:mpd:2011'}
+    base = '/cmaf/%s/' % stream
+    starts = {}
+    for adaptation in ET.fromstring(get(fixture, base + 'index.mpd')).iter('{%s}AdaptationSet' % ns['d']):
+        template = adaptation.find('d:SegmentTemplate', ns)
+        scale = int(template.get('timescale', '1'))
+        start = int(next(s.get('t') for s in template.iter('{%s}S' % ns['d']) if s.get('t') is not None))
+        representation = adaptation.find('d:Representation', ns).get('id')
+        init = get(fixture, base + template.get('initialization').replace('$RepresentationID$', representation))
+        media = template.get('media').replace('$RepresentationID$', representation).replace('$Time$', str(start))
+        starts[adaptation.get('mimeType').split('/')[0]] = (start / scale, media_seconds(init, get(fixture, base + media)))
+    return starts
+
+
+def hls_starts(fixture, stream):
+    """Per media type: the first segment's tfdt in seconds."""
+    base = '/cmaf/%s/' % stream
+    master = get(fixture, base + 'index.m3u8').decode()
+    renditions = {'audio': re.search(r'TYPE=AUDIO.*URI="([^"]+)"', master).group(1),
+                  'video': next(line for line in master.splitlines() if line and not line.startswith('#'))}
+    starts = {}
+    for kind, uri in renditions.items():
+        folder = base + uri.split('/', 1)[0] + '/'
+        playlist = get(fixture, base + uri).decode()
+        init = get(fixture, folder + re.search(r'EXT-X-MAP:URI="([^"]+)"', playlist).group(1))
+        segment = next(line for line in playlist.splitlines() if line and not line.startswith('#'))
+        starts[kind] = media_seconds(init, get(fixture, folder + segment))
+    return starts
+
+
+def case_cmaf_vod_av_offset(fixture):
+    common = ['-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-bf', '0', '-c:a', 'aac']
+    video = ['-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25:duration=8']
+    audio = ['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=8']
+    sources = {
+        'lateaudio': make_media(fixture, 'late-audio.mkv', [*video, '-itsoffset', '0.2', *audio, *common]),
+        'latevideo': make_media(fixture, 'late-video.mkv', ['-itsoffset', '0.2', *video, *audio, *common]),
+    }
+    streams = {fixture.stream + name: {'source': str(path)} for name, path in sources.items()}
+    fixture.streams.update(streams)
+    fixture.start(streams_override=streams, extra_protocols=[{'connector': 'CMAF'}])
+    wrong = {}
+    for name in sources:
+        stream = fixture.stream + name
+        first = {track['type']: track['firstms'] for track in tracks_of(fixture, stream)}
+        expected = (first['audio'] - first['video']) / 1000
+        assert abs(expected) >= 0.1, (name, 'fixture tracks start together', first)
+        dash = dash_starts(fixture, stream)
+        for kind, (timeline, decode) in dash.items():
+            # The first sample may follow the segment start by less than a frame.
+            if not 0 <= decode - timeline < 0.05:
+                wrong[(name, 'DASH timeline vs tfdt', kind)] = (timeline, decode)
+        hls = hls_starts(fixture, stream)
+        for kind, starts in (('DASH', {k: v[1] for k, v in dash.items()}), ('HLS', hls)):
+            offset = starts['audio'] - starts['video']
+            if abs(offset - expected) > 0.03:
+                wrong[(name, kind)] = (round(offset, 3), expected)
+    assert not wrong, ('audio start minus video start (served, source)', wrong)
+    print('PASS VoD CMAF keeps the source offset between audio and video', flush=True)
+
 CASES = {
     'dash-vod-late-audio': case_dash_vod_late_audio,
     'ogg-vod': case_ogg_vod,
@@ -218,6 +306,7 @@ CASES = {
     'no-flash-player': case_no_flash_player,
     'outputs-map': case_outputs_map,
     'flac-vod': case_flac_vod,
+    'cmaf-vod-av-offset': case_cmaf_vod_av_offset,
 }
 
 fixture = Fixture(build / 'MistController', ffmpeg)

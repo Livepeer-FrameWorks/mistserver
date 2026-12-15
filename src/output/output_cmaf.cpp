@@ -759,9 +759,19 @@ namespace Mist{
                 startTime, targetTime);
     }else if (sscanf(mediaObject.c_str(), "chunk_%" PRIu64 ".*", &startTime) == 1){
       // Logic: calculate targetTime for full segments
-      // DASH names a timing track fragment exactly, counted from that track's first packet. HLS
-      // sends the duration and shifts the same span onto the request track's own first packet.
-      if (M.getVod()) { startTime += M.getFirstms(dur ? idx : mTrack); }
+      // VoD tracks are cut on the timing track's fragment grid, shifted onto the request track's own
+      // first packet. HLS names that span in the request track's time and sends its duration.
+      // DASH names it counted from the fragment time base; map it back to the timing track
+      // fragment it must match exactly, and shift the span back once that fragment is found.
+      if (M.getVod() && dur) { startTime += M.getFirstms(idx); }
+      if (M.getVod() && !dur) {
+        startTime += CMAF::vodTimeBase(M, idx) + M.getFirstms(mTrack);
+        if (startTime < M.getFirstms(idx)) {
+          sendCmafError("404", "Segment does not exist");
+          return;
+        }
+        startTime -= M.getFirstms(idx);
+      }
       DTSC::Fragments fragments(M.fragments(mTrack));
       fragmentIndex = M.getFragmentIndexForTime(mTrack, startTime);
       // A request for the still-forming fragment (duration not yet known) is served
@@ -833,10 +843,9 @@ namespace Mist{
         sendCmafError("404", "Segment outside live window");
         return;
       }
-      // A track that starts inside the timing track's first fragment has media only from its own
-      // first packet on.
-      if (M.getVod() && !requestedMuxed && startTime < M.getFirstms(idx) && targetTime > M.getFirstms(idx)) {
-        startTime = M.getFirstms(idx);
+      if (M.getVod() && !dur) {
+        startTime = startTime - M.getFirstms(mTrack) + M.getFirstms(idx);
+        targetTime = targetTime - M.getFirstms(mTrack) + M.getFirstms(idx);
       }
       DEBUG_MSG(5,
                 "full segment requested: %s track=%zu mTrack=%" PRIu64 " msn=%" PRIu64 " dur=%" PRIu64 " st=%" PRIu64
@@ -1072,6 +1081,7 @@ namespace Mist{
       }
     }
 
+    const uint64_t vodBase = M.getVod() ? CMAF::vodTimeBase(M, idx) : 0;
     bool first = true;
     // skip the first two fragments if live
     if (M.getLive() && (lastFragment - firstFragment) > 6){firstFragment += 2;}
@@ -1079,8 +1089,13 @@ namespace Mist{
     for (; firstFragment < lastFragment; ++firstFragment){
       uint32_t duration = fragments.getDuration(firstFragment);
       uint64_t starttime = keys.getTime(fragments.getFirstKey(firstFragment));
+      // A VoD track is cut on the timing track's grid shifted onto its own first packet, and its
+      // times count from the fragment time base its tfdt uses too. Neither step can go below zero:
+      // keys start at the timing track's first packet and the base precedes every track's.
+      if (M.getVod()) { starttime = starttime - M.getFirstms(timingTrack) + M.getFirstms(idx); }
       if (!duration){
         if (M.getVod()) {
+          if (M.getLastms(idx) <= starttime) { continue; }
           duration = M.getLastms(idx) - starttime;
         } else if (includeForming) {
           // Still-forming fragment (LL-DASH only): its real duration isn't known yet, so use the
@@ -1093,9 +1108,7 @@ namespace Mist{
           continue; // skip last fragment when live
         }
       }
-      // VoD times count from the timing track's first packet: the keys are the timing track's, so
-      // subtracting a later-starting rendered track's first ms would wrap below zero.
-      if (M.getVod()) { starttime -= M.getFirstms(timingTrack); }
+      starttime -= vodBase;
       if (minStartTime && starttime + duration <= minStartTime) { continue; }
       if (maxEndTime && starttime >= maxEndTime) { continue; }
       if (!window.count) { window.start = starttime; }

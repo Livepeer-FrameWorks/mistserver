@@ -15,6 +15,17 @@
 static uint64_t unixBootDiff = Util::unixMS();
 
 namespace CMAF{
+  uint64_t vodTimeBase(const DTSC::Meta & M, size_t track) {
+    uint64_t base = M.getFirstms(track);
+    std::set<size_t> tracks = M.getValidTracks();
+    for (std::set<size_t>::const_iterator it = tracks.begin(); it != tracks.end(); ++it) {
+      const std::string type = M.getType(*it);
+      if (type != "audio" && type != "video" && type != "subtitle") { continue; }
+      base = std::min(base, M.getFirstms(*it));
+    }
+    return base;
+  }
+
   static bool codecReady(const DTSC::Meta & M, size_t track) {
     return M.getCodec(track) != "EAC-3" || AC3::validDEC3(M.getInit(track));
   }
@@ -160,8 +171,7 @@ namespace CMAF{
       MP4::SIDX sidxBox;
       sidxBox.setReferenceID(track + 1);
       sidxBox.setTimescale(1000);
-      sidxBox.setEarliestPresentationTime(keys.getTime(0) + parts.getOffset(0) -
-                                          M.getFirstms(track));
+      sidxBox.setEarliestPresentationTime(keys.getTime(0) + parts.getOffset(0) - vodTimeBase(M, track));
 
       for (size_t i = 0; i < fragments.getEndValid(); i++){
         size_t firstKey = fragments.getFirstKey(i);
@@ -421,7 +431,7 @@ namespace CMAF{
 
     MP4::TFDT tfdtBox;
     if (M.getVod()){
-      tfdtBox.setBaseMediaDecodeTime(firstSampleTime - M.getFirstms(track));
+      tfdtBox.setBaseMediaDecodeTime(firstSampleTime - vodTimeBase(M, track));
     }else{
       tfdtBox.setBaseMediaDecodeTime(UTCTime ? firstSampleTime + M.getBootMsOffset() + unixBootDiff : firstSampleTime);
     }
@@ -578,7 +588,7 @@ namespace CMAF{
 
         MP4::TFDT tfdt;
         uint64_t decodeTime = samples[runs.front().first].sample.time;
-        if (M.getVod()) { decodeTime -= M.getFirstms(trackId); }
+        if (M.getVod()) { decodeTime -= vodTimeBase(M, trackId); }
         tfdt.setBaseMediaDecodeTime(decodeTime);
         traf.setContent(tfdt, 1);
 
