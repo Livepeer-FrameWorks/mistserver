@@ -2626,6 +2626,7 @@ playback_format_cases = {
   'well-known': [],
   'no-flash-player': ['MistOutFLV', 'MistOutHDS', 'MistOutRTMP', 'MistInMP4'],
   'outputs-map': ['MistOutJPG', 'MistOutWSRaw', 'MistOutHTTPTS', 'MistOutRTMP', 'MistOutWebRTC'],
+  'flac-vod': ['MistOutFLAC', 'MistInFLAC'],
 }
 if host_machine.system() != 'windows' and ffmpeg_program.found() and ffprobe_program.found()
   foreach playback_case, playback_targets : playback_format_cases

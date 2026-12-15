@@ -115,10 +115,15 @@ namespace Mist{
     if (readExistingHeader()){
       WARN_MSG("header exists, read old one");
 
-      if (M.inputLocalVars.isMember("blockSize")){
+      // Headers written while track rates were read from the wrong init offset carry a rate that
+      // does not match the file's STREAMINFO.
+      size_t track = M.mainTrack();
+      std::string init = track == INVALID_TRACK_ID ? "" : M.getInit(track);
+      const bool rateMatches = init.size() >= 21 && M.getRate(track) == (Bit::btoh24(init.data() + 18) >> 4);
+      if (M.inputLocalVars.isMember("blockSize") && rateMatches) {
         return true;
       }else{
-        INFO_MSG("Header needs update as it contains no blockSize, regenerating");
+        INFO_MSG("Header needs update as it contains no blockSize or a wrong sample rate, regenerating");
       }
     }
 

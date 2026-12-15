@@ -197,6 +197,19 @@ def case_outputs_map(fixture):
     print('PASS the controller outputs map names reachable URLs', flush=True)
 
 
+def case_flac_vod(fixture):
+    source = make_media(fixture, 'audio.flac', [
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=5', '-c:a', 'flac'])
+    fixture.start(streams_override={fixture.stream: {'source': str(source)}}, extra_protocols=[{'connector': 'FLAC'}])
+    status, headers, body = fetch(fixture, '/%s.flac' % fixture.stream, timeout=30)
+    assert status == 200 and headers.get('Content-Type') == 'audio/flac', (status, headers and headers.get('Content-Type'))
+    assert body[:4] == b'fLaC', ('FLAC VoD sent no stream header', len(body or b''), (body or b'')[:16])
+    frames = probe_body(fixture, body, 'served.flac')
+    expected = probe_body(fixture, source.read_bytes(), 'expected.flac')
+    assert frames == expected and frames.get('flac'), ('FLAC VoD lost frames (served, source)', frames, expected)
+    print('PASS FLAC VoD serves every frame', frames, flush=True)
+
+
 CASES = {
     'dash-vod-late-audio': case_dash_vod_late_audio,
     'ogg-vod': case_ogg_vod,
@@ -204,6 +217,7 @@ CASES = {
     'well-known': case_well_known,
     'no-flash-player': case_no_flash_player,
     'outputs-map': case_outputs_map,
+    'flac-vod': case_flac_vod,
 }
 
 fixture = Fixture(build / 'MistController', ffmpeg)

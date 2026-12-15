@@ -30,6 +30,14 @@ namespace DTSC{
   static const size_t RAW_FRAME_TABLE_OVERHEAD = 36 + 16;
   static const size_t RAW_FRAME_READABLE_COUNT = RAW_FRAME_COUNT * 3 / 4;
 
+  /// FLAC init is either a bare STREAMINFO body (Enhanced RTMP) or a file header, which puts "fLaC"
+  /// and a metadata block header ahead of it (FLAC files, Matroska). Returns the body, or null when
+  /// the init is too short to hold its rate, channels and sample size.
+  static const char *flacStreamInfo(const char *init, size_t initLen) {
+    const size_t offset = (initLen >= 4 && !memcmp(init, "fLaC", 4)) ? 8 : 0;
+    return initLen >= offset + 14 ? init + offset : 0;
+  }
+
   static size_t firstReadableFrame(const Util::RelAccX & frames) {
     const size_t end = frames.getEndPos();
     const size_t safetyBoundary = end > RAW_FRAME_READABLE_COUNT ? end - RAW_FRAME_READABLE_COUNT : 0;
@@ -2262,8 +2270,8 @@ namespace DTSC{
       trk.size = 16;
       trk.channels = trk.init.size() >= 10 ? trk.init[9] : 2;
     }
-    if (trk.codec == "FLAC" && trk.init.size() >= 13) {
-      const char *init = trk.init.data();
+    const char *init = trk.codec == "FLAC" ? flacStreamInfo(trk.init.data(), trk.init.size()) : 0;
+    if (init) {
       trk.rate = Bit::btoh24(init + 10) >> 4;
       trk.channels = ((init[12] & 0x0e) >> 1) + 1;
       trk.size = ((init[12] & 0x01) << 4) + ((init[13] & 0xf0) >> 4) + 1;
@@ -3077,10 +3085,11 @@ namespace DTSC{
       }
     }
     if (codec == "FLAC") {
-      if (initLen >= 13) {
-        setRate(trackIdx, Bit::btoh24(init + 10) >> 4);
-        setChannels(trackIdx, ((init[12] & 0x0e) >> 1) + 1);
-        setSize(trackIdx, ((init[12] & 0x01) << 4) + ((init[13] & 0xf0) >> 4) + 1);
+      const char *info = flacStreamInfo(init, initLen);
+      if (info) {
+        setRate(trackIdx, Bit::btoh24(info + 10) >> 4);
+        setChannels(trackIdx, ((info[12] & 0x0e) >> 1) + 1);
+        setSize(trackIdx, ((info[12] & 0x01) << 4) + ((info[13] & 0xf0) >> 4) + 1);
       }
     }
     if (codec == "HEVC") {
