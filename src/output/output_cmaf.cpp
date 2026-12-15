@@ -1664,7 +1664,7 @@ namespace Mist{
   }
 
   void OutCMAF::sendSmoothManifest(bool headersOnly) {
-    H.SetHeader("Content-Type", "application/dash+xml");
+    H.SetHeader("Content-Type", "application/vnd.ms-sstr+xml");
     H.SetHeader("Cache-Control", "no-store");
     if (headersOnly) {
       H.SendResponse("200", "OK", myConn);

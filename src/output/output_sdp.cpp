@@ -225,6 +225,7 @@ namespace Mist{
 
     // Send SDP file back
     H.setCORSHeaders();
+    H.SetHeader("Content-Type", "application/sdp");
     H.SetBody(generateSDP(targetIP, streamName));
     H.SendResponse("200", "OK", myConn);
     H.CleanPreserveHeaders();

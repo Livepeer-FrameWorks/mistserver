@@ -526,7 +526,8 @@ namespace Mist{
     HTTPOutput::respondHTTP(req, headersOnly);
 
     size_t mainTrk = getMainSelectedTrack();
-    H.SetHeader("Content-Type", "video/"+M.getCodec(mainTrk));
+    // Annex B elementary streams of the two codecs this output carries (RFC 6184, RFC 7798).
+    H.SetHeader("Content-Type", M.getCodec(mainTrk) == "HEVC" ? "video/h265" : "video/h264");
     H.StartResponse("200", "OK", req, myConn);
     if (headersOnly){return;}
     parseData = true;

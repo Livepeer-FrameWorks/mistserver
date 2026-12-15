@@ -852,6 +852,7 @@ namespace Mist{
       doctype = "webm";
     } else {
       doctype = "matroska";
+      H.SetHeader("Content-Type", "video/x-matroska");
     }
 
     if (doctype == "webm") { selectDefaultTracks(); }

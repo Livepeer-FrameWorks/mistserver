@@ -111,9 +111,40 @@ def case_ogg_vod(fixture):
         print('PASS OGG VoD', name, frames, flush=True)
 
 
+def case_content_types(fixture):
+    common = ['-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25:duration=6',
+              '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=6', '-c:a', 'aac']
+    sources = {
+        'avc': make_media(fixture, 'avc.mp4', [*common, '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-bf', '0']),
+        'hevc': make_media(fixture, 'hevc.mp4', [*common, '-c:v', 'libx265', '-preset', 'ultrafast', '-g', '25', '-bf', '0',
+                                                 '-x265-params', 'log-level=error', '-tag:v', 'hvc1']),
+    }
+    streams = {fixture.stream + name: {'source': str(path)} for name, path in sources.items()}
+    fixture.streams.update(streams)
+    fixture.start(streams_override=streams, extra_protocols=[{'connector': 'CMAF'}, {'connector': 'SDP'}, {'connector': 'H264'}])
+    avc, hevc = fixture.stream + 'avc', fixture.stream + 'hevc'
+    expected = {
+        '/%s.mkv' % avc: 'video/x-matroska',
+        '/%s.webm' % avc: 'video/webm',
+        '/cmaf/%s/Manifest' % avc: 'application/vnd.ms-sstr+xml',
+        '/%s.sdp' % avc: 'application/sdp',
+        '/%s.h264' % avc: 'video/h264',
+        '/%s.h264' % hevc: 'video/h265',
+    }
+    wrong = {}
+    for path, content_type in expected.items():
+        status, headers, body = fetch(fixture, path, timeout=20, limit=4096)
+        assert status == 200 and body, (path, 'no media response', status)
+        if headers.get('Content-Type') != content_type:
+            wrong[path] = (headers.get('Content-Type'), content_type)
+    assert not wrong, ('wrong Content-Type (sent, expected)', wrong)
+    print('PASS every format names its own media type', flush=True)
+
+
 CASES = {
     'dash-vod-late-audio': case_dash_vod_late_audio,
     'ogg-vod': case_ogg_vod,
+    'content-types': case_content_types,
 }
 
 fixture = Fixture(build / 'MistController', ffmpeg)
