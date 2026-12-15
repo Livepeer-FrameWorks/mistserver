@@ -225,6 +225,9 @@ namespace Mist{
 
     // Send SDP file back
     H.setCORSHeaders();
+    // RTP takes over this output until RTCP times out. A proxy must not
+    // reuse the HTTP connection for another request in the meantime.
+    H.SetHeader("Connection", "close");
     H.SetHeader("Content-Type", "application/sdp");
     H.SetBody(generateSDP(targetIP, streamName));
     H.SendResponse("200", "OK", myConn);

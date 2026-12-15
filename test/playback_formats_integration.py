@@ -60,7 +60,7 @@ def tracks_of(fixture, stream):
 def case_mss_live(fixture):
     port = free_port()
     fixture.start(streams_override={fixture.stream: {'source': 'push://'}},
-                  extra_protocols=[{'connector': 'CMAF'}, {'connector': 'RTMP', 'interface': '127.0.0.1', 'port': port}])
+                  extra_protocols=[{'connector': 'CMAF'}, {'connector': 'SDP'}, {'connector': 'RTMP', 'interface': '127.0.0.1', 'port': port}])
     publisher = subprocess.Popen([ffmpeg, '-hide_banner', '-loglevel', 'error', '-re',
                                   '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10',
                                   '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
@@ -71,7 +71,17 @@ def case_mss_live(fixture):
     fixture.children.append(publisher)
     time.sleep(8)
     base = '/cmaf/%s/' % fixture.stream
-    status, _, body = fetch(fixture, base + 'Manifest?tkn=smooth-test')
+    # A proxy can pool the HTTP connection between unrelated viewer requests.
+    conn = http.client.HTTPConnection('127.0.0.1', fixture.http, timeout=6)
+    try:
+        conn.request('GET', '/%s.sdp?tkn=smooth-test' % fixture.stream)
+        description = conn.getresponse()
+        assert description.status == 200 and b'm=video' in description.read(), 'SDP unavailable'
+        conn.request('GET', base + 'Manifest?tkn=smooth-test')
+        manifest = conn.getresponse()
+        status, body = manifest.status, manifest.read()
+    finally:
+        conn.close()
     assert status == 200 and body, ('live Smooth manifest unavailable', status, publisher.poll())
     root = ET.fromstring(body)
     video = root.find('StreamIndex[@Type="video"]')

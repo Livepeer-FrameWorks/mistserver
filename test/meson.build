@@ -2620,7 +2620,7 @@ if python_program.found()
 endif
 
 playback_format_cases = {
-  'mss-live': ['MistOutCMAF', 'MistOutRTMP', 'MistInBuffer'],
+  'mss-live': ['MistOutCMAF', 'MistOutSDP', 'MistOutRTMP', 'MistInBuffer'],
   'wav-track-selection': ['MistOutWAV', 'MistInEBML'],
   'dash-vod-late-audio': ['MistOutCMAF', 'MistInEBML'],
   'ogg-vod': ['MistOutOGG', 'MistInEBML'],
