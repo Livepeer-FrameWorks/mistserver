@@ -6,6 +6,7 @@ Usage: playback_formats_integration.py <build dir> <ffmpeg> <ffprobe> <case>
 from pathlib import Path
 import http.client
 import json
+import os
 import re
 import struct
 import subprocess
@@ -32,9 +33,9 @@ def fetch(fixture, path, timeout=15, limit=None):
         return None, None, None
 
 
-def make_media(fixture, name, args):
+def make_media(fixture, name, args, encoder=ffmpeg):
     path = fixture.root / name
-    subprocess.run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-y', *args, str(path)],
+    subprocess.run([encoder, '-hide_banner', '-loglevel', 'error', '-y', *args, str(path)],
                    env=fixture.tool_env, check=True, timeout=60)
     return path
 
@@ -44,9 +45,91 @@ def tracks(fixture):
 
 
 def tracks_of(fixture, stream):
-    status, _, body = fetch(fixture, '/json_%s.js' % stream, timeout=30)
-    assert status == 200, ('stream info unavailable', status)
-    return json.loads(body)['meta']['tracks'].values()
+    deadline = time.monotonic() + 30
+    while True:
+        status, _, body = fetch(fixture, '/json_%s.js' % stream, timeout=max(1, deadline - time.monotonic()))
+        assert status == 200, ('stream info unavailable', status)
+        info = json.loads(body)
+        if info.get('meta', {}).get('tracks'):
+            return info['meta']['tracks'].values()
+        assert info.get('error') in ('Stream is initializing', 'Stream is waiting for data') and time.monotonic() < deadline, (
+            'stream metadata unavailable', info.get('error'))
+        time.sleep(0.1)
+
+
+def case_mss_live(fixture):
+    port = free_port()
+    fixture.start(streams_override={fixture.stream: {'source': 'push://'}},
+                  extra_protocols=[{'connector': 'CMAF'}, {'connector': 'RTMP', 'interface': '127.0.0.1', 'port': port}])
+    publisher = subprocess.Popen([ffmpeg, '-hide_banner', '-loglevel', 'error', '-re',
+                                  '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10',
+                                  '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+                                  '-t', '60', '-c:v', 'libx264', '-preset', 'veryfast', '-bf', '0', '-g', '20',
+                                  '-c:a', 'aac', '-flvflags', 'no_metadata', '-f', 'flv',
+                                  'rtmp://127.0.0.1:%d/live/%s' % (port, fixture.stream)],
+                                 env=fixture.tool_env, stdout=fixture.log, stderr=subprocess.STDOUT)
+    fixture.children.append(publisher)
+    time.sleep(8)
+    base = '/cmaf/%s/' % fixture.stream
+    status, _, body = fetch(fixture, base + 'Manifest?tkn=smooth-test')
+    assert status == 200 and body, ('live Smooth manifest unavailable', status, publisher.poll())
+    root = ET.fromstring(body)
+    video = root.find('StreamIndex[@Type="video"]')
+    assert root.get('IsLive') == 'TRUE' and video is not None, body[:100]
+    chunk = video.get('Url').replace('{bitrate}', video.find('QualityLevel').get('Bitrate'))
+    chunk = chunk.replace('{start_time}', video.find('c').get('t'))
+    status, _, data = fetch(fixture, base + chunk + '?tkn=smooth-test')
+    assert status == 200 and b'moof' in data[:64] and b'mdat' in data, (chunk, status, (data or b'')[:64])
+
+
+def case_srt_viewer_session(fixture):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+    import urllib.parse
+
+    requests = []
+
+    class Rewrite(BaseHTTPRequestHandler):
+        def do_POST(self):
+            requests.append(self.rfile.read(int(self.headers['Content-Length'])).decode().split('\n'))
+            body = fixture.stream.encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    port = free_port()
+    session = '01952eb6-87a5-79b3-81d0-bfe8256a5084'
+    with ThreadingHTTPServer(('127.0.0.1', 0), Rewrite) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            fixture.start(media='mp4', extra_protocols=[{'connector': 'TSSRT', 'interface': '127.0.0.1', 'port': port}],
+                          triggers_override={'PLAY_REWRITE': [{'handler': 'http://127.0.0.1:%d/' % server.server_port,
+                                                               'sync': True, 'default': ''}]})
+            streamid = fixture.stream + '?tkn=' + session
+            url = 'srt://127.0.0.1:%d?' % port + urllib.parse.urlencode({'streamid': streamid})
+            probe = subprocess.run([ffprobe, '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', url],
+                                   env=fixture.tool_env, capture_output=True, text=True, timeout=40)
+            assert requests, ('no SRT PLAY_REWRITE', probe.stderr[-300:])
+            stream, _, connector, request_url, _, _, token = requests[-1][:7]
+            assert stream == fixture.stream and connector == 'TSSRT' and token == session, requests
+            assert urllib.parse.parse_qs(urllib.parse.urlsplit(request_url).query)['tkn'] == [session], requests
+            assert probe.returncode == 0 and 'video' in probe.stdout, probe.stderr[-500:]
+        finally:
+            server.shutdown()
+
+
+def case_wav_track_selection(fixture):
+    tone = ['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=2']
+    sources = {codec: make_media(fixture, codec + '.mkv', [*tone, '-c:a', codec]) for codec in ('aac', 'pcm_s16le')}
+    streams = {fixture.stream + key: {'source': str(path)} for key, path in sources.items()}
+    fixture.streams.update(streams)
+    fixture.start(streams_override=streams, extra_protocols=[{'connector': 'WAV'}])
+    status, _, body = fetch(fixture, '/%saac.wav' % fixture.stream, timeout=30)
+    assert status == 404, ('WAV must refuse a stream without compatible audio before sending headers', status, (body or b'')[:24])
+    status, _, body = fetch(fixture, '/%spcm_s16le.wav' % fixture.stream, timeout=30)
+    assert status == 200 and body.startswith(b'RIFF') and body[8:12] == b'WAVE' and len(body) > 1024, (
+        'compatible WAV stream missing', status, (body or b'')[:24])
 
 
 def case_dash_vod_late_audio(fixture):
@@ -330,7 +413,10 @@ def case_ogg_input(fixture):
 def case_flac_init_forms(fixture):
     # Enhanced FLV carries a FLAC track's STREAMINFO without the fLaC file header a .flac file has.
     tone = ['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=5', '-c:a', 'flac']
-    sources = {'flv': make_media(fixture, 'audio.flv', tone), 'file': make_media(fixture, 'audio.flac', tone)}
+    # The distro tools predate Enhanced FLV. CI builds a pinned FFmpeg and ffprobe together.
+    encoder = os.environ.get('MIST_WHIP_FFMPEG', ffmpeg)
+    reader = str(Path(encoder).with_name('ffprobe')) if 'MIST_WHIP_FFMPEG' in os.environ else ffprobe
+    sources = {'flv': make_media(fixture, 'audio.flv', tone, encoder), 'file': make_media(fixture, 'audio.flac', tone, encoder)}
     streams = {fixture.stream + name: {'source': str(path)} for name, path in sources.items()}
     fixture.streams.update(streams)
     rtmp = free_port()
@@ -342,7 +428,7 @@ def case_flac_init_forms(fixture):
     frames = probe_body(fixture, body, 'served.flac')
     assert frames == expected and frames.get('flac'), ('FLAC from FLV lost frames (served, source)', frames, expected)
     # Enhanced RTMP sends the bare STREAMINFO, also for a track read from a .flac file.
-    probe = subprocess.run([ffprobe, '-v', 'error', '-show_entries', 'stream=codec_name,extradata_size,sample_rate', '-of', 'json',
+    probe = subprocess.run([reader, '-v', 'error', '-show_entries', 'stream=codec_name,extradata_size,sample_rate', '-of', 'json',
                             'rtmp://127.0.0.1:%d/play/%sfile' % (rtmp, fixture.stream)],
                            env=fixture.tool_env, capture_output=True, text=True, timeout=60)
     streams = json.loads(probe.stdout or '{}').get('streams', [])
@@ -351,6 +437,9 @@ def case_flac_init_forms(fixture):
     print('PASS FLAC init is a file header for .flac and a bare STREAMINFO for RTMP', frames, streams, flush=True)
 
 CASES = {
+    'mss-live': case_mss_live,
+    'srt-viewer-session': case_srt_viewer_session,
+    'wav-track-selection': case_wav_track_selection,
     'dash-vod-late-audio': case_dash_vod_late_audio,
     'ogg-vod': case_ogg_vod,
     'content-types': case_content_types,

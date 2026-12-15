@@ -2620,6 +2620,8 @@ if python_program.found()
 endif
 
 playback_format_cases = {
+  'mss-live': ['MistOutCMAF', 'MistOutRTMP', 'MistInBuffer'],
+  'wav-track-selection': ['MistOutWAV', 'MistInEBML'],
   'dash-vod-late-audio': ['MistOutCMAF', 'MistInEBML'],
   'ogg-vod': ['MistOutOGG', 'MistInEBML'],
   'content-types': ['MistOutEBML', 'MistOutCMAF', 'MistOutSDP', 'MistOutH264', 'MistInMP4'],
@@ -2632,6 +2634,9 @@ playback_format_cases = {
   'flac-init-forms': ['MistInFLV', 'MistInFLAC', 'MistOutFLAC', 'MistOutRTMP'],
 }
 if host_machine.system() != 'windows' and ffmpeg_program.found() and ffprobe_program.found()
+  if have_srt and exec_tgts.has_key('MistOutTSSRT') and run_command(ffprobe_program, '-hide_banner', '-protocols', check: true).stdout().split().contains('srt')
+    playback_format_cases += {'srt-viewer-session': ['MistOutTSSRT', 'MistInMP4']}
+  endif
   foreach playback_case, playback_targets : playback_format_cases
     playback_deps = []
     foreach target : ['MistController', 'MistOutHTTP', 'MistSession', 'MistUtilLog', 'MistUtilNuke'] + playback_targets

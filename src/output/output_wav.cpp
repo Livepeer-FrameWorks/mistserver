@@ -64,6 +64,11 @@ namespace Mist{
   }
 
   void OutWAV::sendHeader(){
+    const size_t mainTrack = getMainSelectedTrack();
+    if (mainTrack == INVALID_TRACK_ID) {
+      onFail("No compatible WAV audio track", true);
+      return;
+    }
     if (!isRecording()){
       H.Clean();
       H.SetHeader("Content-Type", "audio/wav");
@@ -71,7 +76,6 @@ namespace Mist{
       H.setCORSHeaders();
       H.SendResponse("200", "OK", myConn);
     }
-    size_t mainTrack = getMainSelectedTrack();
     // Send WAV header
     char riffHeader[] = "RIFF\377\377\377\377WAVE";
     // For live we send max allowed size

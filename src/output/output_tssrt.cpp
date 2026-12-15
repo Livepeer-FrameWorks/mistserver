@@ -274,11 +274,13 @@ namespace Mist {
       }
       // Handle override / append of streamname options
       std::string sName = srtConn->getStreamName();
+      std::string viewerQuery;
       if (!config->getBool("nostreamid")) {
         if (sName != "") {
           size_t params = sName.find_first_of("&?");
           if (params != std::string::npos) {
-            HTTP::parseVars(sName.substr(params + 1), targetParams);
+            viewerQuery = sName.substr(params + 1);
+            HTTP::parseVars(viewerQuery, targetParams);
             if (!accTypes) {
               if (targetParams.count("play")) { accTypes = 1; }
               if (targetParams.count("push")) { accTypes = 2; }
@@ -323,6 +325,21 @@ namespace Mist {
         }
       }
       if (accTypes == 1) { // Only allow outgoing
+        if (getenv("IS_PROTOCOL_PORT")) {
+          // The listener passes the socket address as a target. The base
+          // constructor treats it as a recording, but this peer is a viewer.
+          DTSC::trackValidMask = TRACK_VALID_EXT_HUMAN;
+          std::map<std::string, std::string> viewerParams;
+          HTTP::parseVars(viewerQuery, viewerParams);
+          if (viewerParams.count("tkn")) { tkn = viewerParams["tkn"]; }
+          viewerParams["streamid"] = sName;
+          HTTP::URL view;
+          view.protocol = "srt";
+          view.host = config->getString("interface");
+          view.port = config->getString("port");
+          view.args = HTTP::argStr(viewerParams, false);
+          reqUrl = view.getUrl();
+        }
         srtConn->setBlocking(true);
         srtConn->direction = "output";
         parseData = true;

@@ -15,9 +15,10 @@ done
 [[ "$prefix" = /* && "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo 'An absolute --prefix and positive job count are required' >&2; exit 2; }
 verify_publisher() {
   local muxers encoders
+  [[ -x "$prefix/bin/ffprobe" ]] || return 1
   muxers=$("$prefix/bin/ffmpeg" -hide_banner -muxers 2>/dev/null)
   encoders=$("$prefix/bin/ffmpeg" -hide_banner -encoders 2>/dev/null)
-  grep -qw whip <<<"$muxers" && grep -qw libx264 <<<"$encoders" && grep -qw libopus <<<"$encoders"
+  grep -qw flv <<<"$muxers" && grep -qw flac <<<"$encoders" && grep -qw whip <<<"$muxers" && grep -qw libx264 <<<"$encoders" && grep -qw libopus <<<"$encoders"
 }
 if [[ -x "$prefix/bin/ffmpeg" && -f "$prefix/source.sha256" ]] &&
    [[ "$(cat "$prefix/source.sha256")" = "$source_sha256" ]] && verify_publisher; then
@@ -33,13 +34,13 @@ printf '%s  %s\n' "$source_sha256" "$archive" | sha256sum --check --status
 tar -xJf "$archive" -C "$prefix/source" --strip-components=1
 cd "$prefix/source"
 ./configure --prefix="$prefix" --disable-everything --disable-autodetect \
-  --disable-doc --disable-debug --disable-ffplay --disable-ffprobe \
+  --disable-doc --disable-debug --disable-ffplay --enable-ffprobe \
   --enable-ffmpeg --enable-gpl --enable-version3 --enable-libx264 --enable-libopus --enable-openssl \
   --enable-indev=lavfi --enable-filter=testsrc2,sine,format,aformat,aresample,scale,null,anull \
-  --enable-decoder=wrapped_avframe,pcm_s16le --enable-encoder=libx264,libopus \
-  --enable-muxer=whip --enable-protocol=file,pipe,http,https,tcp,tls,udp,dtls
-make -j"$jobs" ffmpeg
-install -m 755 ffmpeg "$prefix/bin/ffmpeg"
+  --enable-decoder=wrapped_avframe,pcm_s16le,flac --enable-encoder=libx264,libopus,flac \
+  --enable-muxer=whip,flv,flac --enable-demuxer=flv --enable-parser=flac --enable-protocol=file,pipe,http,https,tcp,tls,udp,dtls,rtmp
+make -j"$jobs" ffmpeg ffprobe
+install -m 755 ffmpeg ffprobe "$prefix/bin/"
 verify_publisher
 printf '%s\n' "$source_sha256" > "$prefix/source.sha256"
 printf 'Built pinned FFmpeg %s WHIP publisher\n' "$version"
