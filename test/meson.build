@@ -2621,6 +2621,7 @@ endif
 
 playback_format_cases = {
   'dash-vod-late-audio': ['MistOutCMAF', 'MistInEBML'],
+  'ogg-vod': ['MistOutOGG', 'MistInEBML'],
 }
 if host_machine.system() != 'windows' and ffmpeg_program.found() and ffprobe_program.found()
   foreach playback_case, playback_targets : playback_format_cases

@@ -77,8 +77,43 @@ def case_dash_vod_late_audio(fixture):
     print('PASS DASH VoD with late audio starts every set inside the presentation', flush=True)
 
 
+def probe_body(fixture, body, name):
+    path = fixture.root / name
+    path.write_bytes(body)
+    probe = subprocess.run([ffprobe, '-v', 'error', '-count_frames', '-show_entries', 'stream=codec_name,nb_read_frames',
+                            '-of', 'json', str(path)], env=fixture.tool_env, capture_output=True, text=True, timeout=60)
+    assert probe.returncode == 0, (name, 'ffprobe failed', probe.stderr[-2000:])
+    return {stream['codec_name']: int(stream.get('nb_read_frames') or 0) for stream in json.loads(probe.stdout)['streams']}
+
+
+def case_ogg_vod(fixture):
+    sources = {
+        'theora': make_media(fixture, 'theora.mkv', [
+            '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25:duration=4',
+            '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=4',
+            '-c:v', 'libtheora', '-g', '25', '-c:a', 'libvorbis']),
+        'opus': make_media(fixture, 'opus.webm', [
+            '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25:duration=4',
+            '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=4',
+            '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus']),
+    }
+    expected = {'theora': {'theora', 'vorbis'}, 'opus': {'opus'}}
+    streams = {fixture.stream + name: {'source': str(path)} for name, path in sources.items()}
+    fixture.streams.update(streams)
+    fixture.start(streams_override=streams, extra_protocols=[{'connector': 'OGG'}])
+    for name in sources:
+        status, headers, body = fetch(fixture, '/%s%s.ogg' % (fixture.stream, name), timeout=20)
+        assert status == 200, (name, 'OGG VoD sent no response', status)
+        assert headers.get('Content-Type') == 'video/ogg', (name, headers.get('Content-Type'))
+        assert body[:4] == b'OggS', (name, 'OGG body does not start with a page', body[:64])
+        frames = probe_body(fixture, body, name + '.ogg')
+        assert set(frames) == expected[name] and all(frames.values()), (name, 'OGG lacks decodable streams', frames)
+        print('PASS OGG VoD', name, frames, flush=True)
+
+
 CASES = {
     'dash-vod-late-audio': case_dash_vod_late_audio,
+    'ogg-vod': case_ogg_vod,
 }
 
 fixture = Fixture(build / 'MistController', ffmpeg)

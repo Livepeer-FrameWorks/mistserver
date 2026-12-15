@@ -119,11 +119,10 @@ namespace Mist{
   }
 
   void OutOGG::sendHeader(){
-    HTTP_S.Clean(); // make sure no parts of old requests are left in any buffers
-    HTTP_S.SetHeader("Content-Type", "video/ogg");
-    HTTP_S.protocol = "HTTP/1.0";
-    myConn.SendNow(HTTP_S.BuildResponse("200",
-                                        "OK")); // no SetBody = unknown length - this is intentional, we will stream the entire file
+    // Pages go straight to the socket, so the response has no length and no chunking: it ends
+    // when the connection closes.
+    H.protocol = "HTTP/1.0";
+    H.SendResponse("200", "OK", myConn);
 
     std::map<size_t, std::deque<std::string> > initData;
 
@@ -177,30 +176,13 @@ namespace Mist{
     sentHeader = true;
   }
 
-  void OutOGG::onRequest(){
-    if (HTTP_R.Read(myConn)){
-      DEVEL_MSG("Received request %s", HTTP::logTarget(HTTP_R.getUrl()).c_str());
-
-      if (HTTP_R.method == "OPTIONS" || HTTP_R.method == "HEAD"){
-        HTTP_S.Clean();
-        HTTP_S.SetHeader("Content-Type", "video/ogg");
-        HTTP_S.protocol = "HTTP/1.0";
-        HTTP_S.SendResponse("200", "OK", myConn);
-        HTTP_S.Clean();
-        return;
-      }
-
-      if (HTTP_R.GetVar("audio") != ""){
-        size_t track = atoll(HTTP_R.GetVar("audio").c_str());
-        userSelect[track].reload(streamName, track);
-      }
-      if (HTTP_R.GetVar("video") != ""){
-        size_t track = atoll(HTTP_R.GetVar("video").c_str());
-        userSelect[track].reload(streamName, track);
-      }
-      parseData = true;
-      wantRequest = false;
-      HTTP_R.Clean();
+  void OutOGG::respondHTTP(const HTTP::Parser & req, bool headersOnly) {
+    HTTPOutput::respondHTTP(req, headersOnly);
+    if (headersOnly) {
+      H.SendResponse("200", "OK", myConn);
+      return;
     }
+    parseData = true;
+    wantRequest = false;
   }
 }// namespace Mist

@@ -306,7 +306,7 @@ namespace OGG{
     };
 
     while (len > 0){
-      crc = table[*data ^ ((crc >> 24) & 0xff)] ^ (crc << 8);
+      crc = table[(unsigned char)*data ^ ((crc >> 24) & 0xff)] ^ (crc << 8);
       data++;
       len--;
     }
@@ -480,6 +480,8 @@ namespace OGG{
         if (oggSegments[i].dataString.size() == bytesLeft){
           bytesLeft = 0; // segment barely fits.
         }
+        // Segments after this one go on later pages.
+        numSegments = i + 1;
         break;
       }
     }
@@ -497,7 +499,8 @@ namespace OGG{
     }
     setGranulePosition(granules);
 
-    checksum = crc32(checksum, data, 22); // calculating the checksum over the first part of the page
+    // The checksum covers the whole header, including its own field as zeroes.
+    checksum = crc32(checksum, data, 26);
     checksum = crc32(checksum, &tableSize, 1); // calculating the checksum over the segment Table Size
     checksum = crc32(checksum, table, tableSize); // calculating the checksum over the segment Table
 
