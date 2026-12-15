@@ -1,8 +1,5 @@
 #include "output_http_internal.h"
 
-#include "flashPlayer.h"
-#include "oldFlashPlayer.h"
-
 #include <mist/encode.h>
 #include <mist/jwt.h>
 #include <mist/langcodes.h>
@@ -451,7 +448,6 @@ namespace Mist{
             tmp["type"] = (*it)["type"];
             if (it->isMember("hrn")) { tmp["hrn"] = (*it)["hrn"]; }
             tmp["relurl"] = relurl;
-            if ((*it).isMember("player_url")) { tmp["player_url"] = (*it)["player_url"].asStringRef(); }
             if (conncapa.isMember("cnf") && conncapa["cnf"].isMember("iceservers")) {
               tmp["RTCIceServers"] = conncapa["cnf"]["iceservers"];
             }
@@ -838,22 +834,6 @@ namespace Mist{
       return;
     }// clientaccesspolicy.xml
 
-    if (req.url == "/flashplayer.swf"){
-      H.SetHeader("Content-Type", "application/x-shockwave-flash");
-      H.SetHeader("Server", APPIDENT);
-      H.SetBody((const char *)FlashMediaPlayback_101_swf, FlashMediaPlayback_101_swf_len);
-      H.SendResponse("200", "OK", myConn);
-      responded = true;
-      return;
-    }
-    if (req.url == "/oldflashplayer.swf"){
-      H.SetHeader("Content-Type", "application/x-shockwave-flash");
-      H.SetHeader("Server", APPIDENT);
-      H.SetBody((const char *)FlashMediaPlayback_swf, FlashMediaPlayback_swf_len);
-      H.SendResponse("200", "OK", myConn);
-      responded = true;
-      return;
-    }
     // send logo icon
     if (req.url.length() > 4 && req.url.substr(req.url.length() - 4, 4) == ".ico"){
       sendIcon(headersOnly);

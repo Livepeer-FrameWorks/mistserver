@@ -39,7 +39,6 @@ namespace Mist{
       M["stability"] = 3;
       M["cpu_server"] = 10;
       M["permissibility"] = 10;
-      M["player_url"] = "/oldflashplayer.swf";
     }
 
     cfg->addStandardPushCapabilities(capa);

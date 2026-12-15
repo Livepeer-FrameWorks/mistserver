@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from controller_capacity_lifecycle_integration import Fixture
+from test_ports import free_port
 
 build, ffmpeg, ffprobe, case = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4]
 
@@ -149,11 +150,34 @@ def case_well_known(fixture):
     print('PASS every unserved /.well-known/ path answers 404', flush=True)
 
 
+def case_no_flash_player(fixture):
+    source = make_media(fixture, 'flash.mp4', [
+        '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25:duration=4',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=4',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-bf', '0', '-c:a', 'aac'])
+    fixture.start(streams_override={fixture.stream: {'source': str(source)}},
+                  extra_protocols=[{'connector': 'FLV'}, {'connector': 'HDS'}, {'connector': 'RTMP', 'port': free_port()}])
+    status, _, body = fetch(fixture, '/json_%s.js' % fixture.stream, timeout=30)
+    assert status == 200, ('stream info unavailable', status)
+    sources = json.loads(body)['source']
+    assert {'flash/7', 'flash/11'} <= {entry['type'] for entry in sources}, ('FLV or HDS not listed', sources)
+    listed = {entry['type']: entry['player_url'] for entry in sources if 'player_url' in entry}
+    capabilities = fixture.request({'capabilities': True})['capabilities']['connectors']
+    declared = {name: method['player_url'] for name, connector in capabilities.items()
+                for method in connector.get('methods', []) if 'player_url' in method}
+    assert not listed and not declared, ('player_url names a file nothing serves', listed, declared)
+    for path in ('/flashplayer.swf', '/oldflashplayer.swf'):
+        status, _, _ = fetch(fixture, path, timeout=10)
+        assert status != 200, (path, 'served')
+    print('PASS no source points players at a Flash player', flush=True)
+
+
 CASES = {
     'dash-vod-late-audio': case_dash_vod_late_audio,
     'ogg-vod': case_ogg_vod,
     'content-types': case_content_types,
     'well-known': case_well_known,
+    'no-flash-player': case_no_flash_player,
 }
 
 fixture = Fixture(build / 'MistController', ffmpeg)

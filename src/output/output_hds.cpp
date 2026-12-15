@@ -177,7 +177,6 @@ namespace Mist{
     capa["methods"][0u]["type"] = "flash/11";
     capa["methods"][0u]["hrn"] = "Flash Dynamic (HDS)";
     capa["methods"][0u]["priority"] = 6;
-    capa["methods"][0u]["player_url"] = "/flashplayer.swf";
   }
 
   void OutHDS::sendNext(){

@@ -544,7 +544,6 @@ namespace Mist {
       M["stability"] = 2;
       M["cpu_server"] = 10;
       M["permissibility"] = 7;
-      M["player_url"] = "/flashplayer.swf";
     }
 
     capa["optional"]["acceptable"]["name"] = "Acceptable connection types";
