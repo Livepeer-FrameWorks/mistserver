@@ -2177,6 +2177,12 @@ void Controller::handlePrometheus(HTTP::Parser &H, Socket::Connection &conn, int
       if (Storage.isMember("tags") && Storage["tags"].isArray() && Storage["tags"].size()){resp["tags"] = Storage["tags"];}
       // Loop over connectors
       const JSON::Value &caps = capabilities["connectors"];
+      // A connector may list several url_rel values; the first one is its main URL.
+      auto mainUrlRel = [](const JSON::Value & capa) -> std::string {
+        const JSON::Value & rel = capa["url_rel"];
+        if (rel.isArray()) { return rel.size() ? rel[0u].asString() : ""; }
+        return rel.asString();
+      };
       jsonForEachConst(Storage["config"]["protocols"], prtcl){
         if (!(*prtcl).isMember("connector")){continue;}
         const std::string &cName = (*prtcl)["connector"].asStringRef();
@@ -2184,6 +2190,9 @@ void Controller::handlePrometheus(HTTP::Parser &H, Socket::Connection &conn, int
         if (!caps.isMember(cName)){continue;}
         const JSON::Value &capa = caps[cName];
         if (!capa.isMember("optional") || !capa["optional"].isMember("port")){continue;}
+        // A connector that depends on another is reached through that one's port: WebRTC's own
+        // port carries only its media.
+        if (capa.isMember("deps") && capa["deps"].asStringRef().size()) { continue; }
         // We now know it's configured, online and has a listening port
         HTTP::URL outURL("HOST");
         // get the default port if none is set
@@ -2210,7 +2219,7 @@ void Controller::handlePrometheus(HTTP::Parser &H, Socket::Connection &conn, int
         }
         // Add the URL, if present
         if (capa.isMember("url_rel")){
-          resp["outputs"][cName] = outURL.link("./" + capa["url_rel"].asStringRef()).getUrl();
+          resp["outputs"][cName] = outURL.link("./" + mainUrlRel(capa)).getUrl();
         }
 
         // if this connector can be depended upon by other connectors, loop over the rest
@@ -2221,7 +2230,14 @@ void Controller::handlePrometheus(HTTP::Parser &H, Socket::Connection &conn, int
             if (!caps.isMember(child) || !caps[child].isMember("deps")){continue;}
             if (caps[child].isMember("deps") && caps[child]["deps"].asStringRef() == cProv &&
                 caps[child].isMember("url_rel")){
-              resp["outputs"][child] = outURL.link("./" + caps[child]["url_rel"].asStringRef()).getUrl();
+              HTTP::URL childURL = outURL.link("./" + mainUrlRel(caps[child]));
+              // A child whose main method is a WebSocket is reached by upgrading the same port.
+              const JSON::Value & childMethods = caps[child]["methods"];
+              if (childMethods.isArray() && childMethods.size() && childMethods[0u]["handler"].asString() == "ws") {
+                if (childURL.protocol == "http") { childURL.protocol = "ws"; }
+                if (childURL.protocol == "https") { childURL.protocol = "wss"; }
+              }
+              resp["outputs"][child] = childURL.getUrl();
             }
           }
         }

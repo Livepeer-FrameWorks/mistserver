@@ -9,6 +9,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -172,12 +173,37 @@ def case_no_flash_player(fixture):
     print('PASS no source points players at a Flash player', flush=True)
 
 
+def case_outputs_map(fixture):
+    rtmp = free_port()
+    fixture.start(streams_override={}, extra_protocols=[{'connector': 'JPG'}, {'connector': 'WSRaw'}, {'connector': 'HTTPTS'},
+                                                        {'connector': 'RTMP', 'port': rtmp}])
+    expected = {
+        'HTTP': 'http://HOST:%d/$.html' % fixture.http,
+        'JPG': 'http://HOST:%d/$.jpg' % fixture.http,
+        'WSRaw': 'ws://HOST:%d/$.raw' % fixture.http,
+        'WebRTC': 'ws://HOST:%d/webrtc/$' % fixture.http,
+        'HTTPTS': 'http://HOST:%d/$.ts' % fixture.http,
+        'RTMP': 'rtmp://HOST:%d/play/$' % rtmp,
+    }
+    outputs = {}
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        outputs = fixture.stats().get('outputs', {})
+        if set(expected) <= set(outputs):
+            break
+        time.sleep(0.5)
+    wrong = {name: (outputs.get(name), url) for name, url in expected.items() if outputs.get(name) != url}
+    assert not wrong, ('controller outputs map (sent, expected)', wrong)
+    print('PASS the controller outputs map names reachable URLs', flush=True)
+
+
 CASES = {
     'dash-vod-late-audio': case_dash_vod_late_audio,
     'ogg-vod': case_ogg_vod,
     'content-types': case_content_types,
     'well-known': case_well_known,
     'no-flash-player': case_no_flash_player,
+    'outputs-map': case_outputs_map,
 }
 
 fixture = Fixture(build / 'MistController', ffmpeg)
