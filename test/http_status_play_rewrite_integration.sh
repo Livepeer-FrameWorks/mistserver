@@ -1,8 +1,8 @@
 #!/bin/sh
 # A stream info request (json_ and info_) runs PLAY_REWRITE before it answers. The
-# trigger receives the request's Origin and Referer headers and its session token
-# (a bearer token or a jwt query value), so the handler can apply a playback policy
-# to stream info as it does to media.
+# trigger receives the request's Origin and Referer headers, its session token (a
+# bearer token or a jwt query value) and its User-Agent, so the handler can apply a
+# playback policy to stream info as it does to media.
 set -eu
 
 if [ "$#" -ne 4 ]; then
@@ -111,7 +111,7 @@ check_call() {
 
 "$curl" -s -o "$work/json-body.txt" \
   -H "Origin: https://embed.example" -H "Referer: https://embed.example/watch?v=1" \
-  -H "Authorization: Bearer header.token.sig" \
+  -H "Authorization: Bearer header.token.sig" -A "Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0" \
   "http://127.0.0.1:$http_port/json_$stream.js?metaeverywhere=1"
 check_call 0 "a json_ request with Origin, Referer and a bearer token" "$stream
 127.0.0.1
@@ -119,9 +119,10 @@ HTTP
 http://127.0.0.1:$http_port/json_$stream.js?metaeverywhere=1
 https://embed.example
 https://embed.example/watch?v=1
-header.token.sig"
+header.token.sig
+Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0"
 
-"$curl" -s -o "$work/info-body.txt" "http://127.0.0.1:$http_port/info_$stream.js?jwt=query.token.sig"
+"$curl" -s -o "$work/info-body.txt" -H "User-Agent:" "http://127.0.0.1:$http_port/info_$stream.js?jwt=query.token.sig"
 check_call 1 "an info_ request without headers and with a jwt query token" "$stream
 127.0.0.1
 HTTP
@@ -130,4 +131,4 @@ http://127.0.0.1:$http_port/info_$stream.js?jwt=query.token.sig
 
 query.token.sig"
 
-echo "PASS: stream info PLAY_REWRITE carries the viewer's Origin, Referer and session token"
+echo "PASS: stream info PLAY_REWRITE carries the viewer's Origin, Referer, session token and User-Agent"

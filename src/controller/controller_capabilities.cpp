@@ -600,7 +600,7 @@ namespace Controller{
     trgs["PLAY_REWRITE"]["payload"] =
       "stream name (string)\nconnection address (string)\nconnector (string)\nrequest url (string)\n"
       "request Origin header (string, may be empty)\nrequest Referer header (string, may be empty)\n"
-      "session token (string, may be empty)";
+      "session token (string, may be empty)\nrequest User-Agent (string, may be empty)";
     trgs["PLAY_REWRITE"]["response"] = "always";
     trgs["PLAY_REWRITE"]["response_action"] = "Output is connected to the returned stream name instead of the requested stream name.";
     trgs["USER_NEW"]["when"] = "Every time a new session is added to the session cache";

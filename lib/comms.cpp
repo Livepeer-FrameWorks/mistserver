@@ -1211,9 +1211,9 @@ namespace Comms{
 
   std::string playRewritePayload(const std::string & streamName, const std::string & host,
                                  const std::string & connector, const std::string & reqUrl, const std::string & origin,
-                                 const std::string & referer, const std::string & token) {
+                                 const std::string & referer, const std::string & token, const std::string & userAgent) {
     return streamName + "\n" + host + "\n" + connector + "\n" + reqUrl + "\n" + payloadLine(origin) + "\n" +
-      payloadLine(referer) + "\n" + payloadLine(token) + "\n";
+      payloadLine(referer) + "\n" + payloadLine(token) + "\n" + payloadLine(userAgent) + "\n";
   }
 
   /// Returns the resolved stream of this viewer's live, admitted session on the statistics
