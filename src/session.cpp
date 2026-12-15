@@ -216,6 +216,13 @@ int main(int argc, char **argv){
   option["default"] = sessionEnv["SESSION_REFERER"];
   config.addOption("referer", option);
 
+  option.null();
+  option["long"] = "useragent";
+  option["arg"] = "string";
+  option["help"] = "User-Agent of the viewer request. May also be passed as SESSION_USER_AGENT";
+  option["default"] = sessionEnv["SESSION_USER_AGENT"];
+  config.addOption("useragent", option);
+
   config.activate();
   if (!(config.parseArgs(argc, argv))){
     config.printHelp(std::cout);
@@ -231,6 +238,7 @@ int main(int argc, char **argv){
   const std::string thisReqUrl = config.getString("requrl");
   const std::string thisOrigin = config.getString("origin");
   const std::string thisReferer = config.getString("referer");
+  const std::string thisUserAgent = config.getString("useragent");
   const std::string thisSessionId = config.getString("sessionid");
   std::string thisHost = Socket::getBinForms(config.getString("ip"));
   thisHost.resize(16, '\0');
@@ -322,8 +330,8 @@ int main(int argc, char **argv){
 
       // Do a USER_NEW trigger if it is defined for this stream and the JWT is not present or invalid
       if (!validToken && Triggers::shouldTrigger("USER_NEW", thisStreamName)) {
-        std::string payload = Comms::userNewPayload(thisStreamName, config.getString("ip"), thisToken, thisProtocol,
-                                                    thisReqUrl, thisSessionId, validToken, thisOrigin, thisReferer);
+        std::string payload = Comms::userNewPayload(thisStreamName, config.getString("ip"), thisToken, thisProtocol, thisReqUrl,
+                                                    thisSessionId, validToken, thisOrigin, thisReferer, thisUserAgent);
         if (!Triggers::doTrigger("USER_NEW", payload, thisStreamName)) {
           Util::logExitReason(ER_TRIGGER, "Session rejected by USER_NEW");
           connections.setExit();
@@ -422,7 +430,7 @@ int main(int argc, char **argv){
         if (!validToken && Triggers::shouldTrigger("USER_NEW", thisStreamName)) {
           INFO_MSG("Triggering USER_NEW for stream %s", thisStreamName.c_str());
           std::string payload = Comms::userNewPayload(thisStreamName, host, thisToken, thisProtocol, thisReqUrl,
-                                                      thisSessionId, validToken, thisOrigin, thisReferer);
+                                                      thisSessionId, validToken, thisOrigin, thisReferer, thisUserAgent);
           if (!Triggers::doTrigger("USER_NEW", payload, thisStreamName)){
             INFO_MSG("USER_NEW rejected stream %s", thisStreamName.c_str());
             Util::logExitReason(ER_TRIGGER, "Session (re-sync) rejected by USER_NEW");

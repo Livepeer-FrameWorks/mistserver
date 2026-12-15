@@ -2,7 +2,7 @@
 ///
 /// Reads lines of tab-separated fields. The first three are the session mode, the type of session
 /// ("viewer", "input", "output" or "unspecified") and the IP address. The rest are hexadecimal:
-/// stream, token, protocol, URL, origin, referer and requested stream. An empty line joins all
+/// stream, token, protocol, URL, origin, referer, requested stream and User-Agent. An empty line joins all
 /// sessions before it at the same time, while other threads start unrelated programs. It then
 /// prints a line for each session, and one line about this process. "end" leaves all sessions.
 #include <mist/comms.h>
@@ -54,10 +54,10 @@ struct Session {
 static void join(Session & s) {
   std::vector<std::string> v;
   for (size_t i = 3; i < s.fields.size(); ++i) { v.push_back(Encodings::Hex::decode(s.fields[i])); }
-  v.resize(7);
+  v.resize(8);
   std::string ip = Socket::getBinForms(s.fields[2]);
   ip.resize(16, '\0');
-  s.connection.reload(v[0], ip, v[1], v[2], v[3], false, false, v[4], v[5], v[6]);
+  s.connection.reload(v[0], ip, v[1], v[2], v[3], false, false, v[4], v[5], v[6], v[7]);
 }
 
 int main() {

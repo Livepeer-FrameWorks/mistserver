@@ -913,7 +913,8 @@ namespace Comms{
   /// \param reIssue: If True, claim a new entry on this page
   void Connections::reload(const std::string & streamName, const std::string & ip, const std::string & tkn,
                            const std::string & protocol, const std::string & reqUrl, bool _master, bool reIssue,
-                           const std::string & origin, const std::string & referer, const std::string & requestedStream) {
+                           const std::string & origin, const std::string & referer, const std::string & requestedStream,
+                           const std::string & userAgent) {
     initialTkn = tkn;
     startFailed = false;
     uint8_t sessMode = sessionViewerMode;
@@ -981,6 +982,7 @@ namespace Comms{
         sessionEnv["SESSION_ORIGIN"] = origin;
         sessionEnv["SESSION_REFERER"] = referer;
         sessionEnv["SESSION_REQUESTED_STREAM"] = requestedStream;
+        sessionEnv["SESSION_USER_AGENT"] = userAgent;
         int err = fileno(stderr);
         thisPid = Util::Procs::StartPiped(args, 0, 0, &err, Util::environmentWith(sessionEnv));
         if (!thisPid) {
@@ -1191,13 +1193,6 @@ namespace Comms{
     return result;
   }
 
-  std::string userNewPayload(const std::string & streamName, const std::string & host, const std::string & token,
-                             const std::string & protocol, const std::string & reqUrl, const std::string & sessionId,
-                             bool validToken, const std::string & origin, const std::string & referer) {
-    return streamName + "\n" + host + "\n" + token + "\n" + protocol + "\n" + reqUrl + "\n" + sessionId + "\n" +
-      (validToken ? "true" : "false") + "\n" + origin + "\n" + referer + "\n";
-  }
-
   static std::string payloadLine(const std::string & value) {
     std::string line;
     line.reserve(value.size());
@@ -1205,6 +1200,13 @@ namespace Comms{
       if (c != '\n' && c != '\r') { line += c; }
     }
     return line;
+  }
+
+  std::string userNewPayload(const std::string & streamName, const std::string & host, const std::string & token,
+                             const std::string & protocol, const std::string & reqUrl, const std::string & sessionId, bool validToken,
+                             const std::string & origin, const std::string & referer, const std::string & userAgent) {
+    return streamName + "\n" + host + "\n" + token + "\n" + protocol + "\n" + reqUrl + "\n" + sessionId + "\n" +
+      (validToken ? "true" : "false") + "\n" + origin + "\n" + referer + "\n" + payloadLine(userAgent) + "\n";
   }
 
   std::string playRewritePayload(const std::string & streamName, const std::string & host,

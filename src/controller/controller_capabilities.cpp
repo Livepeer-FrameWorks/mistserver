@@ -608,7 +608,8 @@ namespace Controller{
     trgs["USER_NEW"]["payload"] = "stream name (string)\nconnection address (string)\nconnection identifier "
                                   "(integer)\nconnector (string)\nrequest url (string)\nsession identifier (integer)\n"
                                   "token valid (boolean)\nrequest Origin header (string, may be empty)\n"
-                                  "request Referer header (string, may be empty)";
+                                  "request Referer header (string, may be empty)\nrequest User-Agent "
+                                  "(string, may be empty)";
     trgs["USER_NEW"]["response"] = "always";
     trgs["USER_NEW"]["response_action"] =
         "If false, denies the session while it remains in the cache. If true, accepts the session "

@@ -3694,7 +3694,7 @@ namespace Mist{
 
     if (!statComm){
       statComm.reload(streamName, getConnectedBinHost(), tkn, getStatsName(), reqUrl, false, false, viewerOrigin,
-                      viewerReferer, playRewriteSource);
+                      viewerReferer, playRewriteSource, UA);
     }
     if (!statComm &&
         !Comms::missingSessionEndsConnection(Util::Config::binaryType == Util::PROCESS, statComm.sessionStartFailed())) {

@@ -53,7 +53,7 @@ INHERITED = 'inherited' + TAG
 MARKS = [MARK.encode(), MARK.encode().hex().encode()] + [
     base64.b64encode(b'\0' * pad + MARK.encode())[(pad * 8 + 5) // 6:(pad + len(MARK)) * 8 // 6] for pad in range(3)]
 SESSION_ID = re.compile(rb'\b[IOU]?[0-9a-f]{64}\b')
-NAMES = ('STREAM', 'IP', 'TKN', 'PROTOCOL', 'REQURL', 'ORIGIN', 'REFERER', 'REQUESTED_STREAM')
+NAMES = ('STREAM', 'IP', 'TKN', 'PROTOCOL', 'REQURL', 'ORIGIN', 'REFERER', 'REQUESTED_STREAM', 'USER_AGENT')
 KEY = hashlib.sha256(b'made up key ' + TAG.encode()).digest()
 
 # The handlers and this test share these rules. Without a rule that applies, viewers are let in, so
@@ -98,7 +98,7 @@ def jwt(claims, key=KEY):
 
 class Case:
     def __init__(self, name, session_mode=14, kind='viewer', ip='192.0.2.7', stream=None, token=None, protocol=None,
-                 url=None, origin=b'', referer=b'', requested=b''):
+                 url=None, origin=b'', referer=b'', requested=b'', agent=b''):
         self.name, self.mode, self.kind, self.ip = name, session_mode, kind, ip
         base = (name + TAG).encode()
         self.stream = base if stream is None else stream
@@ -106,15 +106,17 @@ class Case:
         self.protocol = {'input': b'INPUT:Probe', 'output': b'OUTPUT:Probe', 'unspecified': b'HTTP'}.get(
             kind, b'Probe') if protocol is None else protocol
         self.url = b'http://a.example/' + base + b'?tkn=' + MARK.encode() + b'&a=b' if url is None else url
-        self.origin, self.referer, self.requested = origin, referer, requested
+        self.origin, self.referer, self.requested, self.agent = origin, referer, requested, agent
 
     def line(self):
-        values = (self.stream, self.token, self.protocol, self.url, self.origin, self.referer, self.requested)
+        values = (self.stream, self.token, self.protocol, self.url, self.origin, self.referer, self.requested,
+                  self.agent)
         return '\t'.join([str(self.mode), self.kind, self.ip] + [value.hex() for value in values])
 
     def environment(self):
         return {'TKN': self.token, 'REQURL': self.url, 'PROTOCOL': self.protocol, 'STREAM': self.stream,
-                'ORIGIN': self.origin, 'REFERER': self.referer, 'REQUESTED_STREAM': self.requested}
+                'ORIGIN': self.origin, 'REFERER': self.referer, 'REQUESTED_STREAM': self.requested,
+                'USER_AGENT': self.agent}
 
 
 def cases():
@@ -135,10 +137,12 @@ def cases():
         batches.append([Case('value%d%s' % (session_mode, name), session_mode, token=value + MARK.encode(),
                              url=b'http://a.example/?' + value + MARK.encode(),
                              origin=('https://%s%d.%s.example' % (name, session_mode, MARK)).encode(),
-                             referer=value + MARK.encode(), requested=b'alias' + name.encode())
+                             referer=value + MARK.encode(), requested=b'alias' + name.encode(),
+                             agent=b'agent' + value + MARK.encode())
                         for name, value in values.items()])
     # One viewer with every value and one without any, in both orders, started by the same program.
-    full = dict(origin=site, referer=site + b'/', requested=b'alias', url=b'http://a.example/?secret=' + MARK.encode())
+    full = dict(origin=site, referer=site + b'/', requested=b'alias', url=b'http://a.example/?secret=' + MARK.encode(),
+                agent=b'Mozilla/5.0 ' + MARK.encode())
     for order in (1, -1):
         batches.append([Case('full%d' % order, **full)])
         batches.append([Case('none%d' % order, ip='::', token=b'', protocol=b'', url=b'')][::order])
@@ -392,8 +396,15 @@ def run(caller_probe, caller_build, session_build, strict):
         f.finish(not success)
 
 
-def expected(outcome):
-    """Checks the outcome of one build against what was sent."""
+def without_agent(payload):
+    """A USER_NEW payload of this version as versions before the User-Agent line write it. Other values
+    can hold line breaks, so the User-Agent is found from the end, where it is the last line."""
+    return payload[:-1].rpartition(b'\n')[0] + b'\n'
+
+
+def expected(outcome, agent=True):
+    """Checks the outcome of one build against what was sent. Versions before the User-Agent line
+    pass agent=False."""
     problems = []
     for batch in cases():
         for case in batch:
@@ -408,8 +419,10 @@ def expected(outcome):
             if bool(payloads) != decides:
                 problems.append((case.name, 'USER_NEW ran %d times' % len(payloads)))
             for payload in payloads:
+                # The User-Agent line drops line breaks, so a value cannot add or shift lines.
                 tail = b'\n'.join([case.token, case.protocol, case.url, got['id'].encode(), b'false', case.origin,
-                                   case.referer, b''])
+                                   case.referer] + ([case.agent.replace(b'\r', b'').replace(b'\n', b'')] if agent else [])
+                                  + [b''])
                 if not payload.startswith(case.stream + b'\n') or not payload.endswith(b'\n' + tail):
                     problems.append((case.name, 'another USER_NEW payload'))
             if payloads and got['allowed'] != allowed(payloads[0]):
@@ -478,7 +491,7 @@ def main():
         assert not problems, ('%d problems' % len(problems), problems)
     elif mode == 'compare':
         reference, _ = run(old_probe, old_build, old_build, strict=False)
-        wrong = expected(reference)
+        wrong = expected(reference, agent=False)
         assert not wrong, ('the old version does something else than this test expects', wrong)
         for name, versions, strict in (('new starts new', (probe, build, build), True),
                                        ('new starts old', (probe, build, old_build), False),
@@ -488,6 +501,10 @@ def main():
                 for which in (outcome[case], reference[case]):
                     # A refusal that nobody sees can differ in how long it took to be noticed.
                     which.setdefault('USER_NEW', [])
+            if versions[2] == build:
+                # Sessions of the old version write no User-Agent line; the values mode checks it.
+                for case in outcome:
+                    outcome[case]['USER_NEW'] = [without_agent(payload) for payload in outcome[case]['USER_NEW']]
             different = [describe((case, outcome[case], reference[case])) for case in reference
                          if outcome[case] != reference[case]]
             assert not different, (name, 'differs from the old version', different)

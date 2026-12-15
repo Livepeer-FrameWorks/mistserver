@@ -47,11 +47,13 @@ namespace Comms{
   /// or an empty string. Does not create sessions during a handler outage.
   std::string admittedViewerStream(const std::string & streamName, const std::string & ip, const std::string & token,
                                    const std::string & protocol, const std::string & origin, const std::string & referer);
-  /// Builds the USER_NEW trigger payload. Lines 8 and 9 are the viewer request's Origin and Referer,
-  /// written even when empty, and the payload ends with a newline so empty trailing lines survive.
+  /// Builds the USER_NEW trigger payload. Lines 8 and 9 are the viewer request's Origin and Referer and
+  /// line 10 is the client identifier its connector reports (the HTTP or RTSP User-Agent, the RTMP
+  /// flashVer), written even when empty. Line breaks inside the User-Agent are dropped, and the payload
+  /// ends with a newline so empty trailing lines survive.
   std::string userNewPayload(const std::string & streamName, const std::string & host, const std::string & token,
-                             const std::string & protocol, const std::string & reqUrl, const std::string & sessionId,
-                             bool validToken, const std::string & origin, const std::string & referer);
+                             const std::string & protocol, const std::string & reqUrl, const std::string & sessionId, bool validToken,
+                             const std::string & origin, const std::string & referer, const std::string & userAgent);
   /// Builds the PLAY_REWRITE trigger payload. Lines 5 to 7 are the viewer request's Origin and Referer
   /// headers and the session token USER_NEW reports for the same request (a bearer token, jwt, tkn or
   /// cookie token), written even when empty after the four lines older builds send, and the payload
@@ -188,7 +190,7 @@ namespace Comms{
     void reload(const std::string & streamName, const std::string & ip, const std::string & tkn,
                 const std::string & protocol, const std::string & reqUrl, bool _master = false, bool reIssue = false,
                 const std::string & origin = "",
-                const std::string & referer = "", const std::string & requestedStream = "");
+                const std::string & referer = "", const std::string & requestedStream = "", const std::string & userAgent = "");
     void reload(const std::string & sessId, bool _master = false, bool reIssue = false);
     void unload();
     operator bool() const{return dataPage.mapped && (master || index != INVALID_RECORD_INDEX);}

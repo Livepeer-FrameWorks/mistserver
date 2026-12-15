@@ -22,15 +22,23 @@ int main() {
     return fail("no header must yield no origin");
   }
 
-  // Both USER_NEW payloads carry origin and referer on lines 8 and 9, always, and end with a newline so
-  // empty trailing lines survive parsing.
-  std::string payload = Comms::userNewPayload("live+s", "203.0.113.9", "tok", "HLS", "http://edge/x", "sess", false,
-                                              "https://embed.example", "https://embed.example/watch");
-  if (payload != "live+s\n203.0.113.9\ntok\nHLS\nhttp://edge/x\nsess\nfalse\nhttps://embed.example\nhttps://embed.example/watch\n") {
+  // USER_NEW carries origin and referer on lines 8 and 9 and the viewer's User-Agent on line 10,
+  // always, and ends with a newline so empty trailing lines survive parsing.
+  std::string payload =
+    Comms::userNewPayload("live+s", "203.0.113.9", "tok", "HLS", "http://edge/x", "sess", false, "https://embed.example",
+                          "https://embed.example/watch", "Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0");
+  if (payload !=
+      "live+s\n203.0.113.9\ntok\nHLS\nhttp://edge/x\nsess\nfalse\nhttps://embed.example\n"
+      "https://embed.example/watch\nMozilla/5.0 (X11; Linux x86_64) Firefox/133.0\n") {
     return fail("USER_NEW payload layout changed: " + payload);
   }
-  if (Comms::userNewPayload("live+s", "h", "", "RTMP", "u", "sess", true, "", "") != "live+s\nh\n\nRTMP\nu\nsess\ntrue\n\n\n") {
-    return fail("empty origin and referer must still be written");
+  if (Comms::userNewPayload("live+s", "h", "", "RTMP", "u", "sess", true, "", "", "") != "live+s\nh\n\nRTMP\nu\nsess\ntrue\n\n\n\n") {
+    return fail("empty origin, referer and User-Agent must still be written");
+  }
+  // A line break inside the User-Agent must not add or shift lines.
+  if (Comms::userNewPayload("live+s", "h", "", "HLS", "u", "sess", false, "", "", "agent\r\nX-Injected: 1") !=
+      "live+s\nh\n\nHLS\nu\nsess\nfalse\n\n\nagentX-Injected: 1\n") {
+    return fail("line breaks inside the User-Agent must be dropped");
   }
 
   // Two requests that differ only in origin must not share a session: USER_NEW admitted the first origin only.
