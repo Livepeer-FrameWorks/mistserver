@@ -298,6 +298,35 @@ def case_cmaf_vod_av_offset(fixture):
     assert not wrong, ('audio start minus video start (served, source)', wrong)
     print('PASS VoD CMAF keeps the source offset between audio and video', flush=True)
 
+def case_ogg_input(fixture):
+    common = ['-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25:duration=4',
+              '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=4']
+    sources = {
+        'theora': make_media(fixture, 'theora.ogg', [*common, '-c:v', 'libtheora', '-g', '25', '-c:a', 'libvorbis']),
+        'opus': make_media(fixture, 'opus.ogg', ['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=4',
+                                                 '-c:a', 'libopus']),
+    }
+    streams = {fixture.stream + name: {'source': str(path)} for name, path in sources.items()}
+    fixture.streams.update(streams)
+    fixture.start(streams_override=streams)
+    for name, path in sources.items():
+        status, _, body = fetch(fixture, '/%s%s.mkv' % (fixture.stream, name), timeout=30)
+        assert status == 200 and body, (name, 'Ogg source served nothing', status)
+        served = probe_body(fixture, body, name + '.mkv')
+        expected = probe_body(fixture, path.read_bytes(), name + '-source.ogg')
+        assert served == expected, (name, 'Ogg source frames (served, source)', served, expected)
+        lengths = [float(subprocess.check_output([ffprobe, '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(f)],
+                                                 env=fixture.tool_env, text=True)) for f in (fixture.root / (name + '.mkv'), path)]
+        assert abs(lengths[0] - lengths[1]) < 0.1, (name, 'Ogg source duration (served, source)', lengths)
+        # A later start reads from the page of the key before it.
+        status, _, body = fetch(fixture, '/%s%s.mkv?start=2000' % (fixture.stream, name), timeout=30)
+        assert status == 200 and body, (name, 'Ogg source served nothing from 2 s', status)
+        tail = probe_body(fixture, body, name + '-tail.mkv')
+        assert set(tail) == set(expected) and all(0.3 * expected[c] < tail[c] < 0.7 * expected[c] for c in tail), (
+            name, 'Ogg source from 2 s (served, whole source)', tail, expected)
+        print('PASS Ogg input', name, served, 'from 2 s', tail, flush=True)
+
+
 CASES = {
     'dash-vod-late-audio': case_dash_vod_late_audio,
     'ogg-vod': case_ogg_vod,
@@ -307,6 +336,7 @@ CASES = {
     'outputs-map': case_outputs_map,
     'flac-vod': case_flac_vod,
     'cmaf-vod-av-offset': case_cmaf_vod_av_offset,
+    'ogg-input': case_ogg_input,
 }
 
 fixture = Fixture(build / 'MistController', ffmpeg)

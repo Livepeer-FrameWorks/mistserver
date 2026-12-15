@@ -2628,6 +2628,7 @@ playback_format_cases = {
   'outputs-map': ['MistOutJPG', 'MistOutWSRaw', 'MistOutHTTPTS', 'MistOutRTMP', 'MistOutWebRTC'],
   'flac-vod': ['MistOutFLAC', 'MistInFLAC'],
   'cmaf-vod-av-offset': ['MistOutCMAF', 'MistInEBML'],
+  'ogg-input': ['MistInOGG', 'MistOutEBML'],
 }
 if host_machine.system() != 'windows' and ffmpeg_program.found() and ffprobe_program.found()
   foreach playback_case, playback_targets : playback_format_cases
