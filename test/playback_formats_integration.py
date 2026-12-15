@@ -327,6 +327,29 @@ def case_ogg_input(fixture):
         print('PASS Ogg input', name, served, 'from 2 s', tail, flush=True)
 
 
+def case_flac_init_forms(fixture):
+    # Enhanced FLV carries a FLAC track's STREAMINFO without the fLaC file header a .flac file has.
+    tone = ['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=5', '-c:a', 'flac']
+    sources = {'flv': make_media(fixture, 'audio.flv', tone), 'file': make_media(fixture, 'audio.flac', tone)}
+    streams = {fixture.stream + name: {'source': str(path)} for name, path in sources.items()}
+    fixture.streams.update(streams)
+    rtmp = free_port()
+    fixture.start(streams_override=streams, extra_protocols=[{'connector': 'FLAC'}, {'connector': 'RTMP', 'port': rtmp}])
+    expected = probe_body(fixture, sources['file'].read_bytes(), 'expected.flac')
+    status, headers, body = fetch(fixture, '/%sflv.flac' % fixture.stream, timeout=30)
+    assert status == 200 and headers.get('Content-Type') == 'audio/flac', (status, headers and headers.get('Content-Type'))
+    assert body[:4] == b'fLaC', ('FLAC from a bare STREAMINFO lacks the file header', (body or b'')[:16])
+    frames = probe_body(fixture, body, 'served.flac')
+    assert frames == expected and frames.get('flac'), ('FLAC from FLV lost frames (served, source)', frames, expected)
+    # Enhanced RTMP sends the bare STREAMINFO, also for a track read from a .flac file.
+    probe = subprocess.run([ffprobe, '-v', 'error', '-show_entries', 'stream=codec_name,extradata_size,sample_rate', '-of', 'json',
+                            'rtmp://127.0.0.1:%d/play/%sfile' % (rtmp, fixture.stream)],
+                           env=fixture.tool_env, capture_output=True, text=True, timeout=60)
+    streams = json.loads(probe.stdout or '{}').get('streams', [])
+    assert probe.returncode == 0 and streams and streams[0].get('codec_name') == 'flac', ('RTMP FLAC unreadable', probe.stderr[-1000:], streams)
+    assert streams[0].get('extradata_size') == 34 and streams[0].get('sample_rate') == '48000', ('RTMP FLAC sequence header', streams)
+    print('PASS FLAC init is a file header for .flac and a bare STREAMINFO for RTMP', frames, streams, flush=True)
+
 CASES = {
     'dash-vod-late-audio': case_dash_vod_late_audio,
     'ogg-vod': case_ogg_vod,
@@ -337,6 +360,7 @@ CASES = {
     'flac-vod': case_flac_vod,
     'cmaf-vod-av-offset': case_cmaf_vod_av_offset,
     'ogg-input': case_ogg_input,
+    'flac-init-forms': case_flac_init_forms,
 }
 
 fixture = Fixture(build / 'MistController', ffmpeg)

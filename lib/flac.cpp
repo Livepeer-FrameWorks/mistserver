@@ -5,6 +5,22 @@
 #include <sstream>
 
 namespace FLAC{
+  static const size_t STREAMINFO_SIZE = 34;
+
+  std::string fileHeaderInit(const std::string & init) {
+    if (init.size() != STREAMINFO_SIZE) { return init; }
+    // One metadata block, flagged as the last: type 0 (STREAMINFO) and its 24-bit length.
+    return std::string("fLaC\x80\x00\x00\x22", 8) + init;
+  }
+
+  std::string streamInfo(const std::string & init) {
+    if (init.size() >= 8 + STREAMINFO_SIZE && !init.compare(0, 4, "fLaC") && !(init[4] & 0x7F)) {
+      return init.substr(8, STREAMINFO_SIZE);
+    }
+    if (init.size() == STREAMINFO_SIZE) { return init; }
+    return "";
+  }
+
 
   /// Checks the first 4 bytes for the string "flaC". Implementing a basic FLAC header check,
   /// returning true if it is, false if not.

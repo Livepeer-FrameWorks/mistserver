@@ -8,6 +8,7 @@
 #include "config.h"
 #include "defines.h"
 #include "encode.h"
+#include "flac.h"
 #include "h264.h"
 #include "h265.h"
 #include "langcodes.h"
@@ -29,14 +30,6 @@
 namespace DTSC{
   static const size_t RAW_FRAME_TABLE_OVERHEAD = 36 + 16;
   static const size_t RAW_FRAME_READABLE_COUNT = RAW_FRAME_COUNT * 3 / 4;
-
-  /// FLAC init is either a bare STREAMINFO body (Enhanced RTMP) or a file header, which puts "fLaC"
-  /// and a metadata block header ahead of it (FLAC files, Matroska). Returns the body, or null when
-  /// the init is too short to hold its rate, channels and sample size.
-  static const char *flacStreamInfo(const char *init, size_t initLen) {
-    const size_t offset = (initLen >= 4 && !memcmp(init, "fLaC", 4)) ? 8 : 0;
-    return initLen >= offset + 14 ? init + offset : 0;
-  }
 
   static size_t firstReadableFrame(const Util::RelAccX & frames) {
     const size_t end = frames.getEndPos();
@@ -2270,11 +2263,14 @@ namespace DTSC{
       trk.size = 16;
       trk.channels = trk.init.size() >= 10 ? trk.init[9] : 2;
     }
-    const char *init = trk.codec == "FLAC" ? flacStreamInfo(trk.init.data(), trk.init.size()) : 0;
-    if (init) {
-      trk.rate = Bit::btoh24(init + 10) >> 4;
-      trk.channels = ((init[12] & 0x0e) >> 1) + 1;
-      trk.size = ((init[12] & 0x01) << 4) + ((init[13] & 0xf0) >> 4) + 1;
+    if (trk.codec == "FLAC") {
+      trk.init = FLAC::fileHeaderInit(trk.init);
+      const std::string info = FLAC::streamInfo(trk.init);
+      if (info.size()) {
+        trk.rate = Bit::btoh24(info.data() + 10) >> 4;
+        trk.channels = ((info[12] & 0x0e) >> 1) + 1;
+        trk.size = ((info[12] & 0x01) << 4) + ((info[13] & 0xf0) >> 4) + 1;
+      }
     }
     return trk;
   }
@@ -3051,6 +3047,13 @@ namespace DTSC{
   void Meta::setInit(size_t trackIdx, const char *init, size_t initLen){
     DTSC::Track &t = tracks.at(trackIdx);
     std::string codec = t.track.getPointer(t.trackCodecField);
+    if (codec == "FLAC") {
+      const std::string fileHeader = FLAC::fileHeaderInit(std::string(init, initLen));
+      if (fileHeader.size() != initLen) {
+        setInit(trackIdx, fileHeader.data(), fileHeader.size());
+        return;
+      }
+    }
     if (codec == "H264") {
       bool annexB = initLen >= 3 && !init[0] && !init[1] &&
                     (init[2] == 1 || (initLen >= 4 && !init[2] && init[3] == 1));
@@ -3085,9 +3088,9 @@ namespace DTSC{
       }
     }
     if (codec == "FLAC") {
-      const char *info = flacStreamInfo(init, initLen);
-      if (info) {
-        setRate(trackIdx, Bit::btoh24(info + 10) >> 4);
+      const std::string info = FLAC::streamInfo(std::string(init, initLen));
+      if (info.size()) {
+        setRate(trackIdx, Bit::btoh24(info.data() + 10) >> 4);
         setChannels(trackIdx, ((info[12] & 0x0e) >> 1) + 1);
         setSize(trackIdx, ((info[12] & 0x01) << 4) + ((info[13] & 0xf0) >> 4) + 1);
       }

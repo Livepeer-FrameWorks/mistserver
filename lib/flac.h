@@ -7,6 +7,12 @@
 
 namespace FLAC{
   bool is_header(const char *header); ///< Checks the first 4 bytes for the string "flaC".
+  /// Tracks keep FLAC init as a FLAC file header: "fLaC" and its metadata blocks, STREAMINFO first,
+  /// as a .flac file and Matroska carry it. Returns that form of an init that is either that or a
+  /// bare 34-byte STREAMINFO, as Enhanced RTMP and FLV carry it; any other init is returned as is.
+  std::string fileHeaderInit(const std::string & init);
+  /// Returns the 34-byte STREAMINFO of an init in either form, or an empty string without one.
+  std::string streamInfo(const std::string & init);
   size_t utfBytes(char p);            // UTF encoding byte size
   uint32_t utfVal(char *p);           // UTF encoding value
 

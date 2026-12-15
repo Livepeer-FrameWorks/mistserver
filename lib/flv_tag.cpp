@@ -6,6 +6,7 @@
 #include "adts.h"
 #include "bitfields.h"
 #include "defines.h"
+#include "flac.h"
 #include "mp4_generic.h"
 #include "rtmpchunks.h"
 #include "timing.h"
@@ -737,7 +738,9 @@ bool FLV::Tag::DTSCVideoInit(const std::string & codec, const std::string & init
 
 /// FLV Audio init data loader function from metadata.
 bool FLV::Tag::DTSCAudioInit(const std::string & codec, unsigned int sampleRate, unsigned int sampleSize,
-                             unsigned int channels, const std::string & initData, int multiTrack) {
+                             unsigned int channels, const std::string & trackInit, int multiTrack) {
+  // Enhanced RTMP carries FLAC's STREAMINFO without the fLaC file header tracks keep.
+  const std::string initData = codec == "FLAC" ? FLAC::streamInfo(trackInit) : trackInit;
   if (multiTrack >= 0) {
     if (codec == "opus" || codec == "AC3" || codec == "FLAC" || codec == "AAC") {
       len = initData.size() + 22;
