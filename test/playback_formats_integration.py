@@ -141,10 +141,19 @@ def case_content_types(fixture):
     print('PASS every format names its own media type', flush=True)
 
 
+def case_well_known(fixture):
+    fixture.start(streams_override={})
+    for path in ('/.well-known/security.txt', '/.well-known/apple-app-site-association', '/.well-known/acme-challenge/none'):
+        status, _, _ = fetch(fixture, path, timeout=10)
+        assert status == 404, (path, 'expected 404', status)
+    print('PASS every unserved /.well-known/ path answers 404', flush=True)
+
+
 CASES = {
     'dash-vod-late-audio': case_dash_vod_late_audio,
     'ogg-vod': case_ogg_vod,
     'content-types': case_content_types,
+    'well-known': case_well_known,
 }
 
 fixture = Fixture(build / 'MistController', ffmpeg)

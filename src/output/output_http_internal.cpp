@@ -785,6 +785,16 @@ namespace Mist{
       H.Clean();
       return;
     }
+    // The connector claims the whole /.well-known/ prefix but serves only ACME tokens.
+    if (req.url.substr(0, 13) == "/.well-known/") {
+      H.SetHeader("Content-Type", "text/plain");
+      H.setCORSHeaders();
+      H.SetBody("Not found");
+      H.SendResponse("404", "Not found", myConn);
+      responded = true;
+      H.Clean();
+      return;
+    }
 
     if (req.url == "/crossdomain.xml"){
       H.SetHeader("Content-Type", "text/xml");
