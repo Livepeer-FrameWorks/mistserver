@@ -1,3 +1,4 @@
+#include <mist/cmaf.h>
 #include <mist/encode.h>
 #include <mist/hls_support.h>
 
@@ -163,6 +164,36 @@ namespace {
     return false;
   }
 
+  bool testLiveAudioStartsInsideVideoFragment() {
+    DTSC::Meta meta;
+    meta.reInit("", true);
+    meta.setLive(true);
+    meta.setUTCOffset(1700000000000ull);
+    meta.setMinimumFragmentDuration(1000);
+    const size_t video = addTrack(meta, "video", "H264");
+    const size_t audio = addTrack(meta, "audio", "AAC");
+    addFixedGop(meta, video, 1000, 9000, 40);
+    addFixedGop(meta, audio, 4500, 9500, 20);
+    std::map<size_t, Comms::Users> selection;
+    selection[video];
+    selection[audio];
+    HLS::Generator generator;
+    generator.setExt("m4s");
+    generator.setParam("mTrack", std::to_string(video));
+    const HLS::Playlist playlist = generator.mediaPlaylist(meta, selection, audio, video);
+    if (playlist.code != 200 || !contains(playlist.data, "chunk_5000.m4s", "first complete audio segment")) {
+      return false;
+    }
+    for (uint64_t t = 1000; t < 9000; t += 1000) {
+      const std::string uri = "chunk_" + std::to_string(t) + ".m4s";
+      if (playlist.data.find(uri) != std::string::npos && !CMAF::payloadSize(meta, audio, t, t + 1000)) {
+        std::cerr << "DVR audio playlist advertises a segment CMAF returns as 404: " << uri << std::endl;
+        return false;
+      }
+    }
+    return true;
+  }
+
   bool testVodTrackOffset() {
     DTSC::Meta meta;
     meta.reInit("", true);
@@ -290,6 +321,7 @@ int main() {
   if (!testLiveWindowFloor()) { return 1; }
   if (!testPartBoundaries()) { return 1; }
   if (!testExpiredFragmentPayload()) { return 1; }
+  if (!testLiveAudioStartsInsideVideoFragment()) { return 1; }
   if (!testVodTrackOffset()) { return 1; }
   if (!testBlockingReloadValidation()) { return 1; }
   if (!testEmptyLivePlaylist()) { return 1; }

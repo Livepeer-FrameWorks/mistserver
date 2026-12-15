@@ -1,5 +1,6 @@
 #include "hls_support.h"
 
+#include "cmaf.h"
 #include "encode.h"
 #include "stream.h"
 #include "timing.h"
@@ -93,9 +94,9 @@ namespace HLS {
 
     bool hasMediaPayload(const DTSC::Meta & M, bool isTs, size_t track, uint64_t startTime,
                          uint64_t endTime) {
-      if (isTs) { return true; }
-      PartRange range;
-      return getPartRange(M, track, startTime, endTime, range);
+      // A timing fragment can overlap a rendition whose first retained sample
+      // is later. Only advertise intervals the segment handler can serve.
+      return isTs || (endTime > startTime && CMAF::payloadSize(M, track, startTime, endTime));
     }
 
     bool hasFragmentPayload(const DTSC::Meta & M, bool isTs, bool isLive, size_t requestTrack,
@@ -305,6 +306,7 @@ namespace HLS {
                    const std::string & sessionId, size_t requestTrack, size_t timingTrack,
                    uint32_t partTarget, uint64_t fragment, uint64_t fragmentStart,
                    uint32_t partNumber, uint64_t rangeStart, uint64_t rangeEnd) {
+      if (!hasMediaPayload(M, mediaFormat == ".ts", requestTrack, rangeStart, rangeEnd)) { return false; }
       PartRange range;
       if (!getPartRange(M, requestTrack, rangeStart, rangeEnd, range)) { return false; }
 
