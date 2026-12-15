@@ -205,8 +205,18 @@ namespace Controller{
           if (sscanf(line, "Buffers : %" PRIu64 " kB", &i) == 1) { bufcache += i / 1024; }
           if (sscanf(line, "Cached : %" PRIu64 " kB", &i) == 1) { bufcache += i / 1024; }
         }
+        // /proc/meminfo is also host-wide inside a container: a cgroup memory limit below the host's RAM is
+        // this node's total, and the cgroup's own charge less its page cache is what it uses.
+        RuntimeStats::CgroupMemory cgroupMemory;
+        if (RuntimeStats::readCgroupMemory("/proc", "/sys/fs/cgroup", cgroupMemory) &&
+            cgroupMemory.limitBytes / (1024 * 1024) < memTotal) {
+          memTotal = cgroupMemory.limitBytes / (1024 * 1024);
+          const uint64_t chargedMiB = std::min(cgroupMemory.currentBytes / (1024 * 1024), memTotal);
+          bufcache = std::min(cgroupMemory.fileBytes / (1024 * 1024), chargedMiB);
+          memFree = memTotal - chargedMiB;
+        }
         memUsed = RuntimeStats::usedMemoryMiB(memTotal, memFree, bufcache);
-        memK = (memUsed * 1000) / memTotal;
+        if (memTotal) { memK = (memUsed * 1000) / memTotal; }
       }
 #endif
     }
@@ -270,18 +280,10 @@ namespace Controller{
         vm_deallocate(mach_task_self(), (vm_address_t)cpuLoadInfo, infoCount * sizeof(integer_t));
       }
 #else
-      std::ifstream cpustat("/proc/stat");
-      if (cpustat) {
-        while (cpustat.getline(line, 300)) {
-          if (sscanf(line, "cpu %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64, &c_user, &c_nice, &c_syst, &c_idle) == 4) {
-            c_total = c_user + c_nice + c_syst + c_idle;
-            cpuK = RuntimeStats::cpuUsePermille(cl_total, cl_idle, c_total, c_idle, cpuK);
-            cl_total = c_total;
-            cl_idle = c_idle;
-            break;
-          }
-        }
-      }
+      // Inside a container /proc/stat is the whole host's; the sampler reports against the cgroup's own
+      // CPU quota or cpuset when one applies, so a busy host does not make this node look exhausted.
+      static RuntimeStats::NodeCpuSampler cpuSampler;
+      cpuK = cpuSampler.sample(Util::bootMS() * 1000, cpuK);
 #endif
     }
 
