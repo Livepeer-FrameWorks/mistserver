@@ -42,6 +42,7 @@ def fetch(url):
         with urllib.request.urlopen(url, timeout=30) as response:
             return response.status, len(response.read())
     except urllib.error.HTTPError as error:
+        print("DVR request refused:", error.code, error.read(256), file=sys.stderr, flush=True)
         return error.code, 0
     except OSError as error:
         return repr(error), 0

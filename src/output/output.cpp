@@ -636,15 +636,14 @@ namespace Mist{
     }
 
     if (!isPushing() && Comms::inputServesOwnPages(M.getLive(), M.getVod()) && !processingControlledRealtime()) {
-      const std::set<size_t> tracks = M.getValidTracks(true);
-      if (!tracks.empty()) {
-        // Protocols replace their selected tracks while handling a request.
-        // Keep one registration for the whole connection so that gap cannot
-        // let the input commit an idle shutdown underneath a media reader.
+      // A retiring DVR or VoD removes track pages before it marks the metadata
+      // exited. Claim the lease even in that window so the users page decides
+      // whether we joined this input or must wait for the next one.
+      if (M.getVod() || !M.getValidTracks(true).empty()) {
         vodInputLease.reset(new Comms::Users());
         vodInputLease->reload(streamName, (size_t)INVALID_TRACK_ID);
-        if (!*vodInputLease) {
-          const bool closed = vodInputLease->registrationClosed();
+        if (!*vodInputLease || !meta) {
+          const bool closed = vodInputLease->registrationClosed() || !meta;
           vodInputLease.reset();
           meta.clear();
           if (closed && !retryingIdleInput) {
