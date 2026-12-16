@@ -17,7 +17,7 @@ class Probe : public NativeOutput {
       meta.setMinimumFragmentDuration(1000);
       isInitialized = true;
     }
-    size_t add(const std::string & codec, unsigned fragments) {
+    size_t add(const std::string & codec, unsigned fragments, uint64_t start = 0) {
       const size_t track = meta.addTrack(32, 32, 1024, 2, true);
       meta.setID(track, track + 1);
       meta.setType(track, codec == "AAC" ? "audio" : "video");
@@ -28,9 +28,35 @@ class Probe : public NativeOutput {
       meta.setCodec(track, codec);
       meta.setWidth(track, 320);
       meta.setHeight(track, 180);
-      for (unsigned ms = 0; ms < fragments * 1000; ms += 100) { meta.update(ms, 0, track, 32, 0, ms % 1000 == 0, 100); }
+      for (unsigned ms = 0; ms < fragments * 1000; ms += 100) {
+        meta.update(start + ms, 0, track, 32, 0, ms % 1000 == 0, 100);
+      }
       return track;
     }
+#ifdef MIST_READINESS_CMAF
+    bool rollingSegment(bool live) {
+      meta.setLive(live);
+      meta.setVod(true);
+      streamName = "cmafwindow" + std::to_string(getpid());
+      Comms::Users bufferUsers;
+      bufferUsers.reload(streamName, true);
+      const uint64_t first = 478021;
+      const size_t audio = add("AAC", 12, first);
+      HTTP::Parser request;
+      request.method = "GET";
+      request.url = "/cmaf/test/a" + std::to_string(audio) + "/chunk_" + std::to_string(live ? first : 0) + ".m4s";
+      request.SetVar("mTrack", std::to_string(audio));
+      request.SetVar("dur", "1000");
+      cmafSegmentEnd = 0;
+      respondHTTP(request, false);
+      if (cmafSegmentEnd != first + 1000) {
+        std::cerr << "CMAF " << (live ? "rolling DVR" : "VoD") << " expected end " << first + 1000 << ", got "
+                  << cmafSegmentEnd << std::endl;
+        return false;
+      }
+      return true;
+    }
+#endif
     void video(const std::string & value) { targetParams["video"] = value; }
     void details() {
       for (size_t track : meta.getValidTracks()) {
@@ -82,5 +108,15 @@ int main() {
   DTSC::trackValidMask = TRACK_VALID_EXT_HUMAN;
   bool ok = true;
   for (unsigned mode = 0; mode < 6; ++mode) { ok = runCase(mode) && ok; }
+#ifdef MIST_READINESS_CMAF
+  for (bool live : {true, false}) {
+    Socket::Connection conn;
+    Util::Config cfg("cmaf-segment-probe");
+    JSON::Value cap;
+    NativeOutput::init(&cfg, cap);
+    Probe output(conn, cfg, cap);
+    ok = output.rollingSegment(live) && ok;
+  }
+#endif
   return ok ? 0 : 1;
 }

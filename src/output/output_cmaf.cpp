@@ -763,7 +763,9 @@ namespace Mist{
       // first packet. HLS names that span in the request track's time and sends its duration.
       // DASH names it counted from the fragment time base; map it back to the timing track
       // fragment it must match exactly, and shift the span back once that fragment is found.
-      if (M.getVod() && dur) { startTime += M.getFirstms(idx); }
+      // Rolling DVR has both flags. Its HLS segment names already contain
+      // absolute media times, just like the partial segments above.
+      if (dur && M.getVod() && !M.getLive()) { startTime += M.getFirstms(idx); }
       if (M.getVod() && !dur) {
         startTime += CMAF::vodTimeBase(M, idx) + M.getFirstms(mTrack);
         if (startTime < M.getFirstms(idx)) {
