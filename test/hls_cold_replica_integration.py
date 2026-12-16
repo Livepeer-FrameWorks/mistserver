@@ -34,13 +34,16 @@ def main():
         for name, gop in ((origin, 25), (long_origin, 50)):
             source = fixture.root / (name + ".mkv")
             sources[name] = source
+            # The sparse JPEG stream can outrun the encoder and force the muxer
+            # to flush several future thumbnails before H.264 time zero. The
+            # realtime feeder paces packets in file order, so interleave by DTS.
             subprocess.run([ffmpeg, "-v", "error", "-y",
                         "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=0.1:duration=60",
                         "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=60",
                         *(["-map", "0:v", "-map", "1:v", "-c:v:0", "mjpeg", "-c:v:1", "libx264"]
                           if name == origin else ["-map", "1:v", "-c:v", "libx264"]), "-threads", "1",
                         "-preset", "ultrafast", "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0", "-bf", "0",
-                        str(source)], env=fixture.tool_env, check=True, timeout=60)
+                        "-max_interleave_delta", "0", str(source)], env=fixture.tool_env, check=True, timeout=60)
         dtsc = free_port()
         # The short replica's viewer allows HLS 10 s to fill its
         # playlist window, past the replica's 6 s input timeout: only a buffer that counts the
