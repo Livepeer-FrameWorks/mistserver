@@ -205,8 +205,24 @@ namespace Mist{
 
     if (H.url.find(".abst") != std::string::npos){
       initialize();
-      std::string streamID = H.url.substr(streamName.size() + 10);
-      streamID = streamID.substr(0, streamID.find(".abst"));
+      // PLAY_REWRITE changes streamName, but the path still contains the public alias.
+      const std::string file = H.url.substr(H.url.rfind('/') + 1);
+      getTracks();
+      size_t idx = INVALID_TRACK_ID;
+      for (size_t track : videoTracks) {
+        if (file == std::to_string(track) + ".abst") {
+          idx = track;
+          break;
+        }
+      }
+      if (idx == INVALID_TRACK_ID) {
+        H.Clean();
+        H.setCORSHeaders();
+        H.SetBody("Track not found\n");
+        H.SendResponse("404", "Track not found", myConn);
+        H.Clean();
+        return;
+      }
       H.Clean();
       H.SetHeader("Content-Type", "binary/octet");
       H.SetHeader("Cache-Control", "no-cache");
@@ -216,7 +232,7 @@ namespace Mist{
         H.Clean();
         return;
       }
-      H.SetBody(dynamicBootstrap(atoll(streamID.c_str())));
+      H.SetBody(dynamicBootstrap(idx));
       H.SendResponse("200", "OK", myConn);
       H.Clean(); // clean for any possible next requests
       return;

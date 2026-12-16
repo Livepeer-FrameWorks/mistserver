@@ -92,6 +92,40 @@ def case_mss_live(fixture):
     assert status == 200 and b'moof' in data[:64] and b'mdat' in data, (chunk, status, (data or b'')[:64])
 
 
+def case_hds_rewrite(fixture):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    class Rewrite(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers['Content-Length']))
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(fixture.stream)))
+            self.end_headers()
+            self.wfile.write(fixture.stream.encode())
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Rewrite) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            fixture.start(media='mp4', extra_protocols=[{'connector': 'HDS'}],
+                          triggers_override={'PLAY_REWRITE': [{'handler': 'http://127.0.0.1:%d/' % server.server_port,
+                                                               'sync': True, 'default': ''}]})
+            base = '/dynamic/x/'
+            status, _, manifest = fetch(fixture, base + 'manifest.f4m')
+            assert status == 200 and manifest, ('HDS manifest unavailable', status)
+            links = ET.fromstring(manifest).findall('{*}bootstrapInfo')
+            assert links, 'no HDS bootstraps'
+            for link in links:
+                status, _, data = fetch(fixture, base + link.get('url'))
+                assert status == 200 and data and data[4:8] == b'abst', ('rewritten HDS bootstrap', link.get('url'), status)
+                assert int.from_bytes(data[:4], 'big') == len(data), 'truncated bootstrap'
+            for name in ('bogus.abst', '999999.abst'):
+                status, _, _ = fetch(fixture, base + name)
+                assert status == 404, ('invalid HDS bootstrap', name, status)
+        finally:
+            server.shutdown()
+
+
 def case_srt_viewer_session(fixture):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import threading
@@ -447,6 +481,7 @@ def case_flac_init_forms(fixture):
     print('PASS FLAC init is a file header for .flac and a bare STREAMINFO for RTMP', frames, streams, flush=True)
 
 CASES = {
+    'hds-rewrite': case_hds_rewrite,
     'mss-live': case_mss_live,
     'srt-viewer-session': case_srt_viewer_session,
     'wav-track-selection': case_wav_track_selection,
