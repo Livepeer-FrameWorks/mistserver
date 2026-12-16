@@ -189,13 +189,19 @@ def case_srt_viewer_session(fixture):
                                                                'sync': True, 'default': ''}]})
             streamid = fixture.stream + '?tkn=' + session
             url = 'srt://127.0.0.1:%d?' % port + urllib.parse.urlencode({'streamid': streamid})
-            probe = subprocess.run([ffprobe, '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', url],
-                                   env=fixture.tool_env, capture_output=True, text=True, timeout=40)
-            assert requests, ('no SRT PLAY_REWRITE', probe.stderr[-300:])
-            stream, _, connector, request_url, _, _, token = requests[-1][:7]
-            assert stream == fixture.stream and connector == 'TSSRT' and token == session, requests
-            assert urllib.parse.parse_qs(urllib.parse.urlsplit(request_url).query)['tkn'] == [session], requests
-            assert probe.returncode == 0 and 'video' in probe.stdout, probe.stderr[-500:]
+            # FFmpeg versions differ on whether they percent-decode the URL's
+            # streamid before passing it to libsrt. Exercise both wire forms.
+            endpoint = 'srt://127.0.0.1:%d' % port
+            for args in ([url], ['-srt_streamid', urllib.parse.quote(streamid, safe=''), endpoint],
+                         ['-srt_streamid', streamid, endpoint]):
+                requests.clear()
+                probe = subprocess.run([ffprobe, '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', *args],
+                                       env=fixture.tool_env, capture_output=True, text=True, timeout=40)
+                assert requests, ('no SRT PLAY_REWRITE', probe.stderr[-300:])
+                stream, _, connector, request_url, _, _, token = requests[-1][:7]
+                assert stream == fixture.stream and connector == 'TSSRT' and token == session, requests
+                assert urllib.parse.parse_qs(urllib.parse.urlsplit(request_url).query)['tkn'] == [session], requests
+                assert probe.returncode == 0 and 'video' in probe.stdout, probe.stderr[-500:]
         finally:
             server.shutdown()
 

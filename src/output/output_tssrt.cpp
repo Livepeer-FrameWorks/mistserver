@@ -277,6 +277,14 @@ namespace Mist {
       std::string viewerQuery;
       if (!config->getBool("nostreamid")) {
         if (sName != "") {
+          // Some SRT clients send the URL-encoded streamid verbatim. Unwrap
+          // only that outer layer, preserving literal '+' and the escapes in
+          // a query that the client has already separated from the name.
+          if (sName.find_first_of("&?") == std::string::npos &&
+              (sName.find("%3F") != std::string::npos || sName.find("%3f") != std::string::npos ||
+               sName.find("%26") != std::string::npos)) {
+            sName = Encodings::URL::decode(sName, false);
+          }
           size_t params = sName.find_first_of("&?");
           if (params != std::string::npos) {
             viewerQuery = sName.substr(params + 1);
