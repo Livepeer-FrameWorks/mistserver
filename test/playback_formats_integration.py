@@ -52,7 +52,7 @@ def tracks_of(fixture, stream):
         info = json.loads(body)
         if info.get('meta', {}).get('tracks'):
             return info['meta']['tracks'].values()
-        assert info.get('error') in ('Stream is initializing', 'Stream is waiting for data') and time.monotonic() < deadline, (
+        assert info.get('error') in ('Stream is booting', 'Stream is initializing', 'Stream is waiting for data') and time.monotonic() < deadline, (
             'stream metadata unavailable', info.get('error'))
         time.sleep(0.1)
 
@@ -90,6 +90,43 @@ def case_mss_live(fixture):
     chunk = chunk.replace('{start_time}', video.find('c').get('t'))
     status, _, data = fetch(fixture, base + chunk + '?tkn=smooth-test')
     assert status == 200 and b'moof' in data[:64] and b'mdat' in data, (chunk, status, (data or b'')[:64])
+
+
+def case_rolling_hls_tracks(fixture):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    inventories = []
+
+    class Inventory(BaseHTTPRequestHandler):
+        def do_POST(self):
+            stream, tracks = self.rfile.read(int(self.headers['Content-Length'])).decode().splitlines()[:2]
+            if stream == fixture.stream:
+                inventories.append({t['codec'] for t in json.loads(tracks).values()})
+            self.send_response(200)
+            self.send_header('Content-Length', '2')
+            self.end_headers()
+            self.wfile.write(b'OK')
+
+    playlist = make_media(fixture, 'rolling.m3u8', [
+        '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10', '-f', 'lavfi', '-i', 'sine=sample_rate=48000',
+        '-t', '18', '-c:v', 'libx264', '-bf', '0', '-g', '20', '-c:a', 'aac', '-hls_time', '2',
+        '-hls_playlist_type', 'event', '-hls_flags', 'omit_endlist', '-f', 'hls'])
+    with ThreadingHTTPServer(('127.0.0.1', 0), Inventory) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            fixture.streams.add(fixture.stream)
+            fixture.start(streams_override={fixture.stream: {'source': str(playlist)}},
+                          triggers_override={'LIVE_TRACK_LIST': [{'handler': 'http://127.0.0.1:%d/' % server.server_port,
+                                                                  'sync': False}]})
+            expected = {t['codec'] for t in tracks(fixture)}
+            assert expected == {'H264', 'AAC'}, expected
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and expected not in inventories:
+                time.sleep(0.1)
+            assert expected in inventories, ('missing rolling HLS track inventory', expected, inventories)
+        finally:
+            server.shutdown()
 
 
 def case_hds_rewrite(fixture):
@@ -481,6 +518,7 @@ def case_flac_init_forms(fixture):
     print('PASS FLAC init is a file header for .flac and a bare STREAMINFO for RTMP', frames, streams, flush=True)
 
 CASES = {
+    'rolling-hls-tracks': case_rolling_hls_tracks,
     'hds-rewrite': case_hds_rewrite,
     'mss-live': case_mss_live,
     'srt-viewer-session': case_srt_viewer_session,

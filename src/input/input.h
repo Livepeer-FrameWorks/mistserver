@@ -127,6 +127,8 @@ namespace Mist {
     virtual void userOnActive(size_t id);
     virtual void userOnDisconnect(size_t id);
     virtual void userLeadOut();
+    void reportLiveTracks(const std::set<size_t> & validTracks);
+    std::set<size_t> reportedLiveTracks;
     virtual void connStats(Comms::Connections & statComm);
     virtual void parseHeader();
     virtual JSON::Value enumerateSources(const std::string &){ return JSON::Value(); };

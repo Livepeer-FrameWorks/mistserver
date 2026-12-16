@@ -2620,6 +2620,7 @@ if python_program.found()
 endif
 
 playback_format_cases = {
+  'rolling-hls-tracks': ['MistInHLS'],
   'hds-rewrite': ['MistOutHDS', 'MistInMP4'],
   'mss-live': ['MistOutCMAF', 'MistOutSDP', 'MistOutRTMP', 'MistInBuffer'],
   'wav-track-selection': ['MistOutWAV', 'MistInEBML'],

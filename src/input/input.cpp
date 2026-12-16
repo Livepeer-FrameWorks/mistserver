@@ -118,6 +118,17 @@ namespace Mist{
     //Now, we can rest assured that the next ~120 seconds or so is pre-buffered in RAM.
   }
   void Input::userOnDisconnect(size_t id){}
+  void Input::reportLiveTracks(const std::set<size_t> & validTracks) {
+    if (validTracks == reportedLiveTracks) { return; }
+    MEDIUM_MSG("Valid tracks count changed from %zu to %zu", reportedLiveTracks.size(), validTracks.size());
+    reportedLiveTracks = validTracks;
+    const std::string & name = config->getString("streamname");
+    if (!Triggers::shouldTrigger("LIVE_TRACK_LIST", name)) { return; }
+    JSON::Value tracks;
+    M.toJSON(tracks, true, true);
+    Triggers::doTrigger("LIVE_TRACK_LIST", name + "\n" + tracks.toString() + "\n", name);
+  }
+
   void Input::userLeadOut(){
     if (!keyLoadPriority.size()){return;}
     //Make reverse mapping

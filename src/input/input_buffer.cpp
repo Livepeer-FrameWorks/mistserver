@@ -1371,18 +1371,8 @@ namespace Mist{
   }
 
   void InputBuffer::userLeadOut() {
-    static std::set<size_t> prevValidTracks;
-    std::set<size_t> validTracks = M.getValidTracks();
-    if (validTracks != prevValidTracks){
-      MEDIUM_MSG("Valid tracks count changed from %zu to %zu", prevValidTracks.size(), validTracks.size());
-      prevValidTracks = validTracks;
-      if (Triggers::shouldTrigger("LIVE_TRACK_LIST")){
-        JSON::Value triggerPayload;
-        M.toJSON(triggerPayload, true, true);
-        std::string payload = config->getString("streamname") + "\n" + triggerPayload.toString() + "\n";
-        Triggers::doTrigger("LIVE_TRACK_LIST", payload, config->getString("streamname"));
-      }
-    }
+    const std::set<size_t> validTracks = M.getValidTracks();
+    reportLiveTracks(validTracks);
 
     // rawhls tracks always count as having an active push
     if (config->is_active) {

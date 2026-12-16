@@ -1074,6 +1074,8 @@ namespace Mist{
     Input::userLeadOut();
     if (streamIsLive){
       parseLivePoint();
+      // A rolling playlist serves readers directly, without a Buffer input.
+      reportLiveTracks(M.getValidTracks());
     }
   }
 
