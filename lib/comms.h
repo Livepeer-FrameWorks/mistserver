@@ -177,6 +177,8 @@ namespace Comms{
   protected:
     bool master;
     bool closedRegistration;
+    enum class Claim { Registered, Retiring, Missing, Failed };
+    Claim claimRecord(bool reIssue);
     uint64_t index;
     size_t currentSize;
     IPC::semaphore sem;
@@ -206,6 +208,8 @@ namespace Comms{
 
     void setExit();
     bool getExit();
+    bool recentlyActive(size_t idx, uint64_t nowSecs) const;
+    bool beginIdleShutdown(uint64_t nowSecs);
     
     virtual void addFields();
     virtual void nullFields();
@@ -284,6 +288,9 @@ namespace Comms{
     Util::FieldAccX pktloss;
     Util::FieldAccX pktretrans;
     bool startFailed = false;
+
+  private:
+    Claim joinExisting(const char *pageName, bool reIssue);
   };
 
   /// Whether a stream's input serves its readers from pages it loads itself and unloads when it

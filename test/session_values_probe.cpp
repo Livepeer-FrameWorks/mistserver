@@ -4,7 +4,8 @@
 /// ("viewer", "input", "output" or "unspecified") and the IP address. The rest are hexadecimal:
 /// stream, token, protocol, URL, origin, referer, requested stream and User-Agent. An empty line joins all
 /// sessions before it at the same time, while other threads start unrelated programs. It then
-/// prints a line for each session, and one line about this process. "end" leaves all sessions.
+/// prints a line for each session, and one line about this process. "idle" rejoins the last
+/// session during idle shutdown. "end" leaves all sessions.
 #include <mist/comms.h>
 #include <mist/config.h>
 #include <mist/encode.h>
@@ -84,6 +85,27 @@ int main() {
   std::string line;
   while (readLine(line)) {
     if (line == "end") { break; }
+    if (line == "idle") {
+      // A pooled HTTP socket stays open but stops sending updates. Join the
+      // same session while its owner is still waiting for that socket to go.
+      std::unique_ptr<Session> idle;
+      {
+        std::lock_guard<std::mutex> guard(joinedMutex);
+        idle = std::move(joined.back());
+        joined.pop_back();
+      }
+      Comms::Connections & old = idle->connection;
+      old.setStatus(COMM_STATUS_ACTIVE);
+      old.setNow(0);
+      const uint64_t deadline = Util::bootMS() + 40000;
+      while (!(old.getStatus() & COMM_STATUS_REQDISCONNECT) && Util::bootMS() < deadline) { Util::sleep(5); }
+      old.setStatus(old.getStatus() | COMM_STATUS_NOKILL);
+      Session next;
+      next.fields = idle->fields;
+      join(next);
+      std::cout << (old.getExit() ? "closed" : "active") << " " << (next.connection && !next.connection.getExit()) << std::endl;
+      continue;
+    }
     if (line.size()) {
       std::unique_ptr<Session> s(new Session());
       for (size_t start = 0; start <= line.size();) {

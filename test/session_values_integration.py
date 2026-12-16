@@ -263,7 +263,7 @@ class Sessions(Fixture):
 
     def caller(self):
         # What the caller was started with must never replace a value of a viewer, even an empty one.
-        env = dict(self.env, UNRELATED_PROGRAM=sys.executable, SESSION_UNRELATED=INHERITED,
+        env = dict(self.env, UNRELATED_PROGRAM='' if mode == 'idle' else sys.executable, SESSION_UNRELATED=INHERITED,
                    **{'SESSION_' + name: INHERITED for name in NAMES})
         self.caller_log = (self.root / 'caller.log').open('ab')
         child = subprocess.Popen([str(self.bin / 'SessionProbe')], env=env, stdin=subprocess.PIPE,
@@ -484,6 +484,32 @@ def running_update():
         f.finish(not success)
 
 
+def idle_rejoin():
+    f = Sessions(probe, build, build)
+    success = False
+    try:
+        caller = f.caller()
+        viewer = Case('idle')
+        denied = Case('refused', token=b'deny')
+        assert join(caller, [viewer])[0][0][1], 'first request was refused'
+        caller.stdin.write('idle\n')
+        caller.stdin.flush()
+        result = caller.stdout.readline().split()
+        assert result == ['closed', '1'], ('viewer refused during idle session teardown', result)
+        for _ in range(2):
+            assert join(caller, [denied])[0][0][1:] == (False, False), 'denied viewer got in'
+        with f.server.lock:
+            tokens = [data.split(b'\n')[2] for event, data in f.server.payloads if event == 'USER_NEW']
+        assert tokens.count(viewer.token) == 2, 'new session bypassed admission'
+        assert tokens.count(denied.token) == 1, 'cached refusal was retried'
+        caller.stdin.write('end\n')
+        caller.stdin.flush()
+        assert caller.wait(timeout=20) == 0
+        success = True
+    finally:
+        f.finish(not success)
+
+
 def main():
     if mode == 'values':
         outcome, problems = run(probe, build, build, strict=True)
@@ -513,6 +539,8 @@ def main():
             print('  privacy:', kinds or 'nothing was exposed')
             assert name != 'new starts new' or not problems, sorted(map(str, problems))
             assert name == 'old starts new' or 'a value is in the arguments of the session' not in kinds, name
+    elif mode == 'idle':
+        idle_rejoin()
     elif mode == 'running':
         running_update()
     else:

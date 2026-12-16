@@ -199,12 +199,20 @@ namespace Comms{
       if (waitForPage) { WARN_MSG("Unable to open page %s", prefix.c_str()); }
       return;
     }
-    dataAccX = Util::RelAccX(dataPage.mapped);
-    if (dataAccX.isExit()){
+    claimRecord(reIssue);
+  }
+
+  Comms::Claim Comms::claimRecord(bool reIssue) {
+    closedRegistration = false;
+    const auto closed = [this]() {
+      const bool retiring = dataAccX.isReload();
       closedRegistration = true;
       index = INVALID_RECORD_INDEX;
       dataPage.close();
-      return;
+      return retiring ? Claim::Retiring : Claim::Failed;
+    };
+    dataAccX = Util::RelAccX(dataPage.mapped);
+    if (dataAccX.isExit()) { return closed();
     }
     fieldAccess();
     if (index == INVALID_RECORD_INDEX || reIssue){
@@ -213,18 +221,15 @@ namespace Comms{
         if (getStatus() == COMM_STATUS_INVALID){
           RegistrationLock G(sem, dataAccX);
           if (G.stopped()) {
-            INFO_MSG("Not registering on %s: this process is stopping", prefix.c_str());
+            INFO_MSG("Not registering on %s: this process is stopping", dataPage.name.c_str());
             index = INVALID_RECORD_INDEX;
             dataPage.close();
-            return;
+            return Claim::Failed;
           }
-          // The input can close registration after the page was mapped.
-          // Its idle decision and this claim share this semaphore.
+          // Inputs and sessions can close registration after the page was
+          // mapped. Their idle decision and this claim share this semaphore.
           if (G.gaveUp() || dataAccX.isExit()) {
-            closedRegistration = true;
-            index = INVALID_RECORD_INDEX;
-            dataPage.close();
-            return;
+            return closed();
           }
           if (getStatus() != COMM_STATUS_INVALID){continue;}
           nullFields();
@@ -236,9 +241,12 @@ namespace Comms{
       }
       if (index >= reqCount){
         FAIL_MSG("Could not register entry on comm page!");
+        index = INVALID_RECORD_INDEX;
         dataPage.close();
+        return Claim::Failed;
       }
     }
+    return Claim::Registered;
   }
 
   /// Builds `fields` into the not yet ready structure `rax`.
@@ -745,6 +753,8 @@ namespace Comms{
 
   void Sessions::nullFields(){
     Connections::nullFields();
+    // Global statistics are published only after the session starts reporting.
+    setNow(0);
     setSessId("");
     setTags("");
     setRequestedStream("");
@@ -902,6 +912,32 @@ namespace Comms{
     Comms::reload(userPageName, COMMS_SESSIONS_INITSIZE, _master, reIssue);
   }
 
+  // Use the semaphore belonging to this page, even on a reused HTTP
+  // connection. An idle session keeps its page while its old sockets leave.
+  // Only that kind of shutdown permits a new admission decision.
+  Comms::Claim Connections::joinExisting(const char *pageName, bool reIssue) {
+    char semName[NAME_BUFFER_SIZE];
+    snprintf(semName, NAME_BUFFER_SIZE, SEM_SESSION, sessionId.c_str());
+    const uint64_t start = Util::bootMS();
+    master = false;
+    do {
+      sem.close();
+      dataPage.init(pageName, 0, false, false);
+      if (!dataPage) { return Claim::Missing; }
+      sem.open(semName, O_RDWR, ACCESSPERMS, 1, true);
+      if (sem) {
+        const Claim result = claimRecord(reIssue);
+        if (result != Claim::Retiring) { return result; }
+      }
+      dataPage.close();
+      if (Util::Config::stopRequested()) { break; }
+      Util::sleep(25);
+    } while (Util::bootMS() - start < SESSION_SEMAPHORE_WAIT_MS);
+    index = INVALID_RECORD_INDEX;
+    WARN_MSG("Stopped waiting for session %s to close", sessionId.c_str());
+    return Claim::Failed;
+  }
+
   /// \brief Claims a spot on the connections page for the input/output which calls this function
   ///        Starts the MistSession binary for each session, which handles the statistics
   ///         and the USER_NEW and USER_END triggers
@@ -953,8 +989,7 @@ namespace Comms{
     snprintf(userPageName, NAME_BUFFER_SIZE, COMMS_SESSIONS, sessionId.c_str());
     // Check if the page exists, if not, spawn new session process
     if (!_master){
-      dataPage.init(userPageName, 0, false, false);
-      if (!dataPage){
+      if (joinExisting(userPageName, reIssue) == Claim::Missing) {
         INFO_MSG("Booting new session %s", sessionId.c_str());
         // A connection without a peer address, such as an input reading a pipe, has no host: the
         // session must not get a name that it would look up.
@@ -995,11 +1030,11 @@ namespace Comms{
           return;
         }
         Util::Procs::forget(thisPid);
-      }else{
-        INFO_MSG("Connecting to existing session %s", sessionId.c_str());
+        reload(sessionId, false, reIssue);
       }
+    } else {
+      reload(sessionId, true, reIssue);
     }
-    reload(sessionId, _master, reIssue);
     if (index != INVALID_RECORD_INDEX){
       setConnector(protocol);
       setHost(ip);
@@ -1016,6 +1051,26 @@ namespace Comms{
 
   bool Connections::getExit(){
     return dataAccX.isExit();
+  }
+
+  bool Connections::recentlyActive(size_t idx, uint64_t nowSecs) const {
+    return getNow(idx) + 10 >= nowSecs;
+  }
+
+  bool Connections::beginIdleShutdown(uint64_t nowSecs) {
+    if (!master || !dataPage || !sem) { return false; }
+    RegistrationLock guard(sem, dataAccX);
+    if (guard.gaveUp() || dataAccX.isExit()) { return false; }
+    // A viewer may have claimed a slot since the last statistics sample.
+    for (size_t i = 0; i < recordCount(); ++i) {
+      const uint8_t state = getStatus(i);
+      if (state != COMM_STATUS_INVALID && !(state & COMM_STATUS_DISCONNECT) && recentlyActive(i, nowSecs)) {
+        return false;
+      }
+    }
+    dataAccX.setReload();
+    dataAccX.setExit();
+    return true;
   }
 
   void Connections::unload(){
@@ -1048,7 +1103,8 @@ namespace Comms{
     setDown(0);
     setLastSecond(0);
     setTime(0);
-    setNow(0);
+    // Publish the claim time under the same lock as the idle check.
+    setNow(Util::bootSecs());
     setPacketCount(0);
     setPacketLostCount(0);
     setPacketRetransmitCount(0);

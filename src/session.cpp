@@ -59,7 +59,7 @@ const char nullAddress[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 void userOnActive(Comms::Connections &connections, size_t idx){
   uint64_t lastUpdate = connections.getNow(idx);
-  if (lastUpdate < now - 10 && thisType != 1){return;}
+  if (thisType != 1 && !connections.recentlyActive(idx, now)) { return; }
   ++currentConnections;
   std::string thisConnector = connections.getConnector(idx);
   std::string thisStreamName = connections.getStream(idx);
@@ -346,7 +346,12 @@ int main(int argc, char **argv){
     INFO_MSG("Started new session %s in %.3f ms", thisSessionId.c_str(), (double)Util::getMicros(bootTime)/1000.0);
 
     // Stay active until Mist exits or we no longer have an active connection
-    while (config.is_active && (currentConnections || now - lastSeen <= STATS_DELAY) && !connections.getExit()){
+    bool idle = false;
+    while (config.is_active && !connections.getExit()) {
+      if (!currentConnections && now - lastSeen > STATS_DELAY && connections.beginIdleShutdown(now)) {
+        idle = true;
+        break;
+      }
       currentConnections = 0;
       lastSecond = 0;
       now = Util::bootSecs();
@@ -445,7 +450,7 @@ int main(int argc, char **argv){
 
       evLp.await(1000);
     }
-    shouldSleep = connections.getExit();
+    shouldSleep = !idle && connections.getExit();
     // A session told to stop (the controller's stop_sessions, or a shutdown) says so to its
     // connections before it closes, unlike one that ended because they stopped updating.
     if (!config.is_active) {

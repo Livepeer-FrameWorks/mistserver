@@ -1172,6 +1172,11 @@ if host_machine.system() != 'windows'
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke'),
                  exec_tgts.get('MistUtilLog')],
        suite: 'Comms', timeout: 300, is_parallel: false)
+  test('A viewer arriving during idle session teardown gets a new admission decision', find_program('python3'),
+       args: [files('session_values_integration.py'), 'idle', meson.project_build_root(), sessionvaluesprobe],
+       depends: [exec_tgts.get('MistController'), exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke'),
+                 exec_tgts.get('MistUtilLog')],
+       suite: 'Comms', timeout: 90, is_parallel: false)
   if exec_tgts.has_key('MistUtilSandbox')
     foreach name, mode : {
       'The sandbox helper confines reads, writes, the network and inherited descriptors': 'helper',
