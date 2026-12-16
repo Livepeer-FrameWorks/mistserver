@@ -418,8 +418,10 @@ namespace Mist {
     Socket::SRT::libraryCleanup();
   }
 
-  // Override initialSeek to go to last possible position for live streams
   uint64_t OutTSSRT::getInitialSeekPosition() {
+    // A growing DVR advances a segment at a time. Its last packet is not a
+    // decodable entry point and the next keyframe may be many seconds away.
+    if (M.getLive() && M.getVod() && !isPushing()) { return Output::getInitialSeekPosition(); }
     uint64_t seekPos = 0;
     std::set<size_t> validTracks = M.getValidTracks();
     if (M.getLive() && validTracks.size()){

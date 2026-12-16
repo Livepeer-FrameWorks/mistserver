@@ -2641,6 +2641,7 @@ playback_format_cases = {
 }
 if host_machine.system() != 'windows' and ffmpeg_program.found() and ffprobe_program.found()
   if have_srt and exec_tgts.has_key('MistOutTSSRT') and run_command(ffprobe_program, '-hide_banner', '-protocols', check: true).stdout().split().contains('srt')
+    playback_format_cases += {'srt-rolling-dvr': ['MistOutTSSRT', 'MistInHLS']}
     playback_format_cases += {'srt-viewer-session': ['MistOutTSSRT', 'MistInMP4']}
   endif
   foreach playback_case, playback_targets : playback_format_cases

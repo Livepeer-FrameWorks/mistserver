@@ -129,6 +129,29 @@ def case_rolling_hls_tracks(fixture):
             server.shutdown()
 
 
+def case_srt_rolling_dvr(fixture):
+    # Between DVR segment publications the last packet can remain unchanged
+    # for tens of seconds. A new viewer must decode from the available segment.
+    port = free_port()
+    playlist = make_media(fixture, 'dvr.m3u8', [
+        '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10', '-f', 'lavfi', '-i', 'sine=sample_rate=48000',
+        '-t', '24', '-c:v', 'libx264', '-bf', '0', '-g', '20', '-c:a', 'aac', '-hls_time', '24',
+        '-hls_playlist_type', 'event', '-hls_flags', 'omit_endlist', '-f', 'hls'])
+    fixture.streams.add(fixture.stream)
+    fixture.start(streams_override={fixture.stream: {'source': str(playlist)}},
+                  extra_protocols=[{'connector': 'TSSRT', 'interface': '127.0.0.1', 'port': port}])
+    deadline = time.monotonic() + 30
+    while not any(t['codec'] == 'H264' and t['lastms'] >= 23900 for t in tracks(fixture)):
+        assert time.monotonic() < deadline, 'DVR segment never became available'
+        time.sleep(0.1)
+    url = 'srt://127.0.0.1:%d/?streamid=%s' % (port, fixture.stream)
+    viewer = subprocess.run([ffmpeg, '-v', 'error', '-analyzeduration', '500000', '-i', url, '-map', '0:v:0',
+                             '-frames:v', '1', '-f', 'framemd5', '-'], env=fixture.tool_env,
+                            capture_output=True, text=True, timeout=15)
+    assert viewer.returncode == 0 and any(line.startswith('0,') for line in viewer.stdout.splitlines()), (
+        'SRT did not deliver a decodable DVR frame', viewer.stderr[-500:])
+
+
 def case_hds_rewrite(fixture):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import threading
@@ -528,6 +551,7 @@ CASES = {
     'hds-rewrite': case_hds_rewrite,
     'mss-live': case_mss_live,
     'srt-viewer-session': case_srt_viewer_session,
+    'srt-rolling-dvr': case_srt_rolling_dvr,
     'wav-track-selection': case_wav_track_selection,
     'dash-vod-late-audio': case_dash_vod_late_audio,
     'ogg-vod': case_ogg_vod,
