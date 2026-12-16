@@ -1039,7 +1039,14 @@ namespace SDP{
       o << "a=" << direction << "\r\n";
       if (!mediaOffer.mediaID.empty()) { o << "a=mid:" << mediaOffer.mediaID << "\r\n"; }
 
-      if (!isEnabled) { continue; }
+      if (!isEnabled) {
+        // A port-zero m-line still lists the offer's payload types. Receivers
+        // resolve their dynamic mappings before discarding the rejected media.
+        for (const auto & entry : mediaOffer.formats) {
+          if (!entry.second.rtpmap.empty()) { o << "a=" << entry.second.rtpmap << "\r\n"; }
+        }
+        continue;
+      }
 
       o << "a=rtcp:9\r\n";
       o << "a=setup:" << setup << "\r\n";

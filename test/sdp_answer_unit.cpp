@@ -100,6 +100,25 @@ namespace {
     return sdp;
   }
 
+  bool rejectedAudioKeepsOfferedPayloadMap() {
+    SDP::Answer answer;
+    if (!answer.parseOffer(offerWithSetup("", "actpass", "actpass"))) { return false; }
+    answer.direction = "sendonly";
+    answer.candidates.push_back("127.0.0.1");
+    answer.port = 5000;
+    answer.fingerprint = "00:11";
+    answer.isVideoEnabled = true;
+    answer.isAudioEnabled = false;
+    configureFormat(answer.answerVideoMedia, answer.answerVideoFormat, "video", "H264", 106);
+    answer.answerVideoMedia.mediaID = "1";
+    const std::string sdp = answer.toString();
+    const size_t audio = sdp.find("m=audio 0 UDP/TLS/RTP/SAVPF 111\r\n");
+    const size_t video = sdp.find("m=video 9 UDP/TLS/RTP/SAVPF 106\r\n");
+    if (audio == std::string::npos || video == std::string::npos || video <= audio) { return false; }
+    return contains(sdp.substr(audio, video - audio), "a=rtpmap:111 opus/48000/2\r\n") &&
+      contains(sdp, "a=group:BUNDLE 1\r\n") && count(sdp, "a=rtpmap:111 ") == 1;
+  }
+
   // Returns our negotiated a=setup value, or "error: <reason>".
   std::string negotiated(const std::string & offer) {
     SDP::Answer answer;
@@ -217,6 +236,7 @@ int main() {
   if (!mdnsCandidatesAreSkipped()) { return 1; }
   if (!oneMediaPerTypeAndCompleteBundle()) { return 1; }
   if (!singleEnabledMediaIsBundled()) { return 1; }
+  if (!rejectedAudioKeepsOfferedPayloadMap()) { return 1; }
   if (!setupRoleFollowsTheOffer()) { return 1; }
   if (!answerAnnouncesTheNegotiatedRole()) { return 1; }
   return 0;
