@@ -2624,6 +2624,7 @@ if python_program.found()
 endif
 
 playback_format_cases = {
+  'aac-rolling-range': ['MistOutAAC', 'MistInHLS'],
   'rolling-hls-tracks': ['MistInHLS'],
   'hds-rewrite': ['MistOutHDS', 'MistInMP4'],
   'mss-live': ['MistOutCMAF', 'MistOutSDP', 'MistOutRTMP', 'MistInBuffer'],

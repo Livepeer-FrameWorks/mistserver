@@ -129,6 +129,29 @@ def case_rolling_hls_tracks(fixture):
             server.shutdown()
 
 
+def case_aac_rolling_range(fixture):
+    playlist = make_media(fixture, 'dvr.m3u8', [
+        '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10', '-f', 'lavfi', '-i', 'sine=sample_rate=48000',
+        '-t', '48', '-c:v', 'libx264', '-bf', '0', '-g', '20', '-c:a', 'aac', '-hls_time', '24',
+        '-hls_playlist_type', 'event', '-hls_flags', 'omit_endlist+program_date_time', '-f', 'hls'])
+    fixture.streams.add(fixture.stream)
+    fixture.start(streams_override={fixture.stream: {'source': str(playlist)}}, extra_protocols=[{'connector': 'AAC'}])
+    deadline = time.monotonic() + 30
+    while True:
+        audio = next((t for t in tracks(fixture) if t['codec'] == 'AAC'), None)
+        if audio and audio['lastms'] - audio['firstms'] >= 47900:
+            break
+        assert time.monotonic() < deadline, 'DVR audio never became available'
+        time.sleep(0.1)
+    # The range extends a second beyond the newest published segment. The
+    # available three seconds must play even when the next segment is late.
+    start = audio['lastms'] - 3000
+    status, _, body = fetch(fixture, '/%s.aac?start=%d&duration=4&dl=1' % (fixture.stream, start))
+    assert status == 200 and body, ('empty AAC range at the DVR tail', status, len(body or b''))
+    frames = probe_body(fixture, body, 'tail.aac')
+    assert 135 <= frames.get('aac', 0) <= 145, ('expected three seconds of AAC at 48 kHz', frames)
+
+
 def case_srt_rolling_dvr(fixture):
     # Between DVR segment publications the last packet can remain unchanged
     # for tens of seconds. A new viewer must decode from the available segment.
@@ -551,6 +574,7 @@ CASES = {
     'hds-rewrite': case_hds_rewrite,
     'mss-live': case_mss_live,
     'srt-viewer-session': case_srt_viewer_session,
+    'aac-rolling-range': case_aac_rolling_range,
     'srt-rolling-dvr': case_srt_rolling_dvr,
     'wav-track-selection': case_wav_track_selection,
     'dash-vod-late-audio': case_dash_vod_late_audio,

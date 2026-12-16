@@ -32,7 +32,9 @@ namespace Mist {
     maxSkipAhead = 30000;
     if (targetParams.count("buffer")) { maxSkipAhead = atof(targetParams["buffer"].c_str()) * 1000; }
     Output::initialSeek(dryRun);
-    if (dryRun) { return; }
+    // A requested range can extend past the newest DVR segment and still
+    // be live. Rewinding it would seek outside the requested interval.
+    if (dryRun || liveSeekDisabled) { return; }
     uint64_t cTime = currentTime();
     if (M.getLive() && cTime > maxSkipAhead) { seek(cTime - maxSkipAhead); }
   }
