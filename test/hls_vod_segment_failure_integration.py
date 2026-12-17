@@ -11,8 +11,9 @@ chunked    The first download of a middle segment, sent chunked without a length
            the data timeout. The download is retried without repeating the half already received.
 retried    A middle segment cannot be downloaded while the input indexes the playlist, and is served
            again for playback. Its index gap stays a gap in playback; the page loads do not abort.
-realtime   A middle segment cannot be downloaded while a simulated-live input plays it, as the
-           processing of a DVR chapter does. It becomes a gap and the segments after it still play.
+realtime   Every download of a middle segment breaks off halfway while a simulated-live input plays
+           it, as the processing of a DVR chapter does. It becomes a gap and the segments after it
+           still play.
 encrypted  Every segment is AES-128 encrypted and served without range requests.
 skipped    A middle segment of a local manifest is missing. The header records its gap and stores no
            per-segment offset that playback would not use."""
@@ -32,9 +33,12 @@ from test_ports import free_port
 
 build, ffmpeg, probe, mode = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4]
 SEGMENTS, FAILED, SECONDS, FPS = 6, 2, 2, 10
+# A live stream's readers can lose its final frames when it ends, so the simulated-live source has
+# one segment more than the checked segments.
+SOURCE = SEGMENTS + 1 if mode == 'realtime' else SEGMENTS
 # Ascending media timestamp bases: an offset taken from another segment moves a segment by whole
 # minutes, below zero for a segment that takes the offset of one after it.
-BASE = [(i + 1) * 100 for i in range(SEGMENTS)]
+BASE = [(i + 1) * 100 for i in range(SOURCE)]
 KEY, IV = bytes(range(16)), bytes(range(16, 32))
 
 
@@ -43,7 +47,7 @@ def make_segments(media, env, large=False):
     # downloads the middle one again instead of reading the copy its index kept.
     video = 'testsrc2=size=%s:rate=%d:duration=%d' % ('640x360' if large else '160x90', FPS, SECONDS)
     quality = ['-qp', '14'] if large else []
-    for i in range(SEGMENTS):
+    for i in range(SOURCE):
         subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i',
                         video + (',noise=alls=60:allf=t' if large else ''), '-f', 'lavfi', '-i',
                         'sine=frequency=440:sample_rate=48000:duration=%d' % SECONDS, '-c:v', 'libx264', '-preset',
@@ -76,7 +80,7 @@ def check_positions(fixture, path, played):
     assert video, ('playback carried no video', path.stat().st_size)
     # Segment i holds the frames at 2000 i + 100 k ms; the first played segment sets the origin.
     origin = video[0] - played[0] * SECONDS * 1000
-    shifted = [round(t - origin) for t in video]
+    shifted = [round(t - origin) for t in video if t - origin < SEGMENTS * SECONDS * 1000 - 1]
     expected = [i * SECONDS * 1000 + k * 1000 // FPS for i in played for k in range(SECONDS * FPS)]
     assert len(shifted) == len(expected) and all(abs(a - b) <= 2 for a, b in zip(shifted, expected)), (
         'played video frames are not segments %s at their playlist positions' % played, len(shifted), shifted)
@@ -109,7 +113,7 @@ def served():
             def reply(self, send):
                 name = self.path.split('?')[0].lstrip('/')
                 if name == 'vod.m3u8':
-                    body = playlist(['s%d.ts' % i for i in range(SEGMENTS)], mode == 'encrypted').encode()
+                    body = playlist(['s%d.ts' % i for i in range(SOURCE)], mode == 'encrypted').encode()
                 elif name == 'key.bin':
                     body = KEY
                 elif (media / name).is_file():
@@ -119,9 +123,17 @@ def served():
                     self.send_header('Content-Length', '0')
                     self.end_headers()
                     return
-                unreachable = name == failed and ((mode == 'retried' and state['indexing']) or
-                                                  (mode == 'realtime' and not state['indexing']))
-                if unreachable:
+                if name == failed and mode == 'realtime' and not state['indexing'] and send:
+                    # Every download during playback ends halfway through the declared length.
+                    state['misbehaved'] += 1
+                    self.send_response(200)
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body[:len(body) // 2])
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
+                if name == failed and mode == 'retried' and state['indexing']:
                     # Redirected to another port of this host, which an input's source may not lead to.
                     state['misbehaved'] += 1
                     self.send_response(302)
@@ -163,7 +175,7 @@ def served():
                     # Longer than the downloader's 5 s data timeout, and no body at all.
                     time.sleep(7)
                     return
-                if name == 's%d.ts' % (SEGMENTS - 1) and state['indexing']:
+                if name == 's%d.ts' % (SOURCE - 1) and state['indexing']:
                     # The header reads the segments in order: it is done with the last one.
                     state['indexing'] = False
                 self.wfile.write(body)
@@ -189,11 +201,10 @@ def served():
         url = 'http://127.0.0.1:%d/%s.ts' % (fixture.http, stream)
         if mode == 'realtime':
             # The simulated-live input feeds the stream at its own pace: read it from its start,
-            # unpaced so the reader keeps up with the feed, until the duration of the playlist or
-            # the end of the stream.
+            # unpaced so the reader keeps up with the feed, until the stream ends.
             with urllib.request.urlopen('http://127.0.0.1:%d/json_%s.js' % (fixture.http, stream), timeout=30) as response:
                 response.read()
-            url += '?start=0&rate=0&duration=%d' % (SEGMENTS * SECONDS * 1000)
+            url += '?start=0&rate=0'
         with urllib.request.urlopen(url, timeout=120) as response:
             output.write_bytes(response.read())
         if mode not in ('encrypted',):

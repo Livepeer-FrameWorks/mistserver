@@ -759,6 +759,8 @@ namespace HTTP{
 
       //Attempt to parse the data we received
       std::function<void(const char *, size_t)> deliver = onData;
+      const size_t skipBefore = nbSkip;
+      const size_t deliveredBefore = nbDelivered;
       if (onData) {
         deliver = [this, &onData](const char *ptr, size_t len) {
           const size_t skipped = std::min(len, nbSkip);
@@ -788,6 +790,9 @@ namespace HTTP{
         isComplete = true; // Success
         return true;
       }
+      // Data a retry receives again only moves the skip forward: read on instead of handing the
+      // caller nothing, which it would take as a reason to wait.
+      if (nbSkip < skipBefore && nbDelivered == deliveredBefore) { continue; }
       return false;
     }
   }
