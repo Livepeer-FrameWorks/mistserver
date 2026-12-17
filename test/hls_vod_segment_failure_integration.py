@@ -3,7 +3,10 @@
 
 DVR chapter manifests restart the media timestamps at every EXT-X-DISCONTINUITY and place each
 segment by its EXT-X-PROGRAM-DATE-TIME. Every mode plays the stream back and checks that each
-played segment holds all its frames at its own playlist position.
+played segment holds all its video frames at its own playlist position, and all its audio frames.
+Each segment is encoded on its own, so its AAC audio, with its encoder delay, lasts a few
+milliseconds longer than the segment: the next segment starts before the audio of the previous one
+ends.
 
 held       The first download of a middle segment gets headers but no body past the downloader's
            data timeout. The download is retried, so the segment plays.
@@ -15,6 +18,10 @@ realtime   Every download of a middle segment breaks off halfway while a simulat
            it, as the processing of a DVR chapter does. It becomes a gap and the segments after it
            still play.
 encrypted  Every segment is AES-128 encrypted and served without range requests.
+stopped    A simulated-live stream read with a duration ends after that duration.
+recorded   A simulated-live stream recorded from its start to its end keeps every frame up to the
+           last one.
+processed  The same for a processing stream, which the processing of a DVR chapter records.
 skipped    A middle segment of a local manifest is missing. The header records its gap and stores no
            per-segment offset that playback would not use."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,9 +40,10 @@ from test_ports import free_port
 
 build, ffmpeg, probe, mode = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4]
 SEGMENTS, FAILED, SECONDS, FPS = 6, 2, 2, 10
-# A live stream's readers can lose its final frames when it ends, so the simulated-live source has
-# one segment more than the checked segments.
-SOURCE = SEGMENTS + 1 if mode == 'realtime' else SEGMENTS
+LIVE = mode in ('realtime', 'stopped', 'recorded', 'processed')
+# The simulated-live modes read the middle segment again during playback once the input's 16 MiB
+# segment cache no longer holds it: their segments are large, and there is one more of them.
+SOURCE = SEGMENTS + 1 if LIVE else SEGMENTS
 # Ascending media timestamp bases: an offset taken from another segment moves a segment by whole
 # minutes, below zero for a segment that takes the offset of one after it.
 BASE = [(i + 1) * 100 for i in range(SOURCE)]
@@ -43,6 +51,8 @@ KEY, IV = bytes(range(16)), bytes(range(16, 32))
 
 
 def make_segments(media, env, large=False):
+    """Writes the segments and returns, per segment, the number of audio frames in it and the number
+    of those up to its first video frame."""
     # Large segments (about 6 MB) do not all fit in the input's 16 MiB segment cache, so playback
     # downloads the middle one again instead of reading the copy its index kept.
     video = 'testsrc2=size=%s:rate=%d:duration=%d' % ('640x360' if large else '160x90', FPS, SECONDS)
@@ -54,6 +64,12 @@ def make_segments(media, env, large=False):
                         'ultrafast', *quality, '-g', str(FPS * SECONDS), '-bf', '0', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
                         '-output_ts_offset', str(BASE[i]), '-f', 'mpegts', str(media / ('s%d.ts' % i))],
                        env=env, check=True, timeout=60)
+    counts = []
+    for i in range(SOURCE):
+        first = media_times(env, media / ('s%d.ts' % i), 'v')[0]
+        sound = media_times(env, media / ('s%d.ts' % i), 'a')
+        counts.append((len(sound), len([t for t in sound if t <= first + 2])))
+    return counts
 
 
 def playlist(names, encrypted=False):
@@ -67,23 +83,38 @@ def playlist(names, encrypted=False):
     return body + '#EXT-X-ENDLIST\n'
 
 
-def video_times(fixture, path):
-    rows = json.loads(subprocess.run([probe, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts',
-                                      '-of', 'json', str(path)], env=fixture.tool_env, capture_output=True,
+def media_times(env, path, kind):
+    """Presentation times in milliseconds of the video ('v') or audio ('a') frames in a file."""
+    rows = json.loads(subprocess.run([probe, '-v', 'error', '-select_streams', kind + ':0', '-show_entries',
+                                      'packet=pts_time', '-of', 'json', str(path)], env=env, capture_output=True,
                                      timeout=30).stdout or b'{}').get('packets', [])
-    return [int(row['pts']) / 90 for row in rows if 'pts' in row]
+    return [float(row['pts_time']) * 1000 for row in rows if 'pts_time' in row]
 
 
-def check_positions(fixture, path, played):
-    """Every frame of the played segments, and nothing else, at its own playlist position."""
-    video = video_times(fixture, path)
+def check_positions(fixture, path, played, audio=None):
+    """Every video frame of the played segments, and nothing else, at its own playlist position.
+    With the audio frame counts of each segment, every audio frame of the played segments as well,
+    in order. Playback starts at the first video frame: the audio frames up to it in the first played
+    segment are left out, since whether one at the time of that frame is played depends on rounding."""
+    video = media_times(fixture.tool_env, path, 'v')
     assert video, ('playback carried no video', path.stat().st_size)
     # Segment i holds the frames at 2000 i + 100 k ms; the first played segment sets the origin.
     origin = video[0] - played[0] * SECONDS * 1000
-    shifted = [round(t - origin) for t in video if t - origin < SEGMENTS * SECONDS * 1000 - 1]
+    shifted = [round(t - origin) for t in video]
     expected = [i * SECONDS * 1000 + k * 1000 // FPS for i in played for k in range(SECONDS * FPS)]
-    assert len(shifted) == len(expected) and all(abs(a - b) <= 2 for a, b in zip(shifted, expected)), (
-        'played video frames are not segments %s at their playlist positions' % played, len(shifted), shifted)
+    problems = []
+    if len(shifted) != len(expected) or any(abs(a - b) > 2 for a, b in zip(shifted, expected)):
+        problems.append(('played video frames are not segments %s at their playlist positions' % played,
+                         len(shifted), len(expected), shifted))
+    if audio is not None:
+        sound = [t for t in media_times(fixture.tool_env, path, 'a') if t > video[0] + 2]
+        count = sum(audio[i][0] for i in played) - audio[played[0]][1]
+        if len(sound) != count:
+            problems.append(('played audio frames are not all audio frames of segments %s' % played, len(sound),
+                             count, [round(t - origin) for t in sound]))
+        if any(b < a for a, b in zip(sound, sound[1:])):
+            problems.append(('played audio frames go back in time', [round(t - origin) for t in sound]))
+    assert not problems, problems
 
 
 def served():
@@ -93,7 +124,7 @@ def served():
     try:
         media = fixture.root / 'hls'
         media.mkdir()
-        make_segments(media, fixture.tool_env, large=mode == 'realtime')
+        audio = make_segments(media, fixture.tool_env, large=LIVE)
         if mode == 'encrypted':
             for i in range(SEGMENTS):
                 segment = media / ('s%d.ts' % i)
@@ -192,25 +223,42 @@ def served():
         servers.append(server)
         stream = 'hls%s%d' % (mode, os.getpid())
         config = {'source': 'http://127.0.0.1:%d/vod.m3u8' % server.server_port}
-        if mode == 'realtime':
+        if LIVE:
             config['realtime'] = True
+        if mode == 'processed':
+            # A processing stream, as the one a DVR chapter is finalized through.
+            config.update({'process_controlled_realtime': True, 'realtime_speed': 1, 'processes': []})
         streams = {stream: config}
         fixture.start(streams_override=streams, extra_protocols=[{'connector': 'HTTPTS'}])
         fixture.streams.update(streams)
         output = fixture.root / 'played.ts'
         url = 'http://127.0.0.1:%d/%s.ts' % (fixture.http, stream)
-        if mode == 'realtime':
-            # The simulated-live input feeds the stream at its own pace: read it from its start,
-            # unpaced so the reader keeps up with the feed, until the stream ends.
+        if LIVE:
+            # Boots the simulated-live input, which feeds the stream at its own pace.
             with urllib.request.urlopen('http://127.0.0.1:%d/json_%s.js' % (fixture.http, stream), timeout=30) as response:
                 response.read()
-            url += '?start=0&rate=0'
-        with urllib.request.urlopen(url, timeout=120) as response:
-            output.write_bytes(response.read())
-        if mode not in ('encrypted',):
+        if mode in ('recorded', 'processed'):
+            # The push a chapter's processing starts: the output process records the stream to a file.
+            output = fixture.root / 'recorded.mkv'
+            recorder = subprocess.Popen([str(build / 'MistOutEBML'), '-s', stream, str(output)], env=fixture.env,
+                                        stdout=fixture.log, stderr=subprocess.STDOUT)
+            fixture.children.append(recorder)
+            assert recorder.wait(timeout=120) == 0, 'the recording exited with an error'
+        else:
+            # Read from the start, unpaced so the reader keeps up with the feed, until the duration
+            # in seconds or the end of the stream.
+            if mode == 'stopped':
+                url += '?start=0&rate=0&duration=%d' % ((FAILED + 1) * SECONDS)
+            elif LIVE:
+                url += '?start=0&rate=0'
+            with urllib.request.urlopen(url, timeout=120) as response:
+                output.write_bytes(response.read())
+        if mode not in ('encrypted', 'stopped', 'recorded', 'processed'):
             assert state['misbehaved'], 'the source never misbehaved, so this does not test a failing download'
-        played = [i for i in range(SEGMENTS) if not (mode in ('retried', 'realtime') and i == FAILED)]
-        check_positions(fixture, output, played)
+        played = [i for i in range(SOURCE) if not (mode in ('retried', 'realtime') and i == FAILED)]
+        if mode == 'stopped':
+            played = list(range(FAILED + 1))
+        check_positions(fixture, output, played, None if mode == 'stopped' else audio)
         print('PASS %s: the played segments %s sit at their playlist positions' % (mode, played), flush=True)
         success = True
     finally:
@@ -234,7 +282,7 @@ def skipped():
     try:
         media = fixture.root / 'hls'
         media.mkdir()
-        make_segments(media, fixture.tool_env)
+        audio = make_segments(media, fixture.tool_env)
         names = ['s%d.ts' % i for i in range(SEGMENTS)]
         names[FAILED] = 'missing.ts'
         manifest = media / 'chapter.m3u8'
@@ -262,7 +310,7 @@ def skipped():
         output = fixture.root / 'played.ts'
         with urllib.request.urlopen('http://127.0.0.1:%d/%s.ts' % (fixture.http, stream), timeout=120) as response:
             output.write_bytes(response.read())
-        check_positions(fixture, output, [i for i in range(SEGMENTS) if i != FAILED])
+        check_positions(fixture, output, [i for i in range(SEGMENTS) if i != FAILED], audio)
         print('PASS skipped: the missing segment is a gap in the header and in playback', flush=True)
         success = True
     finally:
