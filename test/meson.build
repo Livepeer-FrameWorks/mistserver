@@ -1559,6 +1559,11 @@ dtsc_reload_window_test = executable('dtsc_reload_window_test', 'dtsc_reload_win
   dependencies: libmist_dep)
 test('A track stays readable while its writer replaces its metadata page', dtsc_reload_window_test, suite: 'DTSC')
 
+dtsc_health_unloaded_source_test = executable('dtsc_health_unloaded_source_test', 'dtsc_health_unloaded_source_unit.cpp',
+  header_tgts, dependencies: libmist_dep)
+test('Stream health describes a track whose source track page is not loaded', dtsc_health_unloaded_source_test,
+  suite: 'DTSC')
+
 process_graph_candidates_test = executable('process_graph_candidates_test', 'process_graph_candidates_unit.cpp', header_tgts,
   dependencies: libmist_dep)
 test('Processing graph candidates are sized once instead of growing on every check', process_graph_candidates_test,

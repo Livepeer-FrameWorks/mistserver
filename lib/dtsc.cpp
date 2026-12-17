@@ -5107,8 +5107,12 @@ namespace DTSC{
         }
       }
       if (srcTrk != INVALID_TRACK_ID){
-        if (trackValid(srcTrk)){
+        // A valid source track whose page this reader has not loaded (its writer is replacing
+        // the page) has no properties to describe it with yet.
+        if (trackValid(srcTrk) && tracks.count(srcTrk)) {
           track["source"] = getTrackIdentifier(srcTrk);
+        } else if (trackValid(srcTrk)) {
+          track["source"] = "Unloaded track " + JSON::Value((uint64_t)srcTrk).asString();
         }else{
           track["source"] = "Invalid track " + JSON::Value((uint64_t)srcTrk).asString();
         }
