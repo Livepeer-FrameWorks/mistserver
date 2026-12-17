@@ -169,6 +169,8 @@ namespace Mist{
       time = (int64_t)rawTime + offset < 0 ? 0 : rawTime + offset;
       return true;
     }
+    std::map<uint64_t, uint64_t> trackLastTime; ///< Per track ID, the time of the packet handed out last
+    JSON::Value raisedSegments; ///< Per playlist and segment index: the time per track ID the header raised its first packets to
 
     size_t currentIndex;
     std::string currentFile;
@@ -210,6 +212,7 @@ namespace Mist{
     uint32_t getMappedTrackPlaylist(uint64_t id);
     uint64_t getOriginalTrackId(uint32_t playlistId, uint32_t id);
     uint64_t getPacketTime(uint64_t packetTime, uint64_t tid, uint64_t currentPlaylist, uint64_t nUTC = 0);
+    uint64_t keepTrackOrder(uint64_t trackId, uint64_t packetTime);
     uint64_t getPacketID(uint64_t currentPlaylist, uint64_t trackId);
     virtual void finish();
     void injectLocalVars();
