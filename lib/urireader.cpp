@@ -95,6 +95,7 @@ namespace HTTP{
     clearPointer = true;
     curPos = 0;
     bufPos = 0;
+    transferFailed = false;
   }
 
   URIReader::URIReader(){init();}
@@ -130,6 +131,7 @@ namespace HTTP{
 
   bool URIReader::open(const HTTP::URL &uri){
     close();
+    transferFailed = false;
     if (!sourceMayOpen(uri)) {
       FAIL_MSG("Not opening %s: a network source may only lead to other network resources", logTarget(uri.getUrl()).c_str());
       stateType = HTTP::Closed;
@@ -394,6 +396,7 @@ namespace HTTP{
       if (downer.continueNonBlocking([&cb]() { return cb.getDataCallbackPos(); },
                                      [&cb](const char *ptr, size_t len) { cb.dataCallback(ptr, len); })) {
         if (!downer.completed()) {
+          transferFailed = true;
           downer.getSocket().close();
           downer.getSocket().Received().clear();
           stateType = HTTP::Closed;
@@ -401,6 +404,7 @@ namespace HTTP{
         }
         if (downer.getStatusCode() >= 400){
           WARN_MSG("Received error response code %" PRIu32 " (%s)", downer.getStatusCode(), downer.getStatusText().c_str());
+          transferFailed = true;
           // cb.dataCallbackFlush();
           downer.getSocket().close();
           downer.getSocket().Received().clear();
@@ -503,6 +507,8 @@ namespace HTTP{
       if (!downer.getSocket() && !downer.getSocket().Received().available(1)){return true;}
       return false;
     }else if (stateType == HTTP::HTTP){
+      // A lost or timed out connection is not the end: the downloader retries it or fails it.
+      if (downer.retryPending()) { return false; }
       if (!downer.getSocket() && !downer.getSocket().Received().available(1) && !isSeekable()){
         if (allData.size() && bufPos < allData.size()){return false;}
         return true;

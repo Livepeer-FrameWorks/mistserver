@@ -1,12 +1,10 @@
 #include "segmentreader.h"
+#include <algorithm>
 #include "timing.h"
 
 #ifdef SSL
 #include "mbedtls/aes.h"
 #endif
-
-/// Downloads of one segment before it fails to load
-#define SEGMENT_DOWNLOAD_ATTEMPTS 6
 
 /// Helper function for printing encryption keys in hex format
 static std::string printhex(const char *data, size_t len){
@@ -296,9 +294,9 @@ namespace Mist{
   void SegmentReader::dataCallback(const char *ptr, size_t size){
 #ifdef SSL
     if (encrypted){
-      // Try to complete a 16-byte remainder
+      // Try to complete a 16-byte remainder; the data may be too short to complete it
       if (decBuffer.size()){
-        size_t toAppend = 16 - decBuffer.size();
+        size_t toAppend = std::min(16 - decBuffer.size(), size);
         decBuffer.append(ptr, toAppend);
         if (decBuffer.size() != 16){
           //Not enough data yet
@@ -390,10 +388,11 @@ namespace Mist{
         MEDIUM_MSG("Cache was incomplete (%zu/%" PRIu32 "), resuming", currBuf->size(), currBuf->rsize());
       }
 
-      // We only re-open and seek if the opened URL doesn't match what we want already
+      // We only re-open and seek if the opened URL doesn't match what we want already, or if
+      // its reader is done with it, such as after a failed download
       HTTP::URL A = segDL.getURI();
       HTTP::URL B = HTTP::localURIResolver().link(path);
-      if (A != B){
+      if (A != B || !segDL) {
         if (!segDL.open(path) || !segDL){
           FAIL_MSG("Could not open %s", path.c_str());
           return false;
@@ -409,6 +408,15 @@ namespace Mist{
       }
     }
 
+#ifdef SSL
+    // The key and IV are in place before any data arrives: dataCallback decrypts while downloading.
+    decBuffer.truncate(0);
+    if (encrypted) {
+      mbedtls_aes_setkey_dec(&aes, (const unsigned char *)keyAES, 128);
+      memcpy(tmpIvec, ivec, 16);
+    }
+#endif
+
     if (!buffered){
       if (!currBuf->size() || !currBuf->rsize()){
         // Allocate full size if known
@@ -416,31 +424,14 @@ namespace Mist{
       }
       // Download full segment if not seekable, pretend it was cached all along
       if (!segDL.isSeekable()){
-        // A download that ends before the size the source declared was cut off by a data timeout
-        // or a lost connection. Without range requests it cannot resume like a seekable segment, so
-        // it is downloaded again as a whole; one that stays short fails to load instead of being
-        // cached as complete.
-        for (size_t attempt = 1;; ++attempt) {
+        currBuf->truncate(0);
+        segDL.readAll(*this);
+        if (segDL.failed()) {
+          // The reader already retried the download; a partial segment is not cached as whole.
+          FAIL_MSG("Could not download %s", path.c_str());
           currBuf->truncate(0);
-#ifdef SSL
-          decBuffer.truncate(0);
-#endif
-          segDL.readAll(*this);
-          const size_t expected = segDL.getSize();
-          if (expected == std::string::npos || currBuf->size() >= expected) { break; }
           segDL.close();
-          if (attempt >= SEGMENT_DOWNLOAD_ATTEMPTS) {
-            FAIL_MSG("Segment %s ended after %zu of %zu bytes in %zu attempts", path.c_str(), currBuf->size(), expected, attempt);
-            currBuf->truncate(0);
-            return false;
-          }
-          WARN_MSG("Segment %s ended after %zu of %zu bytes, retrying (%zu/%zu)", path.c_str(), currBuf->size(),
-                   expected, attempt, (size_t)SEGMENT_DOWNLOAD_ATTEMPTS);
-          if (!segDL.open(path) || !segDL) {
-            FAIL_MSG("Could not reopen %s", path.c_str());
-            currBuf->truncate(0);
-            return false;
-          }
+          return false;
         }
         if (startAtByte || stopAtByte){
           WARN_MSG("Wasting data: downloaded whole segment due to unavailability of range requests, but caching only part of it");
@@ -451,17 +442,6 @@ namespace Mist{
         segDL.close();
       }
     }
-
-#ifdef SSL
-    decBuffer.truncate(0);
-    // If we have a non-null key, decrypt
-    if (encrypted){
-      // Load key
-      mbedtls_aes_setkey_dec(&aes, (const unsigned char *)keyAES, 128);
-      // Load initialization vector
-      memcpy(tmpIvec, ivec, 16);
-    }
-#endif
 
     packetPtr = 0;
     isOpen = true;

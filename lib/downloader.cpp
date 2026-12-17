@@ -256,6 +256,10 @@ namespace HTTP{
   Downloader::Downloader(){
     evLoop = 0;
     nbBlocking = false;
+    isComplete = false;
+    nbLoop = 0;
+    nbDelivered = 0;
+    nbSkip = 0;
     resetEventVars();
     connectedPort = 0;
     dataTimeout = 5;
@@ -553,6 +557,8 @@ namespace HTTP{
     nbMaxRecursiveDepth = 6;
     nbLoop = retryCount + 1; // max 5 attempts
     isComplete = false;
+    nbDelivered = 0;
+    nbSkip = 0;
     prepareRequest(nbLink, "", getSocket());
     H.sendRequest(getSocket());
     H.Clean();
@@ -670,6 +676,8 @@ namespace HTTP{
     nbMaxRecursiveDepth = maxRecursiveDepth;
     nbLoop = retryCount + 1; // max 5 attempts
     isComplete = false;
+    nbDelivered = 0;
+    nbSkip = 0;
     extraHeaders.erase("Range");
     prepareRequest(nbLink, method, getSocket());
     H.sendRequest(getSocket());
@@ -711,6 +719,8 @@ namespace HTTP{
           getRangeNonBlocking(nbLink, resumePos(), 0);
           continue;
         }else{
+          // Without a range request the body starts over: what the caller already has is dropped.
+          nbSkip = nbDelivered;
           prepareRequest(nbLink, "", getSocket());
           H.sendRequest(getSocket());
           H.Clean();
@@ -748,7 +758,17 @@ namespace HTTP{
       }
 
       //Attempt to parse the data we received
-      if (H.Read(getSocket(), onData)) {
+      std::function<void(const char *, size_t)> deliver = onData;
+      if (onData) {
+        deliver = [this, &onData](const char *ptr, size_t len) {
+          const size_t skipped = std::min(len, nbSkip);
+          nbSkip -= skipped;
+          if (len == skipped) { return; }
+          nbDelivered += len - skipped;
+          onData(ptr + skipped, len - skipped);
+        };
+      }
+      if (H.Read(getSocket(), deliver)) {
         if (shouldContinue()){
           if (nbMaxRecursiveDepth == 0){
             FAIL_MSG("Maximum recursion depth reached");

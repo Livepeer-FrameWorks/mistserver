@@ -77,6 +77,9 @@ namespace HTTP{
     void clearHeaders();
     bool canRequest(const HTTP::URL &link);
     bool completed() const{return isComplete;}
+    /// True while a nonblocking request lost its connection, or timed out, before it completed:
+    /// the next continueNonBlocking call retries it, or reports it as failed.
+    bool retryPending() const { return !isComplete && !getSocket() && nbLoop >= 1; }
     Parser &getHTTP();
     Socket::Connection &getSocket();
     const Socket::Connection &getSocket() const;
@@ -125,6 +128,8 @@ namespace HTTP{
     uint8_t nbMaxRecursiveDepth;
     uint64_t nbReqTime;
     uint64_t nbLastOff;
+    size_t nbDelivered; ///< Body bytes of the current nonblocking request passed to the caller
+    size_t nbSkip; ///< Body bytes a retry without range request receives again and does not pass on
 
     // For event-looped downloading
     void continueEventLooped();

@@ -66,6 +66,9 @@ namespace HTTP{
     /// Returns the URI the most recently opened resource is read from: for HTTP(S), the one its redirects led to.
     const HTTP::URL & getReadURI() const;
     size_t getSize() const; ///< Returns the size of the currently open URI, if known. Returns std::string::npos if unknown size.
+    /// True if the most recently opened HTTP(S) resource ended without being delivered whole: its
+    /// download failed after all retries, or the server answered with an error.
+    bool failed() const { return transferFailed; }
 
     void (*httpBodyCallback)(const char *ptr, size_t size);
     virtual void dataCallback(const char *ptr, size_t size);
@@ -95,6 +98,7 @@ namespace HTTP{
     Util::ResizeablePointer rPtr;
     Util::ResizeablePointer allData;
     bool clearPointer;
+    bool transferFailed; ///< See failed()
     URIType stateType;       ///< Holds the type of URI this is, for internal processing purposes.
     HTTP::Downloader downer; ///< For HTTP(S)-based URIs, the Downloader instance used for the download.
     void init();
