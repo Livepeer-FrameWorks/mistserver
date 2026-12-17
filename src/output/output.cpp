@@ -3288,10 +3288,11 @@ namespace Mist{
         boundedReadTrackExhausted(readStopMs, M.getLive(), M.isClaimed(nxt.tid),
                                   M.getResumeUntil(nxt.tid) > Util::bootMS(), M.getNowms(nxt.tid), readStopMs);
 
-      // Ensure we have the lookahead available. Once a process-controlled source has ended,
-      // or a bounded read's track can get no more data in range, no more lookahead can
-      // arrive; drain the packets already present instead.
-      if (waitForLiveLookAhead(M.getLive(), processControlledTrackEnded || boundedTrackExhausted, needsLookAhead,
+      // Ensure we have the lookahead available. Once a process-controlled source has ended, a
+      // bounded read's track can get no more data in range, or a track has no producer, no more
+      // lookahead can arrive; drain the packets already present instead.
+      if (waitForLiveLookAhead(M.getLive(), processControlledTrackEnded || boundedTrackExhausted || !M.isClaimed(nxt.tid),
+                               needsLookAhead,
                                M.getNowms(nxt.tid), nxt.time)) {
         // Name the track gating the wait: a process output track that never
         // produces data (e.g. a sick thumbnailer's JPEG track) pins a
@@ -3585,6 +3586,10 @@ namespace Mist{
       // This is the last packet in range of a bounded read's exhausted track: return it, and
       // the track ends at its page end.
       if (boundedTrackExhausted) { break; }
+      // A live track without a producer gets no packet after its last one until a returning
+      // publisher claims it again, so its last packet is complete: it does not wait for a next one,
+      // which a stream whose source ended never writes.
+      if (M.getLive() && !M.isClaimed(nxt.tid) && nxt.time >= M.getLastms(nxt.tid)) { break; }
 
       processControlledRealtimeEnded = processingControlledRealtimeSelectionEnded(bufferState);
       processTrackProducerEnded = processingTrackProducerEnded(
