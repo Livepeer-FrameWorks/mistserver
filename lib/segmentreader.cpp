@@ -5,6 +5,9 @@
 #include "mbedtls/aes.h"
 #endif
 
+/// Downloads of one segment before it fails to load
+#define SEGMENT_DOWNLOAD_ATTEMPTS 6
+
 /// Helper function for printing encryption keys in hex format
 static std::string printhex(const char *data, size_t len){
   static const char *const lut = "0123456789ABCDEF";
@@ -413,8 +416,32 @@ namespace Mist{
       }
       // Download full segment if not seekable, pretend it was cached all along
       if (!segDL.isSeekable()){
-        currBuf->truncate(0);
-        segDL.readAll(*this);
+        // A download that ends before the size the source declared was cut off by a data timeout
+        // or a lost connection. Without range requests it cannot resume like a seekable segment, so
+        // it is downloaded again as a whole; one that stays short fails to load instead of being
+        // cached as complete.
+        for (size_t attempt = 1;; ++attempt) {
+          currBuf->truncate(0);
+#ifdef SSL
+          decBuffer.truncate(0);
+#endif
+          segDL.readAll(*this);
+          const size_t expected = segDL.getSize();
+          if (expected == std::string::npos || currBuf->size() >= expected) { break; }
+          segDL.close();
+          if (attempt >= SEGMENT_DOWNLOAD_ATTEMPTS) {
+            FAIL_MSG("Segment %s ended after %zu of %zu bytes in %zu attempts", path.c_str(), currBuf->size(), expected, attempt);
+            currBuf->truncate(0);
+            return false;
+          }
+          WARN_MSG("Segment %s ended after %zu of %zu bytes, retrying (%zu/%zu)", path.c_str(), currBuf->size(),
+                   expected, attempt, (size_t)SEGMENT_DOWNLOAD_ATTEMPTS);
+          if (!segDL.open(path) || !segDL) {
+            FAIL_MSG("Could not reopen %s", path.c_str());
+            currBuf->truncate(0);
+            return false;
+          }
+        }
         if (startAtByte || stopAtByte){
           WARN_MSG("Wasting data: downloaded whole segment due to unavailability of range requests, but caching only part of it");
           if (startAtByte){currBuf->shift(startAtByte);}

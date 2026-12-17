@@ -2314,6 +2314,18 @@ if ffmpeg_program.found()
        depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'HTTP', timeout: 120, is_parallel: false)
 endif
 
+if ffmpeg_program.found() and ffprobe_program.found()
+  test('A VOD HLS segment held past the data timeout while indexing plays at its position', find_program('python3'),
+       args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
+              ffprobe_program, 'held'],
+       depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistOutHTTPTS']], suite: 'Processing',
+       timeout: 180, is_parallel: false)
+  test('An unreadable VOD HLS segment leaves a gap without moving the other segments', find_program('python3'),
+       args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
+              ffprobe_program, 'skipped'],
+       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 120, is_parallel: false)
+endif
+
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   foreach codec : ['MP2', 'MP3', 'AC3', 'EAC-3']
     test(codec + ' sources decode complete Opus output', find_program('python3'),

@@ -782,7 +782,6 @@ namespace Mist{
          pListIt != listEntries.end() && config->is_active; pListIt++){
       segDowner.reset();
       std::string lastMapName;
-      uint32_t entId = 0;
       bool foundAtLeastOnePacket = false;
       VERYHIGH_MSG("Playlist %" PRIu32 " starts at media index %" PRIu64, pListIt->first, playlistMapping[pListIt->first]->firstIndex);
 
@@ -794,12 +793,16 @@ namespace Mist{
           lastMapName = entryIt->mapName;
           segDowner.setInit(playlistMapping[pListIt->first]->maps[lastMapName]);
         }
+        // A segment that yields no packets leaves a gap at its own position. Its offset stays
+        // unknown (0), so playback derives it from the segment itself instead of reusing the
+        // offset of the segment before it.
+        entryIt->timeOffset = 0;
         if (!loadSegment(segDowner, *entryIt)){
           FAIL_MSG("Failed to load segment - skipping to next");
           continue;
         }
-        entId++;
         allowRemap = true;
+        bool segmentHasPackets = false;
         DTSC::Packet headerPack;
         while (config->is_active && readNext(segDowner, headerPack, entryIt->bytePos)){
           if (!config->is_active){return false;}
@@ -823,13 +826,12 @@ namespace Mist{
             meta.update(packetTime, packOffset, idx, dataLen, entryIt->bytePos, headerPack.hasMember("keyframe"));
           }
           foundAtLeastOnePacket = true;
+          segmentHasPackets = true;
         }
         // Finally save the offset as part of the TS segment. This is required for bufferframe
         // to work correctly, since not every segment might have an UTC timestamp tag
-        if (plsTimeOffset.count(pListIt->first)){
-          listEntries[pListIt->first].at(entId-1).timeOffset = plsTimeOffset[pListIt->first];
-        }else{
-          listEntries[pListIt->first].at(entId-1).timeOffset = 0;
+        if (segmentHasPackets && plsTimeOffset.count(pListIt->first)) {
+          entryIt->timeOffset = plsTimeOffset[pListIt->first];
         }
 
         //Set progress counter
