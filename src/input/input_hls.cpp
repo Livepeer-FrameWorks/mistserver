@@ -544,7 +544,7 @@ namespace Mist{
 
   /// Constructor of HLS Input
   /// Version of the index this input writes; an older stored index is regenerated.
-  static const int64_t HLS_INDEX_VERSION = 4;
+  static const int64_t HLS_INDEX_VERSION = 5;
 
   InputHLS::InputHLS(Util::Config *cfg) : Input(cfg){
     zUTC = 0;
@@ -654,6 +654,19 @@ namespace Mist{
     if (!initPlaylist(config->getString("input"), true)){
       Util::logExitReason(ER_UNKNOWN, "Failed to load HLS playlist, aborting");
       config->is_active = false;
+      return;
+    }
+    // The reloaded entries do not know which segments the header has no media for. Playback
+    // skips those, so what it reads matches the header's keys and parts.
+    if (!M.inputLocalVars.isMember("skippedSegments")) { return; }
+    std::lock_guard<std::mutex> guard(entryMutex);
+    jsonForEachConst (M.inputLocalVars["skippedSegments"], i) {
+      std::deque<playListEntries> & entries = listEntries[JSON::Value(i.key()).asInt()];
+      jsonForEachConst (*i, j) {
+        for (playListEntries & entry : entries) {
+          if (entry.bytePos == (uint64_t)j->asInt()) { entry.skipped = true; }
+        }
+      }
     }
   }
 
@@ -709,20 +722,19 @@ namespace Mist{
           DTSC::veryUglyJitterOverride = newEntry.duration * 1000;
         }
         newEntry.timestamp = thisEntry[4u].asInt();
-        newEntry.timeOffset = thisEntry[5u].asInt();
-        newEntry.wait = thisEntry[6u].asInt();
-        if (thisEntry[7u].asString().size() && thisEntry[8u].asString().size()){
-          memcpy(newEntry.ivec, thisEntry[7u].asString().data(), 16);
-          memcpy(newEntry.keyAES, thisEntry[8u].asString().data(), 16);
+        newEntry.wait = thisEntry[5u].asInt();
+        if (thisEntry[6u].asString().size() && thisEntry[7u].asString().size()) {
+          memcpy(newEntry.ivec, thisEntry[6u].asString().data(), 16);
+          memcpy(newEntry.keyAES, thisEntry[7u].asString().data(), 16);
         }else{
           memset(newEntry.ivec, 0, 16);
           memset(newEntry.keyAES, 0, 16);
         }
-        if (thisEntry.size() >= 11){
-          newEntry.startAtByte = thisEntry[9u].asInt();
-          newEntry.stopAtByte = thisEntry[10u].asInt();
-          if (thisEntry.size() >= 12){
-            newEntry.mapName = thisEntry[11u].asStringRef();
+        if (thisEntry.size() >= 10) {
+          newEntry.startAtByte = thisEntry[8u].asInt();
+          newEntry.stopAtByte = thisEntry[9u].asInt();
+          if (thisEntry.size() >= 11){
+            newEntry.mapName = thisEntry[10u].asStringRef();
           }
         }
         newList.push_back(newEntry);
@@ -793,10 +805,9 @@ namespace Mist{
           lastMapName = entryIt->mapName;
           segDowner.setInit(playlistMapping[pListIt->first]->maps[lastMapName]);
         }
-        // A segment that yields no packets leaves a gap at its own position. Its offset stays
-        // unknown (0), so playback derives it from the segment itself instead of reusing the
-        // offset of the segment before it.
-        entryIt->timeOffset = 0;
+        // A segment that yields no packets leaves a gap at its own position, in the header and
+        // in playback.
+        entryIt->skipped = true;
         if (!loadSegment(segDowner, *entryIt)){
           FAIL_MSG("Failed to load segment - skipping to next");
           continue;
@@ -828,11 +839,7 @@ namespace Mist{
           foundAtLeastOnePacket = true;
           segmentHasPackets = true;
         }
-        // Finally save the offset as part of the TS segment. This is required for bufferframe
-        // to work correctly, since not every segment might have an UTC timestamp tag
-        if (segmentHasPackets && plsTimeOffset.count(pListIt->first)) {
-          entryIt->timeOffset = plsTimeOffset[pListIt->first];
-        }
+        entryIt->skipped = !segmentHasPackets;
 
         //Set progress counter
         if (streamStatus && streamStatus.len > 1){
@@ -864,18 +871,19 @@ namespace Mist{
 
     // Write playlist entry info
     JSON::Value allEntries;
+    JSON::Value skippedSegments;
     for (std::map<uint32_t, std::deque<playListEntries> >::iterator pListIt = listEntries.begin();
          pListIt != listEntries.end(); pListIt++){
       JSON::Value thisPlaylist;
       for (std::deque<playListEntries>::iterator entryIt = pListIt->second.begin();
          entryIt != pListIt->second.end(); entryIt++){
+        if (entryIt->skipped) { skippedSegments[JSON::Value(pListIt->first).asString()].append(entryIt->bytePos); }
         JSON::Value thisEntries;
         thisEntries.append(entryIt->relative_filename);
         thisEntries.append(entryIt->bytePos);
         thisEntries.append(entryIt->mUTC);
         thisEntries.append(entryIt->duration);
         thisEntries.append(entryIt->timestamp);
-        thisEntries.append(entryIt->timeOffset);
         thisEntries.append(entryIt->wait);
         thisEntries.append(entryIt->ivec);
         thisEntries.append(entryIt->keyAES);
@@ -893,6 +901,7 @@ namespace Mist{
     }
     meta.inputLocalVars["playlist_urls"] = playlist_urls;
     meta.inputLocalVars["playlistEntries"] = allEntries;
+    if (skippedSegments.size()) { meta.inputLocalVars["skippedSegments"] = skippedSegments; }
     meta.inputLocalVars["zUTC"] = zUTC;
 
     // Write packet ID mappings
@@ -955,11 +964,7 @@ namespace Mist{
         tsStream.getEarliestPacket(headerPack);
         continue;
       }
-      if (ntry.timeOffset){
-        packetTime += ntry.timeOffset;
-      }else{
-        packetTime = getPacketTime(packetTime, idx, currentPlaylist, ntry.mUTC);
-      }
+      packetTime = getPacketTime(packetTime, idx, currentPlaylist, ntry.mUTC);
       // Mark which tracks need to be checked for removing expired metadata
       playlistMapping[currentPlaylist]->tracks[idx] = true;
 
@@ -1097,12 +1102,7 @@ namespace Mist{
       if (readNext(segDowner, thisPacket, segIdx)){
         if (!thisPacket){continue;}
         tid = getOriginalTrackId(currentPlaylist, thisPacket.getTrackId());
-        uint64_t packetTime = thisPacket.getTime();
-        if (currentEntry.timeOffset) {
-          packetTime += currentEntry.timeOffset;
-        } else {
-          packetTime = getPacketTime(thisPacket.getTime(), tid, currentPlaylist, currentEntry.mUTC);
-        }
+        uint64_t packetTime = getPacketTime(thisPacket.getTime(), tid, currentPlaylist, currentEntry.mUTC);
         // Is it one we want?
         if (idx == INVALID_TRACK_ID || getMappedTrackId(M.getID(idx)) == thisPacket.getTrackId()){
           INSANE_MSG("Packet %" PRIu32 "@%" PRIu64 "ms -> %" PRIu64 "ms", tid, thisPacket.getTime(), packetTime);
@@ -1203,18 +1203,16 @@ namespace Mist{
         return;
       }
       playListEntries & e = curPlaylist.at(currentIndex);
+      allowRemap = true;
+      // A segment the header has no media for is not read; getNext moves on to the next one.
+      if (e.skipped) {
+        segDowner.close();
+        return;
+      }
       if (e.mapName.size()){
         segDowner.setInit(playlistMapping[currentPlaylist]->maps[e.mapName]);
       }
       loadSegment(segDowner, e);
-      if (e.timeOffset){
-        // If we have an offset, load it
-        allowRemap = false;
-        HIGH_MSG("Setting time offset of this TS segment to %" PRId64, e.timeOffset);
-        plsTimeOffset[currentPlaylist] = e.timeOffset;
-      }else{
-        allowRemap = true;
-      }
     }
   }
 
@@ -1572,34 +1570,27 @@ namespace Mist{
   /// to be processed)
   bool InputHLS::readNextFile(){
     segDowner.reset();
-
-    // This scope limiter prevents the recursion down below from deadlocking us
-    {
-      // Switch to next file
-      currentIndex++;
-      std::lock_guard<std::mutex> guard(entryMutex);
-      std::deque<playListEntries> &curList = listEntries[currentPlaylist];
-      HIGH_MSG("Current playlist contains %zu entries. Current index is %zu in playlist %" PRIu64, curList.size(), currentIndex, currentPlaylist);
-      if (curList.size() <= currentIndex){
-        return false;
-      }
+    std::lock_guard<std::mutex> guard(entryMutex);
+    std::deque<playListEntries> &curList = listEntries[currentPlaylist];
+    // A segment that cannot be read is a gap at its own position: playback continues with the
+    // segment after it, which getPacketTime places by its own timestamps.
+    while (++currentIndex < curList.size()) {
+      HIGH_MSG("Current playlist contains %zu entries. Current index is %zu in playlist %" PRIu64, curList.size(),
+               currentIndex, currentPlaylist);
       playListEntries & ntry = curList.at(currentIndex);
-
+      if (ntry.skipped) {
+        INFO_MSG("Skipping segment %s, which the header has no media for", HTTP::logTarget(ntry.filename).c_str());
+        continue;
+      }
       if (ntry.mapName.size()){
         segDowner.setInit(playlistMapping[currentPlaylist]->maps[ntry.mapName]);
       }
       if (!loadSegment(segDowner, ntry)){
-        ERROR_MSG("Could not download segment: %s", HTTP::logTarget(ntry.filename).c_str());
-        return false;
+        ERROR_MSG("Could not download segment %s - skipping to next", HTTP::logTarget(ntry.filename).c_str());
+        segDowner.reset();
+        continue;
       }
-      // If we have an offset, load it
-      if (ntry.timeOffset){
-        allowRemap = false;
-        plsTimeOffset[currentPlaylist] = ntry.timeOffset;
-      // Else allow of the offset to be set by getPacketTime
-      }else{
-        allowRemap = true;
-      }
+      allowRemap = true;
       return true;
     }
     return false;

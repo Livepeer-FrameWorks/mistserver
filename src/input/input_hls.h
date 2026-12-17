@@ -26,7 +26,7 @@ namespace Mist{
     uint64_t mUTC; ///< UTC unix millis timestamp of first packet, if known
     float duration; ///< Duration of entry in seconds
     uint64_t timestamp; ///< zUTC-based timestamp for this entry
-    int64_t timeOffset; ///< Value timestamps in the media are shifted by to get zUTC-based timestamps
+    bool skipped; ///< The header indexed no media for this segment: playback leaves a gap here
     uint64_t wait;
     char ivec[16];
     char keyAES[16];
@@ -35,7 +35,7 @@ namespace Mist{
       mUTC = 0;
       duration = 0;
       timestamp = 0;
-      timeOffset = 0;
+      skipped = false;
       wait = 0;
       startAtByte = 0;
       stopAtByte = 0;

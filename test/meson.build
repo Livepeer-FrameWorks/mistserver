@@ -2323,7 +2323,30 @@ if ffmpeg_program.found() and ffprobe_program.found()
   test('An unreadable VOD HLS segment leaves a gap without moving the other segments', find_program('python3'),
        args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'skipped'],
-       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 120, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistOutHTTPTS']], suite: 'Processing',
+       timeout: 120, is_parallel: false)
+  test('A chunked VOD HLS segment cut off while indexing is downloaded again', find_program('python3'),
+       args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
+              ffprobe_program, 'chunked'],
+       depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistOutHTTPTS']], suite: 'Processing',
+       timeout: 180, is_parallel: false)
+  test('A VOD HLS segment that fails while indexing stays a gap in playback', find_program('python3'),
+       args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
+              ffprobe_program, 'retried'],
+       depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistOutHTTPTS']], suite: 'Processing',
+       timeout: 180, is_parallel: false)
+  test('A realtime HLS input continues past a segment that fails during playback', find_program('python3'),
+       args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
+              ffprobe_program, 'realtime'],
+       depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistInBuffer'], exec_tgts['MistOutHTTPTS']],
+       suite: 'Processing', timeout: 240, is_parallel: false)
+  if find_program('openssl', required: false).found()
+    test('Encrypted VOD HLS segments without range requests decrypt from their first byte', find_program('python3'),
+         args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
+                ffprobe_program, 'encrypted'],
+         depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistOutHTTPTS']], suite: 'Processing',
+         timeout: 180, is_parallel: false)
+  endif
 endif
 
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()

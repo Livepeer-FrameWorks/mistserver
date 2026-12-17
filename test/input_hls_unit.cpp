@@ -34,7 +34,7 @@ int main() {
     Mist::playListEntries entry;
     entry.filename = "segment-a.ts";
     entry.bytePos = 101;
-    entry.timeOffset = -42;
+    entry.skipped = true;
     Mist::listEntries[7].push_back(entry);
   }
 
@@ -42,7 +42,7 @@ int main() {
   assert(Mist::snapshotPlaylistEntry(7, 0, snapshot));
   assert(snapshot.filename == "segment-a.ts");
   assert(snapshot.bytePos == 101);
-  assert(snapshot.timeOffset == -42);
+  assert(snapshot.skipped);
   assert(!Mist::snapshotPlaylistEntry(7, 1, snapshot));
   assert(!Mist::snapshotPlaylistEntry(8, 0, snapshot));
 
