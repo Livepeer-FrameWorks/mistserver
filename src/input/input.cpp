@@ -288,6 +288,15 @@ namespace Mist{
     capa["internal"]["realtime"]["option"] = "--realtime";
 
     option.null();
+    option["long"] = "sequenced";
+    option["help"] = "Run as one of the simulated live sources that the stream's own input plays one after the other";
+    config->addOption("sequenced", option);
+    capa["internal"]["sequenced"]["name"] = "Sequenced source";
+    capa["internal"]["sequenced"]["help"] =
+      "Run as one of the simulated live sources that the stream's own input plays one after the other";
+    capa["internal"]["sequenced"]["option"] = "--sequenced";
+
+    option.null();
     option["short"] = "P";
     option["long"] = "pagetimeout";
     option["arg"] = "integer";
@@ -554,7 +563,11 @@ namespace Mist{
         // However, most of these processes are singular, meaning they expect to be the only source
         // of data. To prevent multiple singular processes starting, we use the MstPull semaphore if
         // this input is indeed a singular input type.
-        if (isSingular()){
+        // A simulated live input is its stream's only source as well, unless the stream's own input
+        // (a playlist, which holds this lock) plays it as one of its sources in turn. It reads its
+        // whole source for a header before it starts the buffer, so until then this lock is the
+        // only sign that the stream is starting.
+        if (isSingular() || (config->getBool("realtime") && !config->getBool("sequenced"))) {
           pullLock.open(std::string("/MstSemPull_" + streamName).c_str(), O_CREAT | O_RDWR, ACCESSPERMS, 1);
           if (!pullLock){
             FAIL_MSG("Could not open pull lock - aborting!");

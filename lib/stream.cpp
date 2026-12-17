@@ -826,6 +826,28 @@ bool Util::startInput(std::string streamname, std::string filename, bool forkFir
   if (!stream_cfg){
     HIGH_MSG("Stream %s not configured - attempting to ignore", streamname.c_str());
   }
+  // A simulated live stream has one source. A source that holds the stream's pull lock without its
+  // buffer is still reading its whole source for the header, which takes minutes for a long VoD on
+  // a busy node: wait for it as for a source started here. A second source would feed the same
+  // buffer, and its tracks would be added after readers declared theirs.
+  if (filename.find("push://INTERNAL_") != 0 && !overrides.count("alwaysStart") && stream_cfg.isMember("realtime") &&
+      stream_cfg["realtime"].asBool() && streamPullAlive(streamname)) {
+    INFO_MSG("Simulated live source of stream %s is still starting; waiting for it", streamname.c_str());
+    size_t waits = 0;
+    while (!streamAlive(streamname) && streamPullAlive(streamname) && ++waits < 240) {
+      if (Util::Config::stopRequested()) {
+        INFO_MSG("Stopped while waiting for stream %s to become available", streamname.c_str());
+        return false;
+      }
+      Util::sleep(250);
+    }
+    if (streamAlive(streamname)) { return true; }
+    if (streamPullAlive(streamname)) {
+      WARN_MSG("Simulated live source of stream %s did not start its buffer within %zu seconds", streamname.c_str(), waits / 4);
+      return false;
+    }
+    INFO_MSG("Simulated live source of stream %s left without starting it; starting a new one", streamname.c_str());
+  }
   /*LTS-START*/
   if (!filename.size()){
     if (stream_cfg && stream_cfg.isMember("hardlimit_active")){return false;}

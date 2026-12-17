@@ -89,6 +89,8 @@ namespace Mist{
 
       std::map<std::string, std::string> overrides;
       overrides["realtime"] = "1";
+      // This input holds the stream's pull lock; each entry is one of its sources in turn.
+      overrides["sequenced"] = "1";
       overrides["alwaysStart"] = ""; // Just making this value "available" is enough
       std::string srcPath = config->getString("input");
       if ((currentSource.size() && currentSource[0] == '/') || srcPath.rfind('/') == std::string::npos){

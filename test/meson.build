@@ -2119,6 +2119,9 @@ if ffmpeg_program.found() and ffprobe_program.found()
   test('A simulated live recording keeps its source wall clock for unix-time cuts', find_program('python3'),
        args: [files('realtime_utc_anchor_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
        depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 120, is_parallel: false)
+  test('A simulated live stream keeps one source while that source builds its header', find_program('python3'),
+       args: [files('realtime_single_source_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
+       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: false)
   test('A reader that arrives while a growing DVR input stops for inactivity is served', find_program('python3'),
        args: [files('dvr_idle_reader_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 300, is_parallel: false)
