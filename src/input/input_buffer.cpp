@@ -978,8 +978,16 @@ namespace Mist{
     updateProcessingRate();
     /*LTS-END*/
     connectedUsers = 0;
-    drainConsumerUsers = 0;
     waitingReaderUsers = 0;
+    // A source that disconnects during the scan below keeps its tracks while readers still drain
+    // them, so the readers are counted first: a reader whose record comes after the source's would
+    // otherwise not be counted yet, and the tail it has not read yet would go with the track.
+    drainConsumerUsers = 0;
+    for (size_t id = 0; id < users.recordCount(); ++id) {
+      const uint8_t status = users.getStatus(id);
+      if (status == COMM_STATUS_INVALID || (status & (COMM_STATUS_DONOTTRACK | COMM_STATUS_SOURCE))) { continue; }
+      ++drainConsumerUsers;
+    }
     bufferHolds.beginScan();
 
     //Store child process PIDs in generatePids.
@@ -1069,7 +1077,6 @@ namespace Mist{
 
     if (!(users.getStatus(id) & COMM_STATUS_DONOTTRACK)) {
       ++connectedUsers;
-      if (!(users.getStatus(id) & COMM_STATUS_SOURCE)) { ++drainConsumerUsers; }
       if (!(users.getStatus(id) & (COMM_STATUS_SOURCE | COMM_STATUS_DISCONNECT)) && users.getTrack(id) == INVALID_TRACK_ID) {
         ++waitingReaderUsers;
       }
