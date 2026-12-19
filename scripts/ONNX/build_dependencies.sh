@@ -200,6 +200,26 @@ if [ "$verify_only" -eq 1 ]; then
   exit 1
 fi
 
+# Runs a step that talks to a source host up to three times: a host can reset or time out one
+# request, and the blobless clone fetches the commit's files again during checkout.
+with_fetch_retries() {
+  attempt=1
+  until "$@"; do
+    if [ "$attempt" -ge 3 ]; then
+      return 1
+    fi
+    delay=$(( ${ONNX_FETCH_RETRY_DELAY:-15} * attempt ))
+    echo "Retrying in ${delay}s after a failed attempt $attempt: $*" >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+  done
+}
+
+clone_without_checkout() {
+  rm -rf "$2"
+  git clone --filter=blob:none --no-checkout "$1" "$2"
+}
+
 checkout_locked_source() {
   name=$1
   source_url=$2
@@ -210,11 +230,11 @@ checkout_locked_source() {
   # A missing or private upstream must fail instead of waiting for credentials.
   export GIT_TERMINAL_PROMPT=0
   if [ ! -d "$destination/.git" ]; then
-    git clone --filter=blob:none --no-checkout "$source_url" "$destination"
+    with_fetch_retries clone_without_checkout "$source_url" "$destination"
     fresh_checkout=1
   fi
   if ! git -C "$destination" cat-file -e "$commit^{commit}" 2>/dev/null; then
-    git -C "$destination" fetch --depth=1 origin "$commit"
+    with_fetch_retries git -C "$destination" fetch --depth=1 origin "$commit"
   fi
   if [ "$fresh_checkout" -eq 0 ] &&
      [ -n "$(find "$destination" -mindepth 1 -maxdepth 1 ! -name .git -print -quit)" ] &&
@@ -222,7 +242,7 @@ checkout_locked_source() {
     echo "$name source checkout is dirty: $destination" >&2
     exit 1
   fi
-  git -C "$destination" checkout --detach "$commit"
+  with_fetch_retries git -C "$destination" checkout --detach "$commit"
   actual_commit=$(git -C "$destination" rev-parse HEAD)
   [ "$actual_commit" = "$commit" ] || {
     echo "$name checkout mismatch: expected $commit, got $actual_commit" >&2

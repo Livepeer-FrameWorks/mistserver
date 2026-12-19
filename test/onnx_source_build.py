@@ -18,6 +18,14 @@ with open(os.environ['TRACE'], 'a') as f: f.write(json.dumps([name] + a) + '\n')
 if name == 'uname':
  print(os.environ['TEST_PLATFORM'] if a == ['-s'] else os.environ['TEST_ARCH'])
 elif name == 'git':
+ drop = os.environ.get('DROP_ONCE')
+ step = 'clone' if a[0] == 'clone' else ('checkout' if 'checkout' in a else '')
+ if drop and step and step in drop.split(','):
+  marker = p(os.environ['TRACE'] + '.dropped-' + step)
+  if not marker.exists():
+   marker.write_text('')
+   if step == 'clone': (p(a[-1]) / '.git').mkdir(parents=True)
+   sys.exit(128)
  if a[0] == 'clone':
   dest = p(a[-1]); (dest / '.git').mkdir(parents=True)
   (dest / 'LICENSE').write_text('test license')
@@ -50,7 +58,7 @@ def setUpModule():
 
 
 class SourceBuildTest(unittest.TestCase):
-  def run_build(self, platform, arch, profile, extra=None):
+  def run_build(self, platform, arch, profile, extra=None, env_extra=None):
     with tempfile.TemporaryDirectory() as directory:
       base = Path(directory)
       binaries = base / 'bin'
@@ -67,7 +75,7 @@ class SourceBuildTest(unittest.TestCase):
       env = dict(os.environ, PATH=str(binaries) + os.pathsep + os.environ['PATH'],
                  CXX=str(binaries / 'c++'), TRACE=str(base / 'trace'), PREFIX=str(prefix),
                  TEST_PLATFORM=platform, TEST_ARCH=arch, CUDA_HOME=str(sdk), CUDNN_HOME=str(sdk),
-                 TENSORRT_HOME=str(sdk), OpenVINO_DIR=str(sdk), ONNX_CUDA_ARCHITECTURES='87;90')
+                 TENSORRT_HOME=str(sdk), OpenVINO_DIR=str(sdk), ONNX_CUDA_ARCHITECTURES='87;90', ONNX_FETCH_RETRY_DELAY='0', **(env_extra or {}))
       command = ['bash', str(ROOT / 'scripts/ONNX/build_dependencies.sh'), '--prefix', str(prefix),
                  '--work-dir', str(base / 'work'), '--profile', profile,
                  '--runtime-distribution', 'source', '--jobs', '2']
@@ -87,6 +95,7 @@ class SourceBuildTest(unittest.TestCase):
                                   text=True, capture_output=True)
         self.assertNotEqual(mismatch.returncode, 0)
         self.assertIn('different build', mismatch.stderr)
+      self.trace = trace
       return builds[0], (prefix / '.mist-onnx-dependencies').read_text()
 
   def test_linux_aarch64_accelerators(self):
@@ -106,6 +115,11 @@ class SourceBuildTest(unittest.TestCase):
     args, _ = self.run_build('Linux', 'x86_64', 'cuda', ['--nvcc-threads', '3'])
     self.assertIn('CMAKE_CUDA_ARCHITECTURES=87;90', args)
     self.assertIn('onnxruntime_NVCC_THREADS=3', args)
+
+  def test_a_dropped_clone_and_checkout_are_fetched_again(self):
+    self.run_build('Darwin', 'arm64', 'coreml', env_extra={'DROP_ONCE': 'clone,checkout'})
+    clones = [row for row in self.trace if row[0] == 'git' and row[1] == 'clone']
+    self.assertGreater(len(clones), len({row[-1] for row in clones}), clones)
 
 
 if __name__ == '__main__':
