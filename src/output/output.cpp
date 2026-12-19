@@ -3474,8 +3474,14 @@ namespace Mist{
       // Make sure we only try to read the page for the next key if it actually should be available
       // Note: specifically does not apply limiter because these are page-related operations
       DTSC::Keys keys(M.getKeys(nxt.tid, false));
+      // The next key of a file being on a later page means the next packet is there only once this
+      // page holds nothing past this packet: while its input still writes it, the rest comes here.
       if (keys.getEndValid() > thisKey + 1) {
-        nextKeyPage = M.getLive() ? M.getPageNumberForKey(nxt.tid, thisKey + 1) : filePageForKey(nxt.tid, thisKey + 1);
+        if (M.getLive()) {
+          nextKeyPage = M.getPageNumberForKey(nxt.tid, thisKey + 1);
+        } else if (!pageHoldsMoreParts(nxt.tid, nxt.offset + preLoad.getDataLen())) {
+          nextKeyPage = filePageForKey(nxt.tid, thisKey + 1);
+        }
       }
       if (nextKeyPage != INVALID_KEY_NUM && nextKeyPage != currentPage[nxt.tid]){
         // If so, the next key is our next packet

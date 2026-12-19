@@ -1849,6 +1849,11 @@ feedpausewaittest = executable('feedpausewaittest', ['output_feed_pause_wait_uni
                                header_tgts, dependencies: libmist_dep)
 test('A processing reader waits a full data wait after a feed pause ends', feedpausewaittest, suite: 'Processing')
 
+vodpagefilltest = executable('vodpagefilltest', ['output_vod_page_fill_unit.cpp', '../src/output/output.cpp', io_cpp],
+                             header_tgts, dependencies: libmist_dep)
+test('A file reader waits for the rest of a page being loaded instead of reading on at the next page', vodpagefilltest,
+     suite: 'Processing', is_parallel: false)
+
 confwithdrawntest = executable('confwithdrawntest', ['processing_config_withdrawn_unit.cpp', '../src/output/output.cpp', io_cpp],
                                header_tgts, dependencies: libmist_dep)
 test('A processing recording keeps its hold when the stream configuration page is removed', confwithdrawntest,
