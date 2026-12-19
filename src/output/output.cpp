@@ -939,6 +939,36 @@ namespace Mist{
     return highest;
   }
 
+  /// The page of a file stream that holds the given time, and the page after it (0 if none), whether
+  /// they are loaded or not. Every page of a file exists from the start and its input loads them on
+  /// demand, so the page after the open one is the next to read even while it is not loaded: the
+  /// reader waits for it instead of reading on at a later page that happens to be loaded.
+  void Output::filePagesForTime(size_t trackId, uint64_t time, size_t & currPage, size_t & nextPage) {
+    const Util::RelAccX & tPages = M.pages(trackId);
+    currPage = 0;
+    nextPage = 0;
+    bool found = false;
+    for (uint64_t i = tPages.getDeleted(); i < tPages.getEndPos(); i++) {
+      if (!tPages.getInt("keycount", i)) { continue; }
+      if (found && tPages.getInt("firsttime", i) > time) {
+        nextPage = tPages.getInt("firstkey", i);
+        return;
+      }
+      currPage = tPages.getInt("firstkey", i);
+      found = true;
+    }
+  }
+
+  /// The page of a file stream that holds the given key, whether it is loaded or not.
+  size_t Output::filePageForKey(size_t trackId, size_t keyNum) {
+    const Util::RelAccX & tPages = M.pages(trackId);
+    for (uint64_t i = tPages.getDeleted(); i < tPages.getEndPos(); i++) {
+      const uint64_t firstKey = tPages.getInt("firstkey", i);
+      if (firstKey <= keyNum && keyNum < firstKey + tPages.getInt("keycount", i)) { return firstKey; }
+    }
+    return INVALID_KEY_NUM;
+  }
+
   /// How long a reader waits at the end of what was written of a page whose keys hold more parts.
   static const uint64_t PAGE_FILL_WAIT_MS = 5000;
 
@@ -1172,7 +1202,9 @@ namespace Mist{
 
     stats(true);
 
-    if (currentPage.count(trackId) && currentPage[trackId] == pageNum){return;}
+    if (currentPage.count(trackId) && currentPage[trackId] == pageNum && curPage.count(trackId) && curPage[trackId].mapped) {
+      return;
+    }
     invalidateDataPage(trackId);
     char id[NAME_BUFFER_SIZE];
     snprintf(id, NAME_BUFFER_SIZE, SHM_TRACK_DATA, streamName.c_str(), trackId, pageNum);
@@ -3300,7 +3332,11 @@ namespace Mist{
         // Check if there is a next page for the timestamp we're looking for.
         size_t targetPage = 0;
         size_t nextPage = 0;
-        M.getPageNumbersForTime(nxt.tid, nxt.time, targetPage, nextPage);
+        if (M.getLive()) {
+          M.getPageNumbersForTime(nxt.tid, nxt.time, targetPage, nextPage);
+        } else {
+          filePagesForTime(nxt.tid, nxt.time, targetPage, nextPage);
+        }
 
         // The packet we want is on the open page, which its input is still writing: wait for it there
         // instead of taking the next page, which would skip the rest of this one. A page that stops
@@ -3324,11 +3360,15 @@ namespace Mist{
           nxt.offset = 0;
           // (Re)open targetPage, unless we're at the end of that page already and there's a nextPage available
           size_t pageToOpen = targetPage;
-          if (atPageEnd && nextPage && targetPage == currentPage[nxt.tid]) {
-            pageToOpen = nextPage;
-            loadPageForKey(nxt.tid, nextPage);
+          if (atPageEnd && nextPage && targetPage == currentPage[nxt.tid]) { pageToOpen = nextPage; }
+          // A file page that still has to be loaded may need the shared memory of the page read
+          // so far, which is not freed while it stays mapped here, and nothing more is read from it.
+          if (!M.getLive() && !pageNotOpen && pageToOpen != currentPage[nxt.tid] && pageNumForKey(nxt.tid, pageToOpen) == INVALID_KEY_NUM) {
+            invalidateDataPage(nxt.tid);
+            curPage.erase(nxt.tid);
+            currentPage.erase(nxt.tid);
           }
-          VERYHIGH_MSG("Switching page: %zu -> %zu", (size_t)currentPage[nxt.tid], targetPage);
+          VERYHIGH_MSG("Switching page of track %zu to %zu", nxt.tid, pageToOpen);
           loadPageForKey(nxt.tid, pageToOpen);
 
           IPC::sharedPage & cPage = curPage[nxt.tid];
@@ -3434,7 +3474,9 @@ namespace Mist{
       // Make sure we only try to read the page for the next key if it actually should be available
       // Note: specifically does not apply limiter because these are page-related operations
       DTSC::Keys keys(M.getKeys(nxt.tid, false));
-      if (keys.getEndValid() > thisKey + 1) { nextKeyPage = M.getPageNumberForKey(nxt.tid, thisKey + 1); }
+      if (keys.getEndValid() > thisKey + 1) {
+        nextKeyPage = M.getLive() ? M.getPageNumberForKey(nxt.tid, thisKey + 1) : filePageForKey(nxt.tid, thisKey + 1);
+      }
       if (nextKeyPage != INVALID_KEY_NUM && nextKeyPage != currentPage[nxt.tid]){
         // If so, the next key is our next packet
         nextTime = keys.getTime(thisKey + 1);

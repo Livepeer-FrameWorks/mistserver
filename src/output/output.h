@@ -133,6 +133,8 @@ namespace Mist{
     bool waitForTrackLoaded(size_t trackId);
     uint64_t pageNumForKey(size_t trackId, size_t keyNum);
     uint64_t pageNumMax(size_t trackId);
+    void filePagesForTime(size_t trackId, uint64_t time, size_t & currPage, size_t & nextPage);
+    size_t filePageForKey(size_t trackId, size_t keyNum);
     bool pageHoldsMoreParts(size_t trackId, uint64_t readEnd);
     /// Per track: the page offset it waits at for the rest of a page being written, and since when.
     std::map<size_t, std::pair<uint64_t, uint64_t>> pageFillWait;
