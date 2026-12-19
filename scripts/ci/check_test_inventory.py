@@ -174,6 +174,7 @@ required.update({
     'A file data page ends at a keyframe once it passes the byte cap, before twenty seconds',
     'An HLS segment whose media cannot be loaded answers 503, not an empty 200',
     'A file stream in 64 MiB of shared memory serves segments far apart without its input dying',
+    'Every HLS segment of a large Matroska file arrives with all frames of its length',
     'A recording from the stream head keeps the AAC priming packet',
     'A Matroska recording declares the AAC codec delay',
     'Release packages list every file with its SHA-256 hash',
@@ -233,6 +234,8 @@ environment_skips = {
     'Many threads start configured commands through their sandbox at once': 'SKIP: the kernel has no Landlock',
     'A file stream in 64 MiB of shared memory serves segments far apart without its input dying':
         'SKIP: no 64 MiB shared memory and no user namespace to mount one in',
+    'Every HLS segment of a large Matroska file arrives with all frames of its length':
+        'SKIP: no small shared memory and no user namespace to mount one in',
 }
 
 

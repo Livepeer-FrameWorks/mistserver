@@ -2613,6 +2613,14 @@ if host_machine.system() != 'windows' and ffmpeg_program.found()
          depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutHLS'], exec_tgts['MistInMP4'],
                    exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
          suite: 'Processing', timeout: 420, is_parallel: false)
+    if ffprobe_program.found() and exec_tgts.has_key('MistInEBML')
+      test('Every HLS segment of a large Matroska file arrives with all frames of its length', find_program('python3'),
+           args: [files('hls_vod_whole_segments_integration.py'), exec_tgts['MistController'], ffmpeg_program,
+                  ffprobe_program],
+           depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutHLS'],
+                     exec_tgts['MistInEBML'], exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
+           suite: 'Processing', timeout: 900, is_parallel: false)
+    endif
     test('An HLS segment whose media cannot be loaded answers 503, not an empty 200', find_program('python3'),
          args: [files('hls_segment_unavailable_integration.py'), exec_tgts['MistController'], ffmpeg_program],
          depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutHLS'], exec_tgts['MistInMP4'],
