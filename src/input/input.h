@@ -140,6 +140,7 @@ namespace Mist {
     virtual uint64_t getSettingUInt64(const DTSC::Scan & streamCfg, const std::string & setting, const std::string & option = "");
 
     bool bufferFrame(size_t track, uint32_t keyNum);
+    bool unloadPageBelow(uint64_t priority);
     void doInputAbortTrigger(pid_t pid, char *mRExitReason, char *exitReason);
     bool exitAndLogReason();
     bool canCancelUnload;

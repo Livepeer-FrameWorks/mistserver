@@ -89,6 +89,7 @@ namespace Mist{
     if (!aMeta){aMeta.reInit(streamName);}
 #endif
 
+    pageLoadHadNoRoom = false;
     if (!aMeta.getValidTracks().size()){
       aMeta.clear();
       return false;
@@ -146,17 +147,40 @@ namespace Mist{
     // The page of a file is sparse: writing to it once shared memory ran out kills this input with
     // SIGBUS, and its readers wait for a page that never comes. Taking all of its memory now turns
     // that into a load that fails here, which readers answer and retry once other pages made room.
-    // A live page takes its memory as frames arrive instead (see backLivePage).
+    // A live page takes its memory as frames arrive instead (see backLivePage). Like a growing live
+    // page, a file page leaves the shared memory past dataPageGrowthLimit free: every other page,
+    // of every process, is written without checking what is left, and dies by SIGBUS when nothing is.
     int reserved = 0;
+    int reason = 0;
     if (!aMeta.getLive()) {
-      do { reserved = fallocate(page.handle, 0, 0, pageSize); } while (reserved && errno == EINTR);
+      struct statvfs shm;
+      const auto overLimit = [&](uint64_t extra) {
+        if (fstatvfs(page.handle, &shm)) { return false; }
+        const uint64_t total = (uint64_t)shm.f_blocks * shm.f_frsize;
+        const uint64_t used = (uint64_t)(shm.f_blocks - shm.f_bfree) * shm.f_frsize;
+        const uint64_t limit = dataPageGrowthLimit(total, pageSize);
+        return limit && used + extra > limit;
+      };
+      if (overLimit(pageSize)) {
+        reserved = -1;
+        reason = ENOSPC;
+      } else {
+        do { reserved = fallocate(page.handle, 0, 0, pageSize); } while (reserved && errno == EINTR);
+        reason = reserved ? errno : 0;
+        // Others may have taken memory at the same time: the check counts theirs once this page has its own.
+        if (!reserved && overLimit(0)) {
+          reserved = -1;
+          reason = ENOSPC;
+        }
+      }
     }
-    if (reserved && errno != EOPNOTSUPP) {
+    if (reserved && reason != EOPNOTSUPP) {
       // Readers keep asking for the page until it loads: one failure line per page until then.
       if (pagesWithoutRoom.insert(pageName).second) {
         FAIL_MSG("Could not load page %s: shared memory has no room for its %" PRIu64 " bytes (%s)", pageId, pageSize,
-                 strerror(errno));
+                 strerror(reason));
       }
+      pageLoadHadNoRoom = true;
       page.master = true;
       page.close();
       return false;

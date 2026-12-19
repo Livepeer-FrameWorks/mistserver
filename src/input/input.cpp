@@ -58,6 +58,8 @@ namespace{
 }
 
 namespace Mist{
+  /// The load priority a reader adds to the page it reads now; pages it reads later get less.
+  static const uint64_t PAGE_PRIORITY_NOW = 10000;
   Util::Config *Input::config = NULL;
 
   void Input::userLeadIn(){
@@ -107,7 +109,7 @@ namespace Mist{
       if (!found){return;}
       uint64_t pageTime = M.getTimeForKeyIndex(track, pageNumber);
       if (pageTime <= time){
-        keyLoadPriority[trackKey(track, pageNumber)] += 10000;
+        keyLoadPriority[trackKey(track, pageNumber)] += PAGE_PRIORITY_NOW;
       }else{
         keyLoadPriority[trackKey(track, pageNumber)] += 600 - (pageTime - time) / 1000;
       }
@@ -139,8 +141,43 @@ namespace Mist{
     }
     uint64_t timer = Util::bootMS();
     for (std::multimap<uint64_t, trackKey>::reverse_iterator i = reverse.rbegin(); i != reverse.rend() && Util::bootMS() < timer + INPUT_USER_INTERVAL; ++i){
-      bufferFrame(i->second.track, i->second.key);
+      if (bufferFrame(i->second.track, i->second.key)) { continue; }
+      // A page a reader reads now that finds no room in shared memory takes the room of loaded pages
+      // that readers need less: it never waits behind pages kept for later or for nobody. A page
+      // loaded ahead only takes free room, or it would push out what the next round loads again.
+      while (pageLoadHadNoRoom && i->first >= PAGE_PRIORITY_NOW && unloadPageBelow(i->first)) {
+        if (bufferFrame(i->second.track, i->second.key)) { break; }
+      }
     }
+  }
+
+  /// Unloads the loaded page of a file that readers need least, if they need it less than the given
+  /// load priority: first the pages no reader asks for, the longest unused first, then the pages
+  /// readers asked for furthest ahead. Returns whether a page was unloaded.
+  bool Input::unloadPageBelow(uint64_t priority) {
+    bool found = false;
+    trackKey victim;
+    uint64_t victimPriority = 0;
+    uint64_t victimUsed = 0;
+    for (std::map<size_t, std::map<uint32_t, uint64_t>>::iterator it = pageCounter.begin(); it != pageCounter.end(); ++it) {
+      for (std::map<uint32_t, uint64_t>::iterator page = it->second.begin(); page != it->second.end(); ++page) {
+        if (!isBuffered(it->first, page->first, meta)) { continue; }
+        std::map<trackKey, uint64_t>::iterator asked = keyLoadPriority.find(trackKey(it->first, page->first));
+        const uint64_t pagePriority = asked == keyLoadPriority.end() ? 0 : asked->second;
+        if (pagePriority >= priority) { continue; }
+        if (!found || pagePriority < victimPriority || (pagePriority == victimPriority && page->second < victimUsed)) {
+          found = true;
+          victim = trackKey(it->first, page->first);
+          victimPriority = pagePriority;
+          victimUsed = page->second;
+        }
+      }
+    }
+    if (!found) { return false; }
+    INFO_MSG("Unloading page %zu of track %zu to make room in shared memory", victim.key, victim.track);
+    bufferRemove(victim.track, victim.key);
+    pageCounter[victim.track].erase(victim.key);
+    return true;
   }
 
   void Input::reloadClientMeta(){

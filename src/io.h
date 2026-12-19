@@ -59,6 +59,7 @@ namespace Mist{
     void measureJitterAgainstSource(uint32_t packTrack, DTSC::Meta & aMeta);
     ReadTracks publishedSource; ///< what this reader in a process last published as its source
     std::set<std::string> pagesWithoutRoom; ///< data pages whose last load found no shared memory for them
+    bool pageLoadHadNoRoom = false; ///< whether the last bufferStart failed for want of shared memory
     /// The streams other than its own that the readers of this process read, for its writer.
     std::map<std::string, DTSC::Meta> sourceMetas;
     uint8_t backLivePage(uint32_t packTrack, IPC::sharedPage & page, uint64_t pageSize, uint64_t begin, uint64_t end, bool isKeyframe);

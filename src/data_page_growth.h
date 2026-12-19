@@ -11,6 +11,7 @@ namespace Mist {
   /// the media after a large key still fits. The rest stays free for tracks that never grow a page:
   /// every stream needs those, and they are written without checking what is left. It also keeps
   /// these tracks from filling shared memory up to where the node counts as unhealthy (90%).
+  /// A file's page takes its whole memory when it loads, under the same limit for its size.
   /// Zero means there is no limit.
   inline uint64_t dataPageGrowthLimit(uint64_t shmTotal, uint64_t pageEnd) {
     return pageEnd > DEFAULT_DATA_PAGE_SIZE ? shmTotal / 2 : shmTotal / 4 * 3;
