@@ -1843,7 +1843,8 @@ test('MP4 keeps ready video while EAC-3 setup is unavailable', mp4unreadyaudiote
 
 idleleasetest = executable('idleleasetest', ['output_idle_lease_unit.cpp', '../src/output/output.cpp', io_cpp],
                            header_tgts, dependencies: libmist_dep)
-test('A DVR reader registers before inspecting playable tracks', idleleasetest, suite: 'Processing', is_parallel: false)
+test('A DVR reader registers before inspecting playable tracks', idleleasetest, suite: 'Processing', timeout: 90,
+     is_parallel: false)
 
 feedpausewaittest = executable('feedpausewaittest', ['output_feed_pause_wait_unit.cpp', '../src/output/output.cpp', io_cpp],
                                header_tgts, dependencies: libmist_dep)

@@ -471,6 +471,20 @@ namespace Mist{
     meta.clear();
   }
 
+  /// Waits until the input that closed its registration to readers is gone: the stream has no input,
+  /// or another input took it over. That input committed to stopping, so the wait ends with it,
+  /// within the bound of a booting input; it also ends when the viewer left or this process stops.
+  void Output::waitForClosingInput() {
+    const pid_t closing = Util::streamInputPid(streamName);
+    const uint64_t start = Util::bootMS();
+    while (Util::streamAlive(streamName) && Util::bootMS() - start < OUTPUT_BUFFER_BOOT_WAIT_MS) {
+      const pid_t current = Util::streamInputPid(streamName);
+      if (current && current != closing) { return; }
+      if (!keepGoing() || viewerLeft()) { return; }
+      Util::wait(50);
+    }
+  }
+
   /// Waits until the input this output starts or joins is ready. Returns false, with the output
   /// failed or closed, if the viewer left, this process must stop, or the input stopped making progress.
   bool Output::waitForInputBoot() {
@@ -647,6 +661,9 @@ namespace Mist{
           vodInputLease.reset();
           meta.clear();
           if (closed && !retryingIdleInput) {
+            // The input closed registration because it stops for inactivity. Asking for the stream
+            // before it is gone joins it once more, and the one retry is spent on it.
+            waitForClosingInput();
             retryingIdleInput = true;
             reconnect();
             retryingIdleInput = false;

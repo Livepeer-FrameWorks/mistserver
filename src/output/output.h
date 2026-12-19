@@ -128,6 +128,7 @@ namespace Mist{
     bool inputBootStalled = false; ///< The input was still starting when this output gave up on it.
     bool inputBootWaitFailed = false; ///< The viewer left, or the wait was given up: never start the input again.
     bool waitForInputBoot();
+    void waitForClosingInput();
     std::map<size_t, uint32_t> currentPage;
     void loadPageForKey(size_t trackId, size_t keyNum);
     bool waitForTrackLoaded(size_t trackId);
