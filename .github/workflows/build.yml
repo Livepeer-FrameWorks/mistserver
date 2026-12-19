@@ -419,6 +419,12 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-native-${{ runner.os }}-${{ runner.arch }}-${{ steps.ccache.outputs.compiler }}-${{ hashFiles('subprojects/*.wrap', 'subprojects/packagefiles/**') }}
 
+      - name: Restore pinned ONNX model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mistserver/onnx
+          key: onnx-models-${{ runner.os }}-${{ hashFiles('scripts/ONNX/prepare_models.sh', 'scripts/ONNX/models.manifest.tsv') }}
+
       - name: Build static dav1d
         run: |
           set -euo pipefail
@@ -481,11 +487,11 @@ jobs:
           ninja -C build
           ccache --show-stats
           meson test -C build "Pinned FFmpeg codec registry contract" "Packaged Linux FFmpeg retains hardware codecs and filters" "AV orientation filter registry" "WebRTC DTLS-SRTP loopback handshake" --print-errorlogs
-          scripts/ONNX/prepare_models.sh --dir "$RUNNER_TEMP/onnx-models" yolo26n
+          scripts/ONNX/prepare_models.sh --dir "$HOME/.cache/mistserver/onnx" yolo26n
           ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x640 -frames:v 1 "$RUNNER_TEMP/onnx-test.jpg"
           scripts/ONNX/verify_release.sh --build-dir build \
             --expected-profile cpu --provider cpu \
-            --model "$RUNNER_TEMP/onnx-models/yolo26n.onnx" \
+            --model "$HOME/.cache/mistserver/onnx/yolo26n.onnx" \
             --image "$RUNNER_TEMP/onnx-test.jpg"
           ninja -C build install
           # Static archives, headers and pkg-config files from fallback subprojects are
@@ -706,6 +712,12 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-native-${{ runner.os }}-${{ runner.arch }}-${{ steps.ccache.outputs.compiler }}-${{ hashFiles('subprojects/*.wrap', 'subprojects/packagefiles/**') }}
 
+      - name: Restore pinned ONNX model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mistserver/onnx
+          key: onnx-models-${{ runner.os }}-${{ hashFiles('scripts/ONNX/prepare_models.sh', 'scripts/ONNX/models.manifest.tsv') }}
+
       - name: Build static dav1d
         run: |
           set -euo pipefail
@@ -768,11 +780,11 @@ jobs:
           ninja -C build
           ccache --show-stats
           meson test -C build "Pinned FFmpeg codec registry contract" "AV orientation filter registry" "WebRTC DTLS-SRTP loopback handshake" --print-errorlogs
-          scripts/ONNX/prepare_models.sh --dir "$RUNNER_TEMP/onnx-models" yolo26n
+          scripts/ONNX/prepare_models.sh --dir "$HOME/.cache/mistserver/onnx" yolo26n
           ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x640 -frames:v 1 "$RUNNER_TEMP/onnx-test.jpg"
           scripts/ONNX/verify_release.sh --build-dir build \
             --expected-profile cpu --provider cpu \
-            --model "$RUNNER_TEMP/onnx-models/yolo26n.onnx" \
+            --model "$HOME/.cache/mistserver/onnx/yolo26n.onnx" \
             --image "$RUNNER_TEMP/onnx-test.jpg"
           ninja -C build install
           # Static archives, headers and pkg-config files from fallback subprojects are
@@ -952,6 +964,12 @@ jobs:
           work-dir: ${{ runner.temp }}/onnx-build/coreml
           runtime-distribution: onnxruntime-osx-arm64
 
+      - name: Restore pinned ONNX model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mistserver/onnx
+          key: onnx-models-${{ runner.os }}-${{ hashFiles('scripts/ONNX/prepare_models.sh', 'scripts/ONNX/models.manifest.tsv') }}
+
       - name: Build darwin/arm64
         env:
           ONNX_DEP_PREFIX: ${{ github.workspace }}/.deps/onnx/coreml
@@ -977,11 +995,11 @@ jobs:
           grep -qE 'ONVIF camera discovery:[[:space:]]+YES' build-darwin-arm64/meson-logs/meson-log.txt || { echo "::error::ONVIF support was not built"; exit 1; }
           grep -qE 'ONNX AI processing:[[:space:]]+YES \(profile=coreml\)' build-darwin-arm64/meson-logs/meson-log.txt || { echo "::error::ONNX CoreML support was not built"; exit 1; }
           ninja -C build-darwin-arm64 install
-          scripts/ONNX/prepare_models.sh --dir "$RUNNER_TEMP/onnx-models" yolo26n
+          scripts/ONNX/prepare_models.sh --dir "$HOME/.cache/mistserver/onnx" yolo26n
           ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x640 -frames:v 1 "$RUNNER_TEMP/onnx-test.jpg"
           scripts/ONNX/verify_release.sh --build-dir build-darwin-arm64 \
             --expected-profile coreml --provider coreml \
-            --model "$RUNNER_TEMP/onnx-models/yolo26n.onnx" \
+            --model "$HOME/.cache/mistserver/onnx/yolo26n.onnx" \
             --image "$RUNNER_TEMP/onnx-test.jpg"
           test -x "$RUNNER_TEMP/darwin-arm64/mistserver-install/bin/MistProcONNX"
           cp -a "$ONNX_DEP_PREFIX/lib/"*.dylib \

@@ -407,6 +407,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Restore pinned ONNX model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mistserver/onnx
+          key: onnx-models-${{ runner.os }}-${{ hashFiles('scripts/ONNX/prepare_models.sh', 'scripts/ONNX/models.manifest.tsv') }}
+
+      - name: Provision pinned ONNX test model
+        run: scripts/ONNX/prepare_models.sh --dir "$HOME/.cache/mistserver/onnx" yolo26n
+
       - name: Exercise exact platform image on hardware
         env:
           IMAGE: ${{ steps.version.outputs.image }}
@@ -423,12 +432,14 @@ jobs:
             expect_npu=true
           fi
           docker run --rm "${docker_args[@]}" -e PROFILE="$PROFILE" -e EXPECT_NPU="$expect_npu" \
+            -v "$HOME/.cache/mistserver/onnx/yolo26n.onnx:/model-cache/yolo26n.onnx:ro" \
             --entrypoint /bin/sh "$IMAGE" -ec '
             set -eu
             if [ "$EXPECT_NPU" = true ]; then
               find /dev/accel -maxdepth 1 -type c -name "accel*" -print | grep .
             fi
             model_dir=$(mktemp -d)
+            cp /model-cache/yolo26n.onnx "$model_dir/yolo26n.onnx"
             /opt/mist-onnx/share/mistserver/onnx/prepare_models.sh --dir "$model_dir" yolo26n
             ffmpeg -hide_banner -loglevel error -y -f lavfi \
               -i testsrc2=size=640x640 -frames:v 1 "$model_dir/test.jpg"

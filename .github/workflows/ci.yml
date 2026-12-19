@@ -113,10 +113,16 @@ jobs:
           ninja -C build
           test -x build/MistProcONNX
 
+      - name: Restore pinned ONNX model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mistserver/onnx
+          key: onnx-models-${{ runner.os }}-${{ hashFiles('scripts/ONNX/prepare_models.sh', 'scripts/ONNX/models.manifest.tsv') }}
+
       - name: Provision pinned ONNX integration model
         run: |
-          scripts/ONNX/prepare_models.sh --dir "$RUNNER_TEMP/onnx-models" yolo26n
-          echo "MIST_ONNX_TEST_MODEL=$RUNNER_TEMP/onnx-models/yolo26n.onnx" >> "$GITHUB_ENV"
+          scripts/ONNX/prepare_models.sh --dir "$HOME/.cache/mistserver/onnx" yolo26n
+          echo "MIST_ONNX_TEST_MODEL=$HOME/.cache/mistserver/onnx/yolo26n.onnx" >> "$GITHUB_ENV"
 
       - name: Verify required test inventory
         run: python3 scripts/ci/check_test_inventory.py build
@@ -230,10 +236,16 @@ jobs:
           ninja -C build-asan
           test -x build-asan/MistProcONNX
 
+      - name: Restore pinned ONNX model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mistserver/onnx
+          key: onnx-models-${{ runner.os }}-${{ hashFiles('scripts/ONNX/prepare_models.sh', 'scripts/ONNX/models.manifest.tsv') }}
+
       - name: Provision pinned ONNX integration model
         run: |
-          scripts/ONNX/prepare_models.sh --dir "$RUNNER_TEMP/onnx-models" yolo26n
-          echo "MIST_ONNX_TEST_MODEL=$RUNNER_TEMP/onnx-models/yolo26n.onnx" >> "$GITHUB_ENV"
+          scripts/ONNX/prepare_models.sh --dir "$HOME/.cache/mistserver/onnx" yolo26n
+          echo "MIST_ONNX_TEST_MODEL=$HOME/.cache/mistserver/onnx/yolo26n.onnx" >> "$GITHUB_ENV"
 
       - name: Run tests with ASan
         run: |
