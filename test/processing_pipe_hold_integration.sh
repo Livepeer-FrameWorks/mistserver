@@ -306,17 +306,20 @@ while True:
         continue
     source = subprocess.Popen([script], stdout=subprocess.PIPE)
     sent = 0
-    # Each write of a small part may wait SEND_TIMEOUT for the reader, which makes it the longest
-    # time between two writes that accepted data, as nginx's send_timeout.
+    # Each send waits up to SEND_TIMEOUT for the reader to take some of the data, which makes it the
+    # longest time between two writes that accepted data, as nginx's send_timeout. A sendall would
+    # count the whole call instead: one that the reader took a part of before a pause would time
+    # out sooner after the reader last took data.
     conn.settimeout(SEND_TIMEOUT)
     try:
         while True:
-            data = source.stdout.read1(65536)
+            data = memoryview(source.stdout.read1(65536))
             if not data:
                 break
-            for part in range(0, len(data), 8192):
-                conn.sendall(data[part:part + 8192])
-            sent += len(data)
+            while data:
+                accepted = conn.send(data)
+                data = data[accepted:]
+                sent += accepted
     except OSError as error:
         source.kill()
         sys.stderr.write('the reader left after %d bytes: %s\n' % (sent, error))
