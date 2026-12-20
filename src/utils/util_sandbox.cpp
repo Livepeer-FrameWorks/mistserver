@@ -25,6 +25,7 @@
 /// kernel has Landlock but a rule or the restriction cannot be applied, the command does not run:
 /// this program exits with 126. --print prints the rules instead of running anything.
 #include <mist/defines.h>
+#include <mist/procs.h>
 
 #include <cerrno>
 #include <cstddef>
@@ -219,6 +220,10 @@ int main(int argc, char *argv[]) {
     FAIL_MSG("Sandbox: no command to run");
     return REFUSED;
   }
+
+  // The command runs with the loader search paths every other program Mist starts gets (see
+  // Util::Procs::StartPiped). This reads /proc/self/exe, so it comes before the ruleset.
+  if (arg < argc && !Util::isOwnProgram(argv[arg])) { Util::dropOwnLibraryDirsFromEnvironment(); }
 
   long abi = createRuleset(0, 0, CREATE_RULESET_VERSION);
   // Tests act as if the kernel had an older Landlock, or none (0); never a newer one.

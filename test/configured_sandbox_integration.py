@@ -12,7 +12,8 @@ configured command through MistUtilSandbox, which confines it with Landlock befo
             its driver.
   mist      a ts-exec source of MistInTS: confined when a sandbox is configured, exactly as before
             when none is; a required sandbox refuses the command when the helper is missing, an
-            optional one lets it run with a warning.
+            optional one lets it run with a warning. The confined command gets LD_LIBRARY_PATH
+            without the library directories of Mist.
   mptcp     with network off, MPTCP sockets (which Landlock's TCP rules do not see) are refused too.
   io_uring  with network off, io_uring, which can make sockets without the socket call, is refused;
             skipped where io_uring is not available at all.
@@ -168,11 +169,12 @@ def mist_mode():
     f.env['MIST_ALLOWED_COMMANDS'] = 'sh'
     success = False
     try:
-        def ran(binary, policy, marker):
+        def ran(binary, policy, marker, command=None):
             marker.unlink(missing_ok=True)
             env = dict(f.env, **policy)
             log = f.root / 'input.log'
-            child = subprocess.Popen([str(binary), '-s', f.stream, 'ts-exec:sh -c "touch %s; sleep 5"' % marker],
+            command = command or 'sh -c "touch %s; sleep 5"' % marker
+            child = subprocess.Popen([str(binary), '-s', f.stream, 'ts-exec:' + command],
                                      env=env, cwd=f.root, stdin=subprocess.DEVNULL, stdout=log.open('w'),
                                      stderr=subprocess.STDOUT)
             f.children.append(child)
@@ -194,6 +196,16 @@ def mist_mode():
         assert not ran(build / 'MistInTS', policy, target)[0], 'a sandboxed command wrote outside its write paths'
         assert ran(build / 'MistInTS', dict(policy, MIST_CONFIGURED_WRITE_PATHS=str(inside)), target)[0], \
             'a sandboxed command could not write in its write path'
+        # The sandboxed command gets the loader search path without Mist's library directories, as
+        # every other program Mist starts does.
+        seen = inside / 'library-path'
+        probe = inside / 'probe.sh'
+        probe.write_text('printf "%%s" "${LD_LIBRARY_PATH-(unset)}" > %s\nsleep 5\n' % seen)
+        library_path = '%s:/srv/vendor/lib:/opt/mist-onnx/lib' % (build.parent / 'lib')
+        assert ran(build / 'MistInTS', dict(policy, MIST_CONFIGURED_WRITE_PATHS=str(inside), LD_LIBRARY_PATH=library_path),
+                   seen, 'sh %s' % probe)[0], 'the sandboxed probe did not run'
+        assert seen.read_text() == '/srv/vendor/lib', ('a sandboxed command received Mist\'s library directories',
+                                                       seen.read_text())
         # The same input without MistUtilSandbox next to it.
         lone = work / 'lone'
         lone.mkdir()

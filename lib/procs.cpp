@@ -23,6 +23,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -104,6 +105,120 @@ std::deque<std::string> Util::environmentWith(const std::map<std::string, std::s
   }
   for (const auto & it : vars) { env.push_back(it.first + "=" + it.second); }
   return env;
+}
+
+namespace {
+  /// path made absolute without symlinks where it exists, else with its "." and ".." parts
+  /// resolved by name; without a trailing slash either way.
+  std::string normalPath(const std::string & path) {
+    char resolved[PATH_MAX];
+    if (path.size() && realpath(path.c_str(), resolved)) { return resolved; }
+    std::deque<std::string> parts;
+    size_t start = 0;
+    while (start <= path.size()) {
+      size_t end = std::min(path.find('/', start), path.size());
+      const std::string part = path.substr(start, end - start);
+      if (part == "..") {
+        if (parts.size()) { parts.pop_back(); }
+      } else if (part.size() && part != ".") {
+        parts.push_back(part);
+      }
+      start = end + 1;
+    }
+    std::string ret;
+    for (const std::string & part : parts) { ret += "/" + part; }
+    if (path.size() && path[0] != '/') { return ret.size() ? ret.substr(1) : "."; }
+    return ret.size() ? ret : "/";
+  }
+
+  /// The directories Mist loads its own libraries from, as the DT_RPATH of its release builds
+  /// names them: lib next to its bin directory (with the multiarch directories inside it), the
+  /// ONNX prefix inside the install, and /opt/mist-onnx/lib.
+  const std::deque<std::string> & ownLibraryDirs() {
+    static const std::deque<std::string> dirs = []() {
+      std::deque<std::string> ret;
+      const std::string bin = Util::getMyPath();
+      if (bin.size()) {
+        std::string prefix = normalPath(bin + "..");
+        if (prefix == "/") { prefix.clear(); }
+        ret.push_back(normalPath(prefix + "/lib"));
+        ret.push_back(normalPath(prefix + "/opt/mist-onnx/lib"));
+      }
+      ret.push_back(normalPath("/opt/mist-onnx/lib"));
+      return ret;
+    }();
+    return dirs;
+  }
+
+  const char *const loaderPathVariables[] = {"LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"};
+} // namespace
+
+bool Util::isOwnProgram(const char *path) {
+  if (!path) { return false; }
+  const char *slash = strrchr(path, '/');
+  if (!slash || strncmp(slash + 1, "Mist", 4)) { return false; }
+  static const std::string bin = normalPath(Util::getMyPath());
+  return normalPath(std::string(path, slash - path + 1)) == bin;
+}
+
+std::string Util::withoutOwnLibraryDirs(const std::string & searchPath) {
+  std::string kept;
+  bool first = true;
+  size_t start = 0;
+  while (start <= searchPath.size()) {
+    const size_t end = std::min(searchPath.find(':', start), searchPath.size());
+    const std::string entry = searchPath.substr(start, end - start);
+    start = end + 1;
+    bool own = false;
+    if (entry.size()) {
+      const std::string normal = normalPath(entry);
+      for (const std::string & dir : ownLibraryDirs()) {
+        if (normal == dir || (normal.size() > dir.size() && !normal.compare(0, dir.size(), dir) && normal[dir.size()] == '/')) {
+          own = true;
+          break;
+        }
+      }
+    }
+    if (own) { continue; }
+    if (!first) { kept += ':'; }
+    kept += entry;
+    first = false;
+  }
+  return kept;
+}
+
+std::deque<std::string> Util::environmentForOtherPrograms(char *const *envp) {
+  std::deque<std::string> env;
+  for (char *const *it = envp; it && *it; ++it) {
+    const char *eq = strchr(*it, '=');
+    bool loader = false;
+    if (eq) {
+      for (const char *name : loaderPathVariables) {
+        if ((size_t)(eq - *it) == strlen(name) && !strncmp(*it, name, eq - *it)) { loader = true; }
+      }
+    }
+    if (!loader) {
+      env.push_back(*it);
+      continue;
+    }
+    const std::string value = eq + 1;
+    const std::string kept = withoutOwnLibraryDirs(value);
+    if (kept.size() || value.empty()) { env.push_back(std::string(*it, eq - *it + 1) + kept); }
+  }
+  return env;
+}
+
+void Util::dropOwnLibraryDirsFromEnvironment() {
+  for (const char *name : loaderPathVariables) {
+    const char *value = getenv(name);
+    if (!value || !*value) { continue; }
+    const std::string kept = withoutOwnLibraryDirs(value);
+    if (kept.size()) {
+      setenv(name, kept.c_str(), 1);
+    } else {
+      unsetenv(name);
+    }
+  }
 }
 
 /// sends sig 0 to process (pid). returns true if process is running
@@ -543,6 +658,18 @@ namespace {
 
 pid_t Util::Procs::StartPiped(const char *const *argv, int *fdIn, int *fdOut, int *fdErr, char *const *envp) {
   // NOTE: this function fails if you try and use the same values for all fds
+  // Mist may run with its own library directories in the loader's search path (its service unit or
+  // container sets them, or a wrapper does). Another program would load Mist's bundled libraries in
+  // place of its own and can fail to start: an ffmpeg that binds the host libva-x11 against the
+  // libva Mist ships exits with status 127. Mist's own programs find their libraries by DT_RPATH
+  // and keep the variables as they are, for builds that have none.
+  std::deque<std::string> otherEnv;
+  std::vector<char *> otherEnvp;
+  if (argv && argv[0] && !Util::isOwnProgram(argv[0])) {
+    otherEnv = Util::environmentForOtherPrograms(envp);
+    otherEnvp = dequeToArgv(otherEnv);
+    envp = otherEnvp.data();
+  }
   pid_t pid;
   int pipein[2], pipeout[2], pipeerr[2];
   setHandler();

@@ -20,6 +20,23 @@ namespace Util{
   /// without the process environment ever being modified.
   std::deque<std::string> environmentWith(const std::map<std::string, std::string> & vars);
 
+  /// Whether path names one of Mist's own programs: a Mist* binary in the directory of this one.
+  bool isOwnProgram(const char *path);
+
+  /// The library search path searchPath (colon-separated, as in LD_LIBRARY_PATH) without the
+  /// entries inside the directories Mist loads its own libraries from. Empty if none are left.
+  std::string withoutOwnLibraryDirs(const std::string & searchPath);
+
+  /// The environment envp with the library search paths of the dynamic loader (LD_LIBRARY_PATH,
+  /// DYLD_LIBRARY_PATH, DYLD_FALLBACK_LIBRARY_PATH) reduced by withoutOwnLibraryDirs, and removed
+  /// where nothing is left. Every program that is not Mist's own starts with it, so no command
+  /// loads the libraries Mist bundles in place of its own.
+  std::deque<std::string> environmentForOtherPrograms(char *const *envp);
+
+  /// Applies environmentForOtherPrograms to this process's environment. For single-threaded
+  /// programs only, right before they execute another program.
+  void dropOwnLibraryDirsFromEnvironment();
+
   /// Deals with spawning, monitoring and stopping child processes
   class Procs{
   public:
