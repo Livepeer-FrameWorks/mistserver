@@ -2,6 +2,7 @@
 
 #include <mist/dtsc.h>
 #include <mist/nal.h>
+#include <mist/procs.h>
 #include <mist/ts_packet.h>
 #include <mist/ts_stream.h>
 #include <mist/urireader.h>
@@ -49,6 +50,8 @@ namespace Mist{
     HTTP::URIReader reader;
     TS::Packet tsBuf;
     pid_t inputProcess;
+    std::string inputProgram; ///< the program inputProcess runs, as the log names it
+    Util::ErrorTail inputErrors; ///< what inputProcess last wrote to its stderr
     /// For an srt:// source: the srt-live-transmit command this input runs to read it.
     std::deque<std::string> srtCommand;
     bool isFinished;

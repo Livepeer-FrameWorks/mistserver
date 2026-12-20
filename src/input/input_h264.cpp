@@ -28,13 +28,15 @@ namespace Mist{
     if (config->getString("input") != "-"){
       std::deque<std::string> args;
       Util::shellSplit(config->getString("input").substr(10), args);
+      inputProgram = args.size() ? args[0] : "";
       if (!Util::Procs::prepareConfigured(args)) {
         Util::logExitReason(ER_EXEC_FAILURE, "this command is not allowed as a source");
         return false;
       }
 
-      int fin = -1, fout = -1;
-      inputProcess = Util::Procs::StartPiped(args, &fin, &fout, 0);
+      int fin = -1, fout = -1, ferr = -1;
+      inputProcess = Util::Procs::StartPiped(args, &fin, &fout, &ferr);
+      if (inputProcess) { inputErrors.start(ferr); }
       INFO_MSG("Reading from process %d: %s", inputProcess, HTTP::logTarget(config->getString("input")).c_str());
       myConn.open(-1, fout);
     }else{
@@ -186,6 +188,7 @@ namespace Mist{
       // A source process that exited wrote all it will before it did: read on until nothing is left.
       if (!myConn || sourceExited) {
         sourceEnded = true;
+        if (inputProcess) { Util::Procs::logSourceExit(inputProcess, inputProgram, &inputErrors); }
         continue;
       }
       if (inputProcess && !Util::Procs::childRunning(inputProcess)) {

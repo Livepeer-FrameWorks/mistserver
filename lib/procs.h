@@ -2,11 +2,14 @@
 /// Contains generic function headers for managing processes.
 
 #pragma once
+#include <atomic>
 #include <deque>
 #include <map>
+#include <mutex>
 #include <set>
 #include <stdint.h>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -36,6 +39,32 @@ namespace Util{
   /// Applies environmentForOtherPrograms to this process's environment. For single-threaded
   /// programs only, right before they execute another program.
   void dropOwnLibraryDirsFromEnvironment();
+
+  /// Keeps the last lines a child writes to a pipe, usually its stderr. A thread reads the pipe
+  /// as fast as the child writes, so a chatty child never blocks on it; only the last bytes stay.
+  class ErrorTail {
+    public:
+      ErrorTail() = default;
+      ~ErrorTail();
+      ErrorTail(const ErrorTail &) = delete;
+      ErrorTail & operator=(const ErrorTail &) = delete;
+      /// Starts reading fd, which this object then owns. Stops reading an earlier one first.
+      void start(int fd);
+      /// Stops reading and closes the pipe.
+      void stop();
+      /// Waits up to maxMs for the writers to close the pipe. Returns whether they did.
+      bool waitForEnd(uint64_t maxMs) const;
+      /// The last complete or partial lines read, at most maxLines of them, joined by " | ".
+      std::string lastLines(size_t maxLines = 5) const;
+
+    private:
+      void readLoop();
+      int fd = -1;
+      std::atomic<bool> reading{false};
+      std::thread *reader = 0;
+      mutable std::mutex mutex;
+      std::string tail;
+  };
 
   /// Deals with spawning, monitoring and stopping child processes
   class Procs{
@@ -70,6 +99,9 @@ namespace Util{
     static void unblockSignals();
     static void ignoreExitCode(pid_t pid); ///< Discards any stored exit code and ignores the next reap for this pid
     static bool getExitCode(pid_t pid, int & code); ///< Returns true and sets code for a reaped process, false if not found
+    /// Logs how the source command it started ended: why a source keeps restarting must show in the
+    /// log. Waits up to a second for pid to exit, then logs its exit status and the last lines of tail.
+    static void logSourceExit(pid_t pid, const std::string & command, const ErrorTail *tail);
     static std::set<int> socketList; ///< Holds sockets that should be closed before forking
     static int kill_timeout;
   };

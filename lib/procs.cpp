@@ -22,8 +22,10 @@
 #include "timing.h"
 
 #include <errno.h>
+#include <ctype.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -427,6 +429,123 @@ void Util::Procs::reap(){
         HIGH_MSG("Child process %d exited with code %d", ret, exitcode);
       }
     }
+  }
+}
+
+Util::ErrorTail::~ErrorTail() {
+  stop();
+}
+
+void Util::ErrorTail::start(int newFd) {
+  stop();
+  if (newFd < 0) { return; }
+  fd = newFd;
+  {
+    std::lock_guard<std::mutex> guard(mutex);
+    tail.clear();
+  }
+  reading = true;
+  reader = new std::thread(&ErrorTail::readLoop, this);
+}
+
+void Util::ErrorTail::stop() {
+  if (reader) {
+    reading = false;
+    reader->join();
+    delete reader;
+    reader = 0;
+  }
+  if (fd >= 0) {
+    close(fd);
+    fd = -1;
+  }
+}
+
+bool Util::ErrorTail::waitForEnd(uint64_t maxMs) const {
+  const uint64_t deadline = Util::bootMS() + maxMs;
+  while (reading && Util::bootMS() < deadline) { Util::sleep(10); }
+  return !reading;
+}
+
+void Util::ErrorTail::readLoop() {
+  static const size_t keep = 4096;
+  char buffer[1024];
+  while (reading) {
+    struct pollfd waiting = {fd, POLLIN, 0};
+    const int ready = poll(&waiting, 1, 100);
+    if (ready < 0 && errno != EINTR) { break; }
+    if (ready <= 0) { continue; }
+    const ssize_t count = read(fd, buffer, sizeof(buffer));
+    if (count < 0 && (errno == EINTR || errno == EAGAIN)) { continue; }
+    // Every writer closed the pipe: the child and whatever it started have exited.
+    if (count <= 0) { break; }
+    std::lock_guard<std::mutex> guard(mutex);
+    tail.append(buffer, count);
+    if (tail.size() > keep) { tail.erase(0, tail.size() - keep); }
+  }
+  reading = false;
+}
+
+std::string Util::ErrorTail::lastLines(size_t maxLines) const {
+  std::string text;
+  {
+    std::lock_guard<std::mutex> guard(mutex);
+    text = tail;
+  }
+  // Progress lines, as ffmpeg writes them, end in a carriage return.
+  std::deque<std::string> lines;
+  size_t start = 0;
+  while (start < text.size()) {
+    size_t end = text.find_first_of("\r\n", start);
+    if (end == std::string::npos) { end = text.size(); }
+    std::string line = text.substr(start, end - start);
+    while (line.size() && isspace((unsigned char)line.back())) { line.pop_back(); }
+    if (line.size()) {
+      for (char & c : line) {
+        if ((unsigned char)c < 32 && c != '\t') { c = ' '; }
+      }
+      lines.push_back(line);
+      if (lines.size() > maxLines) { lines.pop_front(); }
+    }
+    start = end + 1;
+  }
+  std::string ret;
+  for (const std::string & line : lines) { ret += (ret.size() ? " | " : "") + line; }
+  return ret;
+}
+
+void Util::Procs::logSourceExit(pid_t pid, const std::string & command, const ErrorTail *tail) {
+  if (pid <= 0) { return; }
+  const uint64_t deadline = Util::bootMS() + 1000;
+  int code = 0;
+  bool exited = false;
+  while (Util::bootMS() < deadline) {
+    if (getExitCode(pid, code)) {
+      exited = true;
+      break;
+    }
+    // A child that is gone without an exit status was reaped by a caller that ignores it.
+    if (!childRunning(pid)) {
+      exited = getExitCode(pid, code);
+      break;
+    }
+    Util::sleep(10);
+  }
+  std::string wrote;
+  if (tail) {
+    const uint64_t now = Util::bootMS();
+    tail->waitForEnd(deadline > now ? deadline - now : 0);
+    wrote = tail->lastLines();
+    if (wrote.size()) { wrote = "; it last wrote: " + wrote; }
+  }
+  if (!exited) {
+    WARN_MSG("Source command %s closed its output%s", command.c_str(), wrote.c_str());
+  } else if (code == 0) {
+    WARN_MSG("Source command %s exited with status 0%s", command.c_str(), wrote.c_str());
+  } else if (code > 0) {
+    FAIL_MSG("Source command %s exited with status %d%s", command.c_str(), code, wrote.c_str());
+  } else {
+    FAIL_MSG("Source command %s was killed by signal %d (%s)%s", command.c_str(), -code, strsignal(-code), wrote.c_str());
   }
 }
 

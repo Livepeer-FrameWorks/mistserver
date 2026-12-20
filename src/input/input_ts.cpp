@@ -421,14 +421,18 @@ namespace Mist{
       }
       if (!args.size()) {
         Util::shellSplit(inCfg.substr(8), args);
+        inputProgram = args.size() ? args[0] : "";
         if (!Util::Procs::prepareConfigured(args)) {
           Util::logExitReason(ER_EXEC_FAILURE, "this command is not allowed as a source");
           return false;
         }
+      } else {
+        inputProgram = args[0];
       }
 
-      int fin = -1, fout = -1;
-      inputProcess = Util::Procs::StartPiped(args, &fin, &fout, 0);
+      int fin = -1, fout = -1, ferr = -1;
+      inputProcess = Util::Procs::StartPiped(args, &fin, &fout, &ferr);
+      if (inputProcess) { inputErrors.start(ferr); }
       INFO_MSG("Reading from process %d: %s", inputProcess, srtCommand.size() ? "srt-live-transmit" : inCfg.substr(8).c_str());
       reader.open(fout);
       return reader;
@@ -789,6 +793,7 @@ namespace Mist{
           noDataSince = Util::bootSecs();
         }
         if (!reader){
+          if (inputProcess) { Util::Procs::logSourceExit(inputProcess, inputProgram, &inputErrors); }
           // The last PES of each track ends only with the input. finish() completes one PES per
           // track, so the track threads first take every PES a later one completed, then the last
           // one, and buffer all of it before they stop with the input.

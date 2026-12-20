@@ -33,6 +33,8 @@ namespace Mist{
     bool needsLock(){return false;}
     uint64_t startTime;
     pid_t inputProcess;
+    std::string inputProgram; ///< the program inputProcess runs, as the log names it
+    Util::ErrorTail inputErrors; ///< what inputProcess last wrote to its stderr
     uint32_t waitsSinceData;
     size_t tNumber;
   };

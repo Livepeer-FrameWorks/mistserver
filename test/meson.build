@@ -1202,6 +1202,10 @@ if host_machine.system() != 'windows'
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'),
                  exec_tgts.get('MistOutEBML'), exec_tgts.get('MistOutHTTPTS')],
        suite: 'Controller', timeout: 300, is_parallel: false)
+  test('A dying source command shows its exit status and gets no Mist library directories', find_program('python3'),
+       args: [files('configured_source_exit_integration.py'), meson.project_build_root()],
+       depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInBuffer')],
+       suite: 'Controller', timeout: 120, is_parallel: false)
   test('A controller that waits for an input to start still stops', find_program('python3'),
        args: [files('input_start_stop_integration.py'), exec_tgts.get('MistController'), exec_tgts.get('MistInBalancer')],
        depends: [exec_tgts.get('MistUtilNuke')],
@@ -2196,6 +2200,9 @@ test('Spawned children close listed sockets without losing their pipes', procsso
 procslibrarypathtest = executable('procslibrarypathtest', 'procs_library_path_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Other programs start without the library directories of Mist', procslibrarypathtest, suite: 'Util', timeout: 15,
      is_parallel: false)
+procserrortailtest = executable('procserrortailtest', 'procs_error_tail_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('The stderr of a source command is read without blocking it and its last lines are kept', procserrortailtest,
+     suite: 'Util', timeout: 30)
 test('Process pipe probe retries interrupted reads', procspipeinheritance, args: ['interrupt-read'], suite: 'Util', timeout: 15)
 
 # Supplemental contract tests cover wire headers and decoder layout transitions.
