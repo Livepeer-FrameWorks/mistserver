@@ -281,7 +281,7 @@ namespace HLS {
     void writeSegment(std::stringstream & result, const DTSC::Meta & M,
                       const std::string & mediaFormat, const std::string & urlPrefix,
                       const std::string & sessionId, size_t timingTrack, uint64_t fragment,
-                      uint64_t startTime, uint64_t duration) {
+                      uint64_t startTime, uint64_t duration, uint64_t systemBoot) {
       result << "#EXTINF:" << std::fixed << std::setprecision(3) << duration / 1000.0
              << ",\r\n";
 
@@ -289,7 +289,7 @@ namespace HLS {
       // Tests show that there is definitely an influence on consistency for live streams.
       // Printing the tag for every fragment tag was the best.
       if (M.getLive()) {
-        const uint64_t unixMs = M.packetTimeToUnixMs(startTime);
+        const uint64_t unixMs = M.packetTimeToUnixMs(startTime, systemBoot);
         if (unixMs) { result << "#EXT-X-PROGRAM-DATE-TIME:" << Util::getUTCStringMillis(unixMs) << "\r\n"; }
       }
 
@@ -744,6 +744,14 @@ namespace HLS {
                      urlPrefix, sessionId, requestTrack, targetDuration, partTargetMs,
                      advertisedPartTarget, hlsSkip);
 
+    // Every live segment's PROGRAM-DATE-TIME counts from the boot time of the system clock. Reading
+    // it once keeps a playlist of N segments from opening the global configuration page N times.
+    uint64_t systemBoot = 0;
+    if (isLive && !M.getUTCOffset()) {
+      systemBoot = Util::getGlobalConfig("systemBoot").asInt();
+      if (!systemBoot) { systemBoot = Util::unixMS() - Util::bootMS(); }
+    }
+
     uint64_t lastFragmentStart = liveEdge;
     uint32_t lastPartCount = 0;
     for (uint64_t fragment = firstFragment; fragment < endFragment; ++fragment) {
@@ -769,7 +777,7 @@ namespace HLS {
         continue;
       }
       writeSegment(result, M, ext, urlPrefix, sessionId, timingTrack, fragment, startTime,
-                   duration);
+                   duration, systemBoot);
     }
 
     writeMediaFooter(result, M, userSelect, lowLatencyDisabled, muxed, ext, urlPrefix,

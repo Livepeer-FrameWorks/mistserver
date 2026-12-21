@@ -1586,6 +1586,16 @@ test('HTTP request target keeps composed query', http_request_target_test, suite
 
 hls_live_window_test = executable('hls_live_window_test', 'hls_live_window.cpp', header_tgts, dependencies: libmist_dep)
 test('CMAF HLS playlist generator', hls_live_window_test, suite: 'HLS')
+if host_machine.system() == 'linux'
+  globalconfigopen_preload = shared_module('globalconfigopen_preload', 'global_config_open_preload.cpp',
+                                           cpp_args: '-fno-sanitize=all',
+                                           dependencies: ccpp.find_library('dl', required: false))
+  hls_playlist_clock_test = executable('hls_playlist_clock_test', 'hls_playlist_clock_unit.cpp', header_tgts,
+                                       dependencies: [libmist_dep, ccpp.find_library('dl', required: false)])
+  test('A live HLS playlist reads the system boot time once, not once per segment', hls_playlist_clock_test,
+       env: ['LD_PRELOAD=' + globalconfigopen_preload.full_path()], depends: globalconfigopen_preload,
+       suite: 'HLS', timeout: 30)
+endif
 
 cmaf_muxed_test = executable('cmaf_muxed_test', 'cmaf_muxed.cpp', header_tgts, dependencies: libmist_dep)
 test('CMAF muxed fragment structure', cmaf_muxed_test, suite: 'CMAF')
