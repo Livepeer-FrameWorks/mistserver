@@ -54,9 +54,28 @@ int main() {
   for (const char *ip : {"1.1.1.1", "8.8.8.8", "2606:4700::1111", "::ffff:1.1.1.1", "64:ff9b::101:101"}) {
     check(allowed(ip), std::string("a restricted push reaches public ") + ip);
   }
-  for (const char *ip : {"127.0.0.1", "::1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "100.64.0.1", "169.254.169.254",
-                         "fe80::1", "fd12::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1", "255.255.255.255",
-                         "::ffff:127.0.0.1", "64:ff9b::7f00:1", "64:ff9b::a00:1", "2002:a00:1::1", "2001:db8::1"}) {
+  for (const char *ip : {"127.0.0.1",
+                         "::1",
+                         "10.0.0.1",
+                         "172.16.0.1",
+                         "192.168.1.1",
+                         "100.64.0.1",
+                         "169.254.169.254",
+                         "fe80::1",
+                         "fd12::1",
+                         "0.0.0.0",
+                         "::",
+                         "224.0.0.1",
+                         "ff02::1",
+                         "255.255.255.255",
+                         "::ffff:127.0.0.1",
+                         "64:ff9b::7f00:1",
+                         "64:ff9b::a00:1",
+                         "2002:a00:1::1",
+                         "2001:db8::1",
+                         "168.63.129.16",
+                         "192.88.99.1",
+                         "3fff::1"}) {
     check(!allowed(ip), std::string("a restricted push does not reach ") + ip);
   }
 
@@ -72,6 +91,7 @@ int main() {
   HTTP::restrictPushTargets(r);
   check(!allowed("169.254.169.254") && !allowed("169.254.170.2") && !allowed("100.100.100.200"),
         "no exception reaches a cloud metadata service");
+  check(!allowed("168.63.129.16") && !allowed("64:ff9b::a83f:8110"), "no exception reaches the Azure host endpoint");
   check(!allowed("224.0.0.1") && !allowed("0.0.0.0"), "no exception reaches multicast or unspecified addresses");
   check(allowed("169.254.1.1") && allowed("127.0.0.2"), "an exception reaches other addresses it names");
   r["push_allowed_cidrs"] = "10.1.0.0/16,bogus,10.0.0.0/33";
@@ -84,6 +104,8 @@ int main() {
   HTTP::restrictPushTargets(r);
   check(allowed("10.1.1.1") && allowed("172.31.1.1") && allowed("192.168.1.1") && allowed("fd12::1"),
         "push_allow_private reaches the private ranges");
+  check(!allowed("fd00:ec2::254") && !allowed("fd20:ce::254") && allowed("fd20:ce::253"),
+        "push_allow_private reaches no cloud metadata service");
   check(!allowed("100.64.0.1") && !allowed("127.0.0.1") && !allowed("169.254.1.1"),
         "push_allow_private reaches no shared, loopback or link-local addresses");
   check(!allowed("10.9.1.1") && !allowed("8.8.8.8") && allowed("8.8.4.4"), "denied ranges are refused");

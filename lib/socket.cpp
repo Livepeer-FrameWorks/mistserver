@@ -406,16 +406,19 @@ bool Socket::isPublicAddress(const sockaddr *addr) {
       {0xC0000000, 24}, {0xC0000200, 24}, {0xC0A80000, 16}, // 192.0.0/24, 192.0.2/24, 192.168/16
       {0xC6120000, 15}, {0xC6336400, 24}, {0xCB007100, 24}, // 198.18/15, 198.51.100/24, 203.0.113/24
       {0xE0000000, 4},  {0xF0000000, 4}, // multicast, reserved and broadcast
+      {0xC0586300, 24}, {0xA83F8110, 32}, // 192.88.99/24 (6to4 relays), 168.63.129.16 (Azure host services)
     };
     for (const Range & r : ranges) {
       if ((ip >> (32 - r.bits)) == (r.net >> (32 - r.bits))) { return false; }
     }
     return true;
   }
-  // Only 2000::/3 is public unicast; Teredo (2001::/32) and documentation (2001:db8::/32) are not.
+  // Only 2000::/3 is public unicast, without the protocol assignments in 2001::/23 (Teredo and
+  // others) and the documentation ranges 2001:db8::/32 and 3fff::/20.
   const uint8_t *b = ((const sockaddr_in6 *)addr)->sin6_addr.s6_addr;
   if ((b[0] & 0xE0) != 0x20) { return false; }
-  return !(b[0] == 0x20 && b[1] == 0x01 && ((!b[2] && !b[3]) || (b[2] == 0x0d && b[3] == 0xb8)));
+  if (b[0] == 0x3f && b[1] == 0xff && b[2] < 0x10) { return false; }
+  return !(b[0] == 0x20 && b[1] == 0x01 && (b[2] < 2 || (b[2] == 0x0d && b[3] == 0xb8)));
 }
 
 /// The 16 bytes of an address, an IPv4 address as IPv4-mapped IPv6, so both spellings compare equal.
