@@ -11,6 +11,21 @@ namespace Mist{
     sendRepeatingHeaders = 0;
     lastHeaderTime = 0;
     maxSkipAhead = 0;
+    batchTS = false;
+  }
+
+  void TSOutput::queueTS(const char *tsData, size_t len) {
+    if (!batchTS) {
+      sendTS(tsData, len);
+      return;
+    }
+    tsBatch.append(tsData, len);
+  }
+
+  void TSOutput::flushTS() {
+    if (!tsBatch.size()) { return; }
+    sendTS(tsBatch, tsBatch.size());
+    tsBatch.truncate(0);
   }
 
   void TSOutput::fillPacket(const char *data, size_t dataLen, bool & firstPack, bool video, bool keyframe,
@@ -28,13 +43,13 @@ namespace Mist{
           TS::Packet tmpPack;
           tmpPack.FromPointer(TS::PAT);
           tmpPack.setContinuityCounter(++contPAT);
-          sendTS(tmpPack.checkAndGetBuffer());
-          sendTS(TS::createPMT(selectedTracks, M, ++contPMT,
-                               [this](const DTSC::Meta & M, size_t idx) { return pidMapper(M, idx); }));
-          sendTS(TS::createSDT(streamName, ++contSDT));
+          queueTS(tmpPack.checkAndGetBuffer());
+          queueTS(TS::createPMT(selectedTracks, M, ++contPMT,
+                                [this](const DTSC::Meta & M, size_t idx) { return pidMapper(M, idx); }));
+          queueTS(TS::createSDT(streamName, ++contSDT));
           packCounter += 3;
         }
-        sendTS(packData.checkAndGetBuffer());
+        queueTS(packData.checkAndGetBuffer());
         packCounter++;
         packData.clear();
       }
@@ -275,5 +290,6 @@ namespace Mist{
       packData.addStuffing();
       fillPacket(0, 0, firstPack, video, keyframe, pkgPid, contPkg);
     }
+    flushTS();
   }
 }// namespace Mist

@@ -17,6 +17,7 @@ namespace Mist{
     : TSOutput(conn, _cfg, _capa) {
     seenTime = false;
     timeOffset = 0;
+    batchTS = true;
     sendRepeatingHeaders = 500; // PAT/PMT every 500ms (DVB spec)
     HTTP::URL target(config->getString("target"));
     // Detect youtube-style URL

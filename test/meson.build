@@ -2652,6 +2652,9 @@ if exec_tgts.has_key('MistOutHLS')
   hlsreadinesstest = executable('hlsreadinesstest', 'segmented_output_readiness_unit.cpp', header_tgts,
     objects: hlsreadinessobjects, dependencies: libmist_dep, cpp_args: ['-DTS_BASECLASS=HTTPOutput'])
   test('HLS readiness follows selected codec tracks', hlsreadinesstest, suite: 'Processing')
+  tsbatchtest = executable('tsbatchtest', 'ts_batch_unit.cpp', header_tgts,
+    objects: hlsreadinessobjects, dependencies: libmist_dep, cpp_args: ['-DTS_BASECLASS=HTTPOutput'])
+  test('A TS byte-stream output writes each media packet in one call', tsbatchtest, suite: 'HTTP', timeout: 15)
 endif
 if exec_tgts.has_key('MistOutCMAF')
   cmafreadinessobjects = exec_tgts['MistOutCMAF'].extract_objects(

@@ -203,6 +203,7 @@ namespace Mist{
     uaDelay = 0;
     realTime = 0;
     until = 0xFFFFFFFFFFFFFFFFull;
+    batchTS = true;
     // If this connection is a socket and not already connected to stdio, connect it to stdio.
     if (myConn.getPureSocket() != -1 && myConn.getSocket() != STDIN_FILENO && myConn.getSocket() != STDOUT_FILENO){
       std::string host = getConnectedHost();

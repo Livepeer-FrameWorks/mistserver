@@ -24,6 +24,12 @@ namespace Mist{
     size_t pidMapper(const DTSC::Meta & M, size_t idx);
 
   protected:
+    /// Byte-stream outputs set this: the TS packets of one media packet then reach sendTS in a
+    /// single call instead of one call (and at least one write) per 188-byte packet.
+    bool batchTS;
+    Util::ResizeablePointer tsBatch;
+    void queueTS(const char *tsData, size_t len = 188);
+    void flushTS();
     std::map<size_t, size_t> pidMap;
     virtual bool inlineRestartCapable() const{return true;}
     std::map<size_t, bool> first;
