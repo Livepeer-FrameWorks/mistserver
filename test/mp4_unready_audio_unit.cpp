@@ -177,6 +177,64 @@ class MP4InitProbe : public Mist::OutMP4 {
         exit(1);
       }
     }
+    /// Builds the progressive header of a limited VOD stream of a video track and a primed AAC
+    /// track of the given number of seconds, and returns how long that took in microseconds.
+    uint64_t limitedHeaderMicros(size_t seconds) {
+      userSelect.clear();
+      meta.reInit("", true);
+      meta.setVod(true);
+      const size_t videoFrames = seconds * 25;
+      const size_t audioFrames = seconds * 48000 / 1024;
+      const size_t video = meta.addTrack(videoFrames / 50 + 4, videoFrames / 50 + 4, videoFrames + 4, 4);
+      meta.setID(video, 1);
+      meta.setType(video, "video");
+      meta.setCodec(video, "H264");
+      meta.setWidth(video, 320);
+      meta.setHeight(video, 180);
+      for (size_t frame = 0; frame < videoFrames; ++frame) {
+        meta.update(frame * 40, 0, video, 4, frame * 4, !(frame % 50), 40);
+      }
+      const size_t audio = meta.addTrack(audioFrames / 94 + 4, audioFrames / 94 + 4, audioFrames + 4, 4);
+      meta.setID(audio, 2);
+      meta.setType(audio, "audio");
+      meta.setCodec(audio, "AAC");
+      meta.setRate(audio, 48000);
+      meta.setChannels(audio, 2);
+      meta.setInit(audio, std::string("\x11\x90", 2));
+      meta.setCodecDelay(audio, 21333333);
+      for (size_t frame = 0; frame < audioFrames; ++frame) {
+        meta.update(frame * 1024 * 1000 / 48000, 0, audio, 4, frame * 4, !(frame % 94), 32);
+      }
+      // A file push limits the stream to its recording range.
+      meta.applyLimiter(0, 0xFFFFFFFFFFFFFFFFull);
+      userSelect[video];
+      userSelect[audio];
+      Util::ResizeablePointer head;
+      uint64_t size = 0;
+      const auto start = std::chrono::steady_clock::now();
+      assert(mp4Header(head, size, 0));
+      const uint64_t elapsed =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+      meta.removeLimiter();
+      return elapsed ? elapsed : 1;
+    }
+    /// The header of a long recording costs time in proportion to its samples, not to the square of
+    /// its length: a push of hours of media must not spend minutes before its first byte.
+    void longHeaderScalesLinearly() {
+      uint64_t shortMicros = 0xFFFFFFFFFFFFFFFFull, longMicros = 0xFFFFFFFFFFFFFFFFull;
+      for (int attempt = 0; attempt < 2; ++attempt) {
+        shortMicros = std::min(shortMicros, limitedHeaderMicros(600));
+        longMicros = std::min(longMicros, limitedHeaderMicros(2400));
+      }
+      fprintf(stderr, "MP4 header: 10 min in %llu us, 40 min in %llu us\n", (unsigned long long)shortMicros,
+              (unsigned long long)longMicros);
+      // Four times the media is four times the samples; a per-sample cost that scans the whole
+      // index makes it sixteen times the work.
+      if (longMicros > shortMicros * 8 + 20000) {
+        fprintf(stderr, "MP4 header time grows with the square of the recording length\n");
+        exit(1);
+      }
+    }
     void check() {
       meta.reInit("", true);
       meta.setLive(true);
@@ -229,6 +287,10 @@ int main(int argc, char **argv) {
   }
   if (argc > 1 && std::string(argv[1]) == "bframe-preroll-duration") {
     probe.bframeDuration(true);
+    return 0;
+  }
+  if (argc > 1 && std::string(argv[1]) == "long-header") {
+    probe.longHeaderScalesLinearly();
     return 0;
   }
   if (argc > 1 && std::string(argv[1]) == "bframe-duration") {

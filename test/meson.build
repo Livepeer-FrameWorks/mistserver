@@ -2432,6 +2432,7 @@ sdpsignedclocktest = executable('sdpsignedclocktest', ['sdp_signed_timestamps_un
 test('SDP sendNext retains negative presentation time in RTP', sdpsignedclocktest, suite: 'SDP')
 
 test('MP4 edits retain presentation after a shorter decode preroll', mp4unreadyaudiotest, args: ['bframe-preroll-duration'], suite: 'MP4')
+test('Limited MP4 header time grows linearly with its length', mp4unreadyaudiotest, args: ['long-header'], suite: 'MP4', is_parallel: false)
 
 if ffmpeg_program.found() and ffprobe_program.found()
   foreach stripped : ['0', '1']

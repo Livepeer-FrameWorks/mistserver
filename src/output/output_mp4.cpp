@@ -92,18 +92,25 @@ namespace Mist{
     return M.getRate(track);
   }
 
-  /// A time in milliseconds on the media timeline of a track (trackTimescale). An AAC frame is 1024
-  /// samples (2048 with SBR, a multiple of it): times snap to that grid, which the millisecond
-  /// times of the frames are within a few samples of.
-  uint64_t OutMP4::trackTime(size_t track, uint64_t ms) const {
-    const uint32_t scale = trackTimescale(track);
-    if (scale == 1000) { return ms; }
-    return (ms * scale / 1000 + 512) / 1024 * 1024;
+  /// A time in milliseconds on a media timeline of the given timescale (see trackTimescale). An
+  /// AAC frame is 1024 samples (2048 with SBR, a multiple of it): times snap to that grid, which the
+  /// millisecond times of the frames are within a few samples of. trackTimescale scans the track's
+  /// index, so callers resolve it once per track, never per sample.
+  uint64_t OutMP4::scaledTime(uint32_t timescale, uint64_t ms) {
+    if (timescale == 1000) { return ms; }
+    return (ms * timescale / 1000 + 512) / 1024 * 1024;
   }
 
-  /// The duration, on the media timeline of a track, of what lasts durationMs from startMs.
-  uint64_t OutMP4::trackSpan(size_t track, uint64_t startMs, uint64_t durationMs) const {
-    return trackTime(track, startMs + durationMs) - trackTime(track, startMs);
+  /// The duration, on a media timeline of the given timescale, of what lasts durationMs from startMs.
+  uint64_t OutMP4::scaledSpan(uint32_t timescale, uint64_t startMs, uint64_t durationMs) {
+    return scaledTime(timescale, startMs + durationMs) - scaledTime(timescale, startMs);
+  }
+
+  /// The timescale the last header declared for a track, which its fragments must count in; a
+  /// track that header did not describe gets its own.
+  uint32_t OutMP4::declaredTimescale(size_t track) const {
+    const auto it = headerTimescales.find(track);
+    return it == headerTimescales.end() ? trackTimescale(track) : it->second;
   }
 
   bool OutMP4::trackReadyForOutput(size_t track) const {
@@ -445,9 +452,10 @@ namespace Mist{
         size_t firstPart = keys.getFirstPart(keys.getFirstValid());
         // Sample durations on the track's own timeline (trackSpan), from the first sample on.
         uint64_t at = keys.getTime(keys.getFirstValid());
+        const uint32_t timescale = trackTimescale(it->first);
         auto duration = [&](size_t part) {
           const uint64_t ms = timing.duration(parts, part);
-          const uint64_t span = trackSpan(it->first, at, ms);
+          const uint64_t span = scaledSpan(timescale, at, ms);
           at += ms;
           return span;
         };
@@ -517,6 +525,7 @@ namespace Mist{
 
 
   bool OutMP4::mp4Header(Util::ResizeablePointer & headOut, uint64_t &size, int fragmented){
+    headerTimescales.clear();
     std::set<size_t> unready;
     for (const auto & track : userSelect) {
       if (!trackReadyForOutput(track.first)) { unready.insert(track.first); }
@@ -622,6 +631,7 @@ namespace Mist{
       }
       // The edit list's media time is in the track's own timescale: there the priming is exact.
       const uint32_t timescale = trackTimescale(it->first);
+      headerTimescales[it->first] = timescale;
       if (timescale != 1000) {
         mediaStart += (M.getCodecDelay(it->first) * timescale + 500000000) / 1000000000;
       } else {
@@ -675,7 +685,7 @@ namespace Mist{
                                                                                 : trackDuration(it->first));
       if (timescale != 1000) {
         mdhdBox.setTimeScale(timescale);
-        mdhdBox.setDuration(trackSpan(it->first, M.getFirstms(it->first), trackDuration(it->first)));
+        mdhdBox.setDuration(scaledSpan(timescale, M.getFirstms(it->first), trackDuration(it->first)));
       }
       if (fragmented){mdhdBox.setDuration(0);}
       mdhdBox.setLanguage(M.getLang(it->first));
@@ -766,7 +776,7 @@ namespace Mist{
         uint64_t at = firstTime;
         auto duration = [&](size_t part) {
           const uint64_t ms = timing.duration(parts, part);
-          const uint64_t span = trackSpan(it->first, at, ms);
+          const uint64_t span = scaledSpan(timescale, at, ms);
           at += ms;
           return span;
         };
@@ -814,7 +824,7 @@ namespace Mist{
         tmpEntry.sampleOffset = timing.offset(parts, firstPart);
         sttsCounter = 0;
         sttsEntry.sampleCount = 0;
-        sttsEntry.sampleDelta = trackSpan(it->first, firstTime, timing.duration(parts, firstPart));
+        sttsEntry.sampleDelta = scaledSpan(timescale, firstTime, timing.duration(parts, firstPart));
         at = firstTime;
 
         bool isMeta = (tType == "meta");
@@ -1112,7 +1122,8 @@ namespace Mist{
     trafBox.setContent(tfhdBox, 0);
 
     MP4::TFDT tfdtBox;
-    tfdtBox.setBaseMediaDecodeTime(trackTime(track, thisPacket.getTime()));
+    const uint32_t timescale = declaredTimescale(track);
+    tfdtBox.setBaseMediaDecodeTime(scaledTime(timescale, thisPacket.getTime()));
     trafBox.setContent(tfdtBox, 1);
 
     MP4::TRUN trunBox;
@@ -1136,7 +1147,7 @@ namespace Mist{
 
     size_t part_idx = M.getPartIndex(thisPacket.getTime(), thisIdx);
     DTSC::Parts parts(M.parts(thisIdx));
-    sampleInfo.sampleDuration = trackSpan(thisIdx, thisPacket.getTime(), parts.getDuration(part_idx));
+    sampleInfo.sampleDuration = scaledSpan(timescale, thisPacket.getTime(), parts.getDuration(part_idx));
 
     sampleInfo.sampleOffset = 0;
     if (thisPacket.hasMember("offset")) { 
@@ -1270,14 +1281,15 @@ namespace Mist{
       MP4::TFDT tfdtBox;
       uint64_t decodeStart = startFragmentTime - timeOffset;
       // A track on its own timescale starts at its first sample of this fragment, exactly.
-      if (trackTimescale(tid) != 1000) {
+      const uint32_t timescale = declaredTimescale(tid);
+      if (timescale != 1000) {
         for (const keyPart & part : sortSet) {
           if (part.trackID != tid) { continue; }
           decodeStart = part.time - timeOffset;
           break;
         }
       }
-      tfdtBox.setBaseMediaDecodeTime(trackTime(tid, decodeStart));
+      tfdtBox.setBaseMediaDecodeTime(scaledTime(timescale, decodeStart));
       trafBox.setContent(tfdtBox, trafOffset++);
 
 
@@ -1286,7 +1298,7 @@ namespace Mist{
           DTSC::Parts parts(M.parts(trunIt->trackID));
           int64_t partOffset = parts.getOffset(trunIt->index);
           uint64_t partSize = parts.getSize(trunIt->index);
-          uint64_t partDur = trackSpan(tid, trunIt->time - timeOffset, parts.getDuration(trunIt->index));
+          uint64_t partDur = scaledSpan(timescale, trunIt->time - timeOffset, parts.getDuration(trunIt->index));
 
           MP4::TRUN trunBox;
 
