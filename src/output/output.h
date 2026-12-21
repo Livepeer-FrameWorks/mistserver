@@ -192,6 +192,7 @@ namespace Mist{
     uint64_t restreamSelectionStartedMs = 0;
     uint64_t restreamSelectionCheckedMs = 0;
     uint64_t restreamSingleTrackStartedMs = 0;
+    uint64_t recordingReselectMs = 0; ///< Boot ms of a written processing recording's last reselection.
     bool recordingSourceWasLive; ///< True when a file recording started from a live source before limiters.
     std::string UA;                                  ///< User Agent string, if known.
     uint64_t uaDelay;                                ///< Seconds to wait before setting the UA.

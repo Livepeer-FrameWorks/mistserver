@@ -406,6 +406,41 @@ int main() {
   }
 
   {
+    // The gate runs once per output loop iteration: before the header every one runs the whole
+    // check, after it a recording writing one packet per millisecond reselects only once per
+    // interval and never rebuilds the header's track counts.
+    for (uint64_t now = 1000; now < 1100; ++now) {
+      if (processingRecordingGateWork(false, now, now - 1) != PROCESSING_GATE_HEADER) {
+        return fail("every poll before the recording header must run the whole header check");
+      }
+    }
+    if (processingRecordingGateWork(true, 5000, 0) != PROCESSING_GATE_RESELECT) {
+      return fail("a recording that wrote its header must reselect on its first poll");
+    }
+    size_t reselects = 0;
+    size_t headerChecks = 0;
+    uint64_t last = 0;
+    const uint64_t start = 5000;
+    const uint64_t packets = 10 * PROCESSING_RECORDING_RESELECT_MS;
+    for (uint64_t now = start; now < start + packets; ++now) {
+      const ProcessingRecordingGateWork work = processingRecordingGateWork(true, now, last);
+      if (work == PROCESSING_GATE_HEADER) { ++headerChecks; }
+      if (work == PROCESSING_GATE_RESELECT) {
+        ++reselects;
+        last = now;
+      }
+    }
+    if (headerChecks) { return fail("a recording that wrote its header must not rebuild the header's track counts"); }
+    if (reselects != packets / PROCESSING_RECORDING_RESELECT_MS) {
+      fprintf(stderr, "%zu reselections over %" PRIu64 " packets in %" PRIu64 " ms\n", reselects, packets, packets);
+      return fail("a recording that wrote its header must reselect once per reselect interval, not per packet");
+    }
+    if (processingRecordingGateWork(true, 4000, 5000) != PROCESSING_GATE_RESELECT) {
+      return fail("a clock that went backwards must not suppress the reselection");
+    }
+  }
+
+  {
     ProcessingRecordingWaitLog waitLog;
     if (!waitLog.shouldLog("0/1 0/2", 1000)) { return fail("a recording-header wait must be logged when it starts"); }
     for (uint64_t now = 1100; now < 1000 + PROCESSING_RECORDING_WAIT_LOG_REPEAT_MS; now += 100) {

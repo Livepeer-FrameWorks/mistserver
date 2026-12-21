@@ -294,6 +294,29 @@ namespace Mist {
     return !sentHeader && outputActive && !tracksReady;
   }
 
+  /// Interval at which a processing recording that wrote its header reselects its tracks.
+  const uint64_t PROCESSING_RECORDING_RESELECT_MS = 250;
+
+  /// What a processing recording's track gate does on one output loop iteration.
+  enum ProcessingRecordingGateWork {
+    PROCESSING_GATE_SKIP, ///< Nothing: the header is written and the last reselection is recent.
+    PROCESSING_GATE_RESELECT, ///< Reselect the tracks only, which is how a replaced producer is noticed.
+    PROCESSING_GATE_HEADER, ///< Run the whole header check: graph, expected outputs and track counts.
+  };
+
+  /// The gate runs once per output loop iteration, which is once per packet while a recording
+  /// writes. Only the header waits for its track counts; once it is written they decide nothing,
+  /// and building them per packet (the graph, a candidate stream of every track, a selection over
+  /// it) costs far more than writing the packet. A written recording therefore only reselects, at
+  /// most once per PROCESSING_RECORDING_RESELECT_MS.
+  inline ProcessingRecordingGateWork processingRecordingGateWork(bool sentHeader, uint64_t nowMs, uint64_t lastReselectMs) {
+    if (!sentHeader) { return PROCESSING_GATE_HEADER; }
+    if (lastReselectMs && nowMs >= lastReselectMs && nowMs - lastReselectMs < PROCESSING_RECORDING_RESELECT_MS) {
+      return PROCESSING_GATE_SKIP;
+    }
+    return PROCESSING_GATE_RESELECT;
+  }
+
   /// Interval at which an unchanged processing recording-header wait is logged again.
   const uint64_t PROCESSING_RECORDING_WAIT_LOG_REPEAT_MS = 10000;
 

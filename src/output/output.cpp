@@ -4495,12 +4495,15 @@ namespace Mist{
   }
 
   bool Output::processingRecordingTracksReady() {
+    const ProcessingRecordingGateWork work = processingRecordingGateWork(sentHeader, thisBootMs, recordingReselectMs);
+    if (work == PROCESSING_GATE_SKIP) { return true; }
+    if (work == PROCESSING_GATE_RESELECT) { recordingReselectMs = thisBootMs; }
     const bool hasMetadata = M;
     const bool processControlled = hasMetadata && processingControlledRealtime();
     // Before the header the gate holds until the track set is known (see below);
-    // no stream state releases it. After the header it only keeps reselecting,
-    // which is how a replaced producer is noticed and the recording retried,
-    // until the stream drains.
+    // no stream state releases it. After the header it only keeps reselecting
+    // (see processingRecordingGateWork), which is how a replaced producer is
+    // noticed and the recording retried, until the stream drains.
     const bool gateReleased = sentHeader && Util::getStreamStatus(streamName) == STRMSTAT_SHUTDOWN;
     refreshProcessStreamState();
     if (!processingRecordingNeedsTrackGate(isRecordingToFile, hasMetadata, processControlled, gateReleased)) {
@@ -4530,6 +4533,7 @@ namespace Mist{
     const std::pair<std::set<size_t>, std::set<size_t>> withData = processingRecordingSnapshotThenSelect([this]() {
       return std::make_pair(M.getValidTracks(true), tracksWithDataAnyMask(M));
     }, [this]() { selectDefaultTracks(); });
+    if (work == PROCESSING_GATE_RESELECT) { return true; }
     const std::set<size_t> & validTracksWithData = withData.first;
     size_t expectedOutputTracks = 0;
     size_t readyOutputTracks = 0;
