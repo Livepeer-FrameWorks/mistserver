@@ -1581,6 +1581,10 @@ dtsc_part_time_test = executable('dtsc_part_time_test', 'dtsc_part_time_unit.cpp
 test('DTSC part time skips deleted keys', dtsc_part_time_test)
 dtsc_key_index_test = executable('dtsc_key_index_test', 'dtsc_key_index_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('DTSC key lookup past a live track end resolves to the newest key', dtsc_key_index_test, suite: 'DTSC')
+dtsc_key_lookup_scale_test = executable('dtsc_key_lookup_scale_test', 'dtsc_key_lookup_scale_unit.cpp', header_tgts,
+                                         dependencies: libmist_dep)
+test('DTSC key lookups and limited key lists stay logarithmic over a six hour track', dtsc_key_lookup_scale_test,
+     suite: 'DTSC', timeout: 120)
 
 http_response_test = executable('http_response_test', 'http_response.cpp', header_tgts, dependencies: libmist_dep)
 test('HTTP response persistence and framing', http_response_test, suite: 'HTTP parser')

@@ -4835,11 +4835,19 @@ namespace DTSC{
     DTSC::Keys keys(getKeys(idx));
     uint32_t firstFragment = fragments.getFirstValid();
     uint32_t endFragment = fragments.getEndValid();
-    for (size_t i = firstFragment; i < endFragment; i++){
-      uint32_t keyNumber = fragments.getFirstKey(i);
-      uint32_t duration = fragments.getDuration(i);
-      if (timestamp < keys.getTime(keyNumber) + duration){return i;}
+    // The first fragment that ends after the timestamp. Fragments follow each other, so their ends
+    // never decrease and it is found by bisection.
+    size_t lo = firstFragment;
+    size_t hi = endFragment;
+    while (lo < hi) {
+      const size_t mid = lo + (hi - lo) / 2;
+      if (timestamp < keys.getTime(fragments.getFirstKey(mid)) + (uint32_t)fragments.getDuration(mid)) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
     }
+    if (lo < endFragment) { return lo; }
     if (endFragment > firstFragment){
       if (timestamp < getLastms(idx)){return endFragment - 1;}
     }
@@ -4860,10 +4868,20 @@ namespace DTSC{
     uint32_t firstKey = keys.getFirstValid();
     uint32_t endKey = keys.getEndValid();
 
-    for (size_t i = firstKey; i < endKey; i++){
-      uint64_t t = keys.getTime(i);
-      if (t == timestamp || t + keys.getDuration(i) > timestamp) { return i; }
+    // The first key that starts at or ends after the timestamp. Keys follow each other without
+    // overlap, so neither their starts nor their ends decrease and it is found by bisection.
+    size_t lo = firstKey;
+    size_t hi = endKey;
+    while (lo < hi) {
+      const size_t mid = lo + (hi - lo) / 2;
+      const uint64_t t = keys.getTime(mid);
+      if (t >= timestamp || t + keys.getDuration(mid) > timestamp) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
     }
+    if (lo < endKey) { return lo; }
     return endKey > firstKey ? endKey - 1 : endKey;
   }
 
@@ -4909,20 +4927,29 @@ namespace DTSC{
     DTSC::Keys Keys(getKeys(idx));
     DTSC::Parts Parts(parts(idx));
     if (partIndex < Parts.getFirstValid() || partIndex >= Parts.getEndValid()) { return 0; }
-    for (size_t kId = Keys.getFirstValid(); kId < Keys.getEndValid(); ++kId) {
-      size_t keyPartId = Keys.getFirstPart(kId);
-      if (partIndex < keyPartId) { return 0; }
-      if (keyPartId + Keys.getParts(kId) > partIndex) {
-        //It's inside this key. Step through.
-        uint64_t res = Keys.getTime(kId);
-        while (keyPartId < partIndex){
-          res += Parts.getDuration(keyPartId);
-          ++keyPartId;
-        }
-        return res;
+    // The last key starting at or before the part; keys hold consecutive parts, so their first
+    // parts increase and it is found by bisection.
+    size_t lo = Keys.getFirstValid();
+    size_t hi = Keys.getEndValid();
+    while (lo < hi) {
+      const size_t mid = lo + (hi - lo) / 2;
+      if (Keys.getFirstPart(mid) > partIndex) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
       }
     }
-    return 0;
+    if (lo == Keys.getFirstValid()) { return 0; }
+    const size_t kId = lo - 1;
+    size_t keyPartId = Keys.getFirstPart(kId);
+    if (keyPartId + Keys.getParts(kId) <= partIndex) { return 0; }
+    //It's inside this key. Step through.
+    uint64_t res = Keys.getTime(kId);
+    while (keyPartId < partIndex){
+      res += Parts.getDuration(keyPartId);
+      ++keyPartId;
+    }
+    return res;
   }
 
   /// Given the current page, check if the next page is available. Returns true if it is.
@@ -4993,21 +5020,29 @@ namespace DTSC{
     const Util::RelAccX &keys = trk.keys;
     const Util::RelAccX &parts = trk.parts;
     if (!keys.getEndPos()){return INVALID_KEY_NUM;}
+    // Key times never decrease, so the last key at or before the time is found by bisection: this
+    // runs for every few seconds of media a reader reads, over every key of a long track.
     size_t res = keys.getDeleted();
-    for (size_t i = res; i < keys.getEndPos(); i++){
-      if (keys.getInt(trk.keyTimeField, i) > time){
-        //It's possible we overshot our timestamp, but the previous key does not contain it.
-        //This happens when seeking to a timestamp past the last part of the previous key, but
-        //before the first part of the next key.
-        //In this case, we should _not_ return the previous key, but the current key.
-        //That prevents getting stuck at the end of the page, waiting for a part to show up that never will.
-        if (keys.getInt(trk.keyFirstPartField, i) > parts.getStartPos()){
-          uint64_t dur = parts.getInt(trk.partDurationField, keys.getInt(trk.keyFirstPartField, i)-1);
-          if (keys.getInt(trk.keyTimeField, i) - dur < time){res = i;}
-        }
-        continue;
+    size_t lo = res;
+    size_t hi = keys.getEndPos();
+    while (lo < hi) {
+      const size_t mid = lo + (hi - lo) / 2;
+      if (keys.getInt(trk.keyTimeField, mid) > time) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
       }
-      res = i;
+    }
+    if (lo > res) { res = lo - 1; }
+    // lo is the first key after the time. It's possible we overshot our timestamp, but the previous
+    // key does not contain it. This happens when seeking to a timestamp past the last part of the
+    // previous key, but before the first part of the next key. In this case, we should _not_ return
+    // the previous key, but the next key. That prevents getting stuck at the end of the page,
+    // waiting for a part to show up that never will. Only the first key after the time can start
+    // right after it: every later key starts after the whole key before it.
+    if (lo < keys.getEndPos() && keys.getInt(trk.keyFirstPartField, lo) > parts.getStartPos()) {
+      uint64_t dur = parts.getInt(trk.partDurationField, keys.getInt(trk.keyFirstPartField, lo) - 1);
+      if (keys.getInt(trk.keyTimeField, lo) - dur < time) { res = lo; }
     }
     DONTEVEN_MSG("Key number for time %" PRIu64 " on track %" PRIu32 " is %zu", time, idx, res);
     return res;
@@ -5395,18 +5430,41 @@ namespace DTSC{
     return requiredEnd;
   }
 
+  /// The keys a limiter from _min to _max keeps: limMax is the first key at or after _max (the end
+  /// position when there is none), limMin the last key at or before _min that is not after limMax
+  /// (the first valid key when there is none). Key times never decrease, so both are found by
+  /// bisection: every getKeys() of a limited stream, which readers call per packet, runs this.
+  static void limitedKeyRange(const Keys & keys, uint64_t _min, uint64_t _max, size_t & limMin, size_t & limMax) {
+    const size_t first = keys.getFirstValid();
+    const size_t end = keys.getEndValid();
+    size_t lo = first;
+    size_t hi = end;
+    while (lo < hi) {
+      const size_t mid = lo + (hi - lo) / 2;
+      if (keys.getTime(mid) >= _max) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    limMax = lo;
+    lo = first;
+    hi = end;
+    while (lo < hi) {
+      const size_t mid = lo + (hi - lo) / 2;
+      if (keys.getTime(mid) > _min) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    limMin = lo > first ? std::min(lo - 1, limMax) : first;
+  }
+
   void Keys::applyLimiter(uint64_t _min, uint64_t _max, DTSC::Parts _p){
     // Determine first and last key available within the limits
     // Note: limMax replaces getEndValid(), and is thus one _past_ the end key index!
-    limMin = getFirstValid();
-    limMax = getEndValid();
-    for (size_t i = limMin; i < limMax; i++){
-      if (getTime(i) <= _min){limMin = i;}
-      if (getTime(i) >= _max){
-        limMax = i;
-        break;
-      }
-    }
+    limitedKeyRange(*this, _min, _max, limMin, limMax);
     // We can't have 0 keys, so force at least 1 key in cases where min >= max.
     if (limMin >= limMax){limMax = limMin + 1;}
 
@@ -5496,15 +5554,7 @@ namespace DTSC{
   void Keys::applyLimiter(uint64_t _min, uint64_t _max){
     // Determine first and last key available within the limits
     // Note: limMax replaces getEndValid(), and is thus one _past_ the end key index!
-    limMin = getFirstValid();
-    limMax = getEndValid();
-    for (size_t i = limMin; i < limMax; i++){
-      if (getTime(i) <= _min){limMin = i;}
-      if (getTime(i) >= _max){
-        limMax = i;
-        break;
-      }
-    }
+    limitedKeyRange(*this, _min, _max, limMin, limMax);
     // We can't have 0 keys, so force at least 1 key in cases where min >= max.
     if (limMin >= limMax){limMax = limMin + 1;}
 
