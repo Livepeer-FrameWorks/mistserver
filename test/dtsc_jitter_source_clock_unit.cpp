@@ -64,6 +64,24 @@ int main() {
   }
   {
     DTSC::jitterTimer timer;
+    // A process that writes a frame every 2.5 s of source, as Thumbs writes its sprite sheets,
+    // works through a source that handed it 20 s at once, as a source held by a feed pause does
+    // when the pause ends.
+    timer.setSourceClock(200);
+    timer.addPack(0);
+    for (uint64_t t = 2500; t <= 20000; t += 2500) {
+      timer.setSourceClock(20200);
+      timer.addPack(t);
+    }
+    // The feed pauses next, for longer than the burst took: the process has nothing to work on
+    // until it resumes, and then writes its next frame as far behind its source as before.
+    Util::sleep(19500);
+    timer.setSourceClock(22700);
+    const uint64_t afterPause = timer.addPack(22500);
+    check(afterPause <= 1000, "a feed pause after a source burst reads as jitter of " + std::to_string(afterPause) + " ms");
+  }
+  {
+    DTSC::jitterTimer timer;
     writeFrames(timer, 100000, 120000, 200);
     // The source tracks are replaced by tracks whose times start over.
     const uint64_t restarted = writeFrames(timer, 120000, 125000, 200 - 120000);

@@ -3732,6 +3732,10 @@ namespace DTSC{
 
   uint64_t jitterTimer::addPack(uint64_t t){
     if (veryUglyJitterOverride){return veryUglyJitterOverride;}
+    // A writer that wrote time t had its source up to at least t. A burst it works through faster
+    // than real time would otherwise leave the source clock behind its packets, and the clock
+    // catching up on the next pause of the source would read as lateness of the packets written then.
+    if (fromSource && t > sourceMs) { sourceMs = std::max(sourceMs, std::min(t, sourceSeenMs)); }
     uint64_t curMs = fromSource ? sourceMs : Util::bootMS();
     // A source clock goes back when the source tracks are replaced; measure from there on.
     if (x && curMs < trueTime[(x + 1) % 8]) { x = 0; }
