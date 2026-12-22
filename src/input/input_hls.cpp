@@ -781,6 +781,8 @@ namespace Mist{
     char *data;
     size_t dataLen;
     meta.reInit(isSingular() ? streamName : "");
+    // The track lookup below runs once per packet of every segment; getpid() is a system call.
+    const size_t ownPid = getpid();
 
     std::lock_guard<std::mutex> guard(entryMutex);
 
@@ -823,10 +825,10 @@ namespace Mist{
           size_t tmpTrackId = headerPack.getTrackId();
           uint64_t packetId = getPacketID(pListIt->first, tmpTrackId);
           uint64_t packetTime = getPacketTime(headerPack.getTime(), tmpTrackId, pListIt->first, entryIt->mUTC);
-          size_t idx = M.trackIDToIndex(packetId, getpid());
+          size_t idx = M.trackIDToIndex(packetId, ownPid);
           if (idx == INVALID_TRACK_ID || !M.getCodec(idx).size()){
             segDowner.initializeMetadata(meta, tmpTrackId, packetId);
-            idx = M.trackIDToIndex(packetId, getpid());
+            idx = M.trackIDToIndex(packetId, ownPid);
           }
           if (!streamIsLive){
             headerPack.getString("data", data, dataLen);
