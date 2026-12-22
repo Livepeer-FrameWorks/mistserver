@@ -218,6 +218,37 @@ namespace Mist{
     return sendLen;
   }
 
+  /// The time of the first packet of any selected track at or after time, or the largest
+  /// possible time if there is none.
+  uint64_t OutEBML::firstPacketFrom(uint64_t time) {
+    uint64_t first = 0xFFFFFFFFFFFFFFFFull;
+    for (const auto & it : userSelect) {
+      DTSC::Keys keys(M.getKeys(it.first));
+      if (!keys.getValidCount() || M.getLastms(it.first) < time) { continue; }
+      size_t key = M.getKeyNumForTime(it.first, time);
+      if (key == INVALID_KEY_NUM || key < keys.getFirstValid()) { key = keys.getFirstValid(); }
+      if (M.hasEmbeddedFrames(it.first)) {
+        for (size_t i = key; i < keys.getEndValid(); ++i) {
+          if (keys.getTime(i) >= time) {
+            first = std::min(first, keys.getTime(i));
+            break;
+          }
+        }
+        continue;
+      }
+      uint64_t curMS = keys.getTime(key);
+      DTSC::Parts parts(M.parts(it.first));
+      for (size_t i = keys.getFirstPart(key); i < parts.getEndValid(); ++i) {
+        if (curMS >= time) {
+          first = std::min(first, curMS);
+          break;
+        }
+        curMS += parts.getDuration(i);
+      }
+    }
+    return first;
+  }
+
   bool OutEBML::liveClusterBoundaryReady(uint64_t clusterEnd, size_t *readyTracks, size_t *totalTracks) {
     if (readyTracks) { *readyTracks = 0; }
     if (totalTracks) { *totalTracks = 0; }
@@ -408,13 +439,22 @@ namespace Mist{
         flushLiveFileCluster();
       }
       currentClusterTime = thisTime;
-      if (!liveEBMLMode()) {
+      if (!liveEBMLMode() && !clusterSizes.empty() && clusterSizes.begin()->first <= thisTime) {
+        // A VoD file follows the clusters calcVodSizes laid out, which its header sizes and Cues
+        // describe: the one this packet falls in, up to the next one.
+        std::map<size_t, size_t>::iterator next = clusterSizes.upper_bound(thisTime);
+        currentClusterTime = std::prev(next)->first;
+        newClusterTime = next == clusterSizes.end() ? 0xFFFFFFFFFFFFFFFFull : next->first;
+      } else if (!liveEBMLMode()) {
         // In case of VoD, clusters are aligned with the main track fragments
         // EXCEPT when they are more than 30 seconds long, because clusters are limited to -32 to 32
         // seconds.
         size_t idx = getMainSelectedTrack();
         DTSC::Fragments fragments(M.fragments(idx));
+        // Past the main track's last packet, such as in audio that goes on after the video stopped,
+        // no fragment holds the time: that is part of the last fragment as well.
         uint32_t fragIndice = M.getFragmentIndexForTime(idx, currentClusterTime);
+        if (fragIndice >= fragments.getEndValid()) { fragIndice = fragments.getEndValid() - 1; }
         newClusterTime = M.getTimeForFragmentIndex(idx, fragIndice) + fragments.getDuration(fragIndice);
         // Limit clusters to 30s, and the last fragment should always be 30s, just in case.
         if ((newClusterTime - currentClusterTime > 30000) || (fragIndice == fragments.getEndValid() - 1)){
@@ -726,7 +766,9 @@ namespace Mist{
       std::string timestamps = "zero";
       if (targetParams.count("ts")) { timestamps = targetParams["ts"]; }
       if (timestamps == "zero") {
-        subtractTime = currentTime();
+        // A VoD layout's first cluster starts at the first media of any track, which a track's
+        // first packet may follow.
+        subtractTime = liveMode ? currentTime() : startTime();
       } else if (timestamps == "keep") {
         subtractTime = 0;
       } else if (M) {
@@ -736,7 +778,7 @@ namespace Mist{
       if (!liveMode) { calcVodSizes(); }
     }
     if (!liveMode) {
-      duration = M.getLastms(idx) - M.getFirstms(idx);
+      duration = endTime() - startTime();
     } else {
       needsLookAhead = 250;
     }
@@ -782,7 +824,7 @@ namespace Mist{
       uint64_t tmpsegSize = infoSize + tracksSize + seekheadSize + cuesSize +
                             EBML::sizeElemHead(EBML::EID_CUES, cuesSize);
       for (std::map<size_t, size_t>::iterator it = clusterSizes.begin(); it != clusterSizes.end(); ++it){
-        EBML::sendElemCuePoint(myConn, it->first, idx + 1, tmpsegSize, 0);
+        EBML::sendElemCuePoint(myConn, it->first - subtractTime, idx + 1, tmpsegSize, 0);
         tmpsegSize += it->second;
       }
     }
@@ -946,7 +988,8 @@ namespace Mist{
     }
     size_t idx = getMainSelectedTrack();
     if (idx == INVALID_TRACK_ID){return;}
-    double duration = M.getLastms(idx) - M.getFirstms(idx);
+    // The file lasts from the first to the last packet of any track, not only of the main one.
+    double duration = endTime() - startTime();
     // Calculate the segment size
     // Segment contains SeekHead, Info, Tracks, Cues (in that order)
     // Howeveer, SeekHead is dependent on Info/Tracks sizes, so we calculate those first.
@@ -973,24 +1016,26 @@ namespace Mist{
     // The Cues are tricky: the Cluster offsets are dependent on the size of Cues itself.
     // Which, in turn, is dependent on the Cluster offsets.
     // We make this a bit easier by pre-calculating the sizes of all clusters first
-    uint64_t fragNo = 0;
+    // A cluster that ends before its fragment does is followed by one that starts at the next
+    // packet, so no cluster is empty. sendNext writes the packets into these clusters.
     DTSC::Fragments fragments(M.fragments(idx));
     for (size_t i = fragments.getFirstValid(); i < fragments.getEndValid(); i++){
       uint64_t clusterStart = M.getTimeForFragmentIndex(idx, i);
       uint64_t clusterEnd = clusterStart + fragments.getDuration(i);
       if (i == fragments.getFirstValid()) { clusterStart = std::min(clusterStart, startTime()); }
-      uint64_t clusterTmpEnd = clusterEnd;
-      do{
-        clusterTmpEnd = clusterEnd;
-        // The last fragment always ends at the end, even if the main track does not.
-        if (fragNo == fragments.getEndValid() - 1){clusterTmpEnd = clusterStart + 30000;}
+      // The clusters of the last fragment run on to the end of the longest track, such as audio
+      // that goes on after the video stopped.
+      const bool lastFragment = i + 1 == fragments.getEndValid();
+      for (bool first = true;
+           clusterStart != 0xFFFFFFFFFFFFFFFFull && (first || lastFragment || clusterStart < clusterEnd); first = false) {
         // Limit clusters to 30 seconds.
-        if (clusterTmpEnd - clusterStart > 30000){clusterTmpEnd = clusterStart + 30000;}
+        uint64_t clusterTmpEnd = clusterStart + 30000;
+        if (!lastFragment && clusterEnd < clusterTmpEnd) { clusterTmpEnd = clusterEnd; }
         uint64_t cSize = clusterSize(clusterStart, clusterTmpEnd);
         clusterSizes[clusterStart] = cSize + EBML::sizeElemHead(EBML::EID_CLUSTER, cSize);
-        clusterStart = clusterTmpEnd; // Continue at the end of this cluster, if continuing.
-      }while (clusterTmpEnd < clusterEnd);
-      ++fragNo;
+        if (clusterTmpEnd == clusterEnd) { break; }
+        clusterStart = firstPacketFrom(clusterTmpEnd);
+      }
     }
     // Calculating Cues size
     // We also calculate Clusters here: Clusters are grouped by fragments of the main track.
@@ -1004,7 +1049,7 @@ namespace Mist{
                     EBML::sizeElemHead(EBML::EID_CUES, cuesSize);
       uint32_t cuesInside = 0;
       for (std::map<size_t, size_t>::iterator it = clusterSizes.begin(); it != clusterSizes.end(); ++it){
-        cuesInside += EBML::sizeElemCuePoint(it->first, idx + 1, segmentSize, 0);
+        cuesInside += EBML::sizeElemCuePoint(it->first - subtractTime, idx + 1, segmentSize, 0);
         segmentSize += it->second;
       }
       cuesSize = cuesInside;

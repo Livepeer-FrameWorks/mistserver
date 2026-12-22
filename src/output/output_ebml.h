@@ -16,6 +16,7 @@ namespace Mist{
     bool onFinish();
     bool reachedPlannedStop() override;
     size_t clusterSize(uint64_t start, uint64_t end);
+    uint64_t firstPacketFrom(uint64_t time);
     void preHTTP();
     virtual void dataCallback(const char *ptr, size_t size);
 
