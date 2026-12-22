@@ -104,6 +104,16 @@ namespace Mist {
     if (keysOnly && !thisPacket.getFlag("keyframe")) { return; }
     if (!webSock) { return; }
 
+    // The conversions below read a whole frame, which a packet of a raw track need not hold.
+    const std::string & codec = M.getCodec(thisIdx);
+    if (codec == "UYVY" || codec == "YUYV") {
+      const size_t frameSize = Util::pixfmtToSize(codec, M.getWidth(thisIdx), M.getHeight(thisIdx));
+      if (!frameSize || thisDataLen < frameSize) {
+        HIGH_MSG("Dropping incomplete raw video frame: %zu bytes, expected %zu", thisDataLen, frameSize);
+        return;
+      }
+    }
+
     webBuf.truncate(0);
     webBuf.append("\000\000\000\000\000\000\000\000\000\000\000\000", 12);
     webBuf[0] = thisIdx;
@@ -167,7 +177,7 @@ namespace Mist {
       // U/V samples, only even rows
       offset += thisDataLen / 2;
       for (size_t y = 0; y < h; y += 2) {
-        for (size_t x = 0; x < w; x += 2) {
+        for (size_t x = 0; x + 1 < w; x += 2) {
           size_t p = (x + w * y) * 2;
           webBuf[offset++] = thisData[p]; // U
           webBuf[offset++] = thisData[p + 2]; // V
@@ -187,7 +197,7 @@ namespace Mist {
       // U/V samples, only even rows
       offset += thisDataLen / 2;
       for (size_t y = 0; y < h; y += 2) {
-        for (size_t x = 0; x < w; x += 2) {
+        for (size_t x = 0; x + 1 < w; x += 2) {
           size_t p = (x + w * y) * 2;
           webBuf[offset++] = thisData[p + 1]; // U
           webBuf[offset++] = thisData[p + 3]; // V

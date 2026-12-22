@@ -78,8 +78,9 @@ namespace h265{
   std::deque<nalu::nalData> analysePackets(const char *data, unsigned long len){
     std::deque<nalu::nalData> res;
 
-    int offset = 0;
-    while (offset < len){
+    size_t offset = 0;
+    // Only units that fit within len entirely, and have at least their type
+    while (offset + 5 <= len && Bit::btohl(data + offset) + offset + 4 <= len) {
       nalu::nalData entry;
       entry.nalSize = Bit::btohl(data + offset);
       entry.nalType = ((data + offset)[4] & 0x7E) >> 1;
@@ -363,7 +364,7 @@ namespace h265{
     uint64_t vps_num_layer_sets_minus1 = bs.getUExpGolomb();
     r << std::string(indent, ' ') << "vps_max_layer_id: " << vps_max_layer_id << std::endl;
     r << std::string(indent, ' ') << "vps_num_layer_sets_minus1: " << vps_num_layer_sets_minus1 << std::endl;
-    for (int i = 1; i <= vps_num_layer_sets_minus1; i++){
+    for (int i = 1; i <= vps_num_layer_sets_minus1 && bs.size(); i++) {
       for (int j = 0; j < vps_max_layer_id; j++){
         r << std::string(indent, ' ') << "layer_id_included_flag[" << i << "][" << j
           << "]: " << bs.get(1) << std::endl;
@@ -393,18 +394,18 @@ namespace h265{
       bs.getUExpGolomb();
       uint64_t refRpsIdx = idx - deltaIdxMinus1 - 1;
       uint64_t deltaPocs = negativePics[refRpsIdx] + positivePics[refRpsIdx];
-      for (int j = 0; j < deltaPocs; j++){
+      for (int j = 0; j < deltaPocs && bs.size(); j++) {
         bool usedByCurrPicFlag = bs.get(1);
         if (!usedByCurrPicFlag){bs.skip(1);}
       }
     }else{
       negativePics[idx] = bs.getUExpGolomb();
       positivePics[idx] = bs.getUExpGolomb();
-      for (int i = 0; i < negativePics[idx]; i++){
+      for (int i = 0; i < negativePics[idx] && bs.size(); i++) {
         bs.getUExpGolomb();
         bs.skip(1);
       }
-      for (int i = 0; i < positivePics[idx]; i++){
+      for (int i = 0; i < positivePics[idx] && bs.size(); i++) {
         bs.getUExpGolomb();
         bs.skip(1);
       }
@@ -437,7 +438,7 @@ namespace h265{
       r << std::string(indent, ' ') << "abs_delta_rps_minus1: " << bs.getUExpGolomb() << std::endl;
       uint64_t refRpsIdx = idx - deltaIdxMinus1 - 1;
       uint64_t deltaPocs = negativePics[refRpsIdx] + positivePics[refRpsIdx];
-      for (int j = 0; j < deltaPocs; j++){
+      for (int j = 0; j < deltaPocs && bs.size(); j++) {
         bool usedByCurrPicFlag = bs.get(1);
         r << std::string(indent + 1, ' ') << "used_by_curr_pic_flag[" << j
           << "]: " << usedByCurrPicFlag << std::endl;
@@ -450,13 +451,13 @@ namespace h265{
       positivePics[idx] = bs.getUExpGolomb();
       r << std::string(indent, ' ') << "num_negative_pics: " << negativePics[idx] << std::endl;
       r << std::string(indent, ' ') << "num_positive_pics: " << positivePics[idx] << std::endl;
-      for (int i = 0; i < negativePics[idx]; i++){
+      for (int i = 0; i < negativePics[idx] && bs.size(); i++) {
         r << std::string(indent + 1, ' ') << "delta_poc_s0_minus1[" << i
           << "]: " << bs.getUExpGolomb() << std::endl;
         r << std::string(indent + 1, ' ') << "used_by_curr_pic_s0_flag[" << i << "]: " << bs.get(1)
           << std::endl;
       }
-      for (int i = 0; i < positivePics[idx]; i++){
+      for (int i = 0; i < positivePics[idx] && bs.size(); i++) {
         r << std::string(indent + 1, ' ') << "delta_poc_s1_minus1[" << i
           << "]: " << bs.getUExpGolomb() << std::endl;
         r << std::string(indent + 1, ' ') << "used_by_curr_pic_s1_flag[" << i << "]: " << bs.get(1)
@@ -586,11 +587,11 @@ namespace h265{
       bs.skip(1);
     }
     uint64_t shortTermPicSets = bs.getUExpGolomb();
-    for (int i = 0; i < shortTermPicSets; i++){skipShortTermRefPicSet(bs, i, shortTermPicSets);}
+    for (int i = 0; i < shortTermPicSets && bs.size(); i++) { skipShortTermRefPicSet(bs, i, shortTermPicSets); }
     bool longTermRefPics = bs.get(1);
     if (longTermRefPics){
       uint64_t numLongTermPics = bs.getUExpGolomb();
-      for (int i = 0; i < numLongTermPics; i++){
+      for (int i = 0; i < numLongTermPics && bs.size(); i++) {
         bs.skip(log2MaxPicOrderCntLsbMinus4 + 4);
         bs.skip(1);
       }
@@ -661,7 +662,7 @@ namespace h265{
     if (pcmEnabled){WARN_MSG("Not implemented pcm_enabled in HEVC sps");}
     uint64_t shortTermPicSets = bs.getUExpGolomb();
     r << std::string(indent, ' ') << "num_short_term_ref_pic_sets: " << shortTermPicSets << std::endl;
-    for (int i = 0; i < shortTermPicSets; i++){
+    for (int i = 0; i < shortTermPicSets && bs.size(); i++) {
       r << std::string(indent, ' ') << "short_term_ref_pic_set(" << i << "):" << std::endl
         << printShortTermRefPicSet(bs, i, shortTermPicSets, indent + 1);
     }
@@ -752,14 +753,14 @@ namespace h265{
     }
 
     unsigned long long shortTermRefPicSets = bs.getUExpGolomb();
-    for (int i = 0; i < shortTermRefPicSets; i++){
+    for (int i = 0; i < shortTermRefPicSets && bs.size(); i++) {
       // parse rps, return if ret < 0
     }
 
     if (bs.get(1)){
       if (log2MaxPicOrderCntLsb > 16){log2MaxPicOrderCntLsb = 16;}
       int numLongTermRefPicsSps = bs.getUExpGolomb();
-      for (int i = 0; i < numLongTermRefPicsSps; i++){bs.skip(log2MaxPicOrderCntLsb + 1);}
+      for (int i = 0; i < numLongTermRefPicsSps && bs.size(); i++) { bs.skip(log2MaxPicOrderCntLsb + 1); }
     }
 
     bs.skip(2);
@@ -823,7 +824,7 @@ namespace h265{
             if (!lowDelay){cpbCnt = bs.getUExpGolomb() + 1;}
 
             if (nalHrd){
-              for (int i = 0; i < cpbCnt; i++){
+              for (int i = 0; i < cpbCnt && bs.size(); i++) {
                 bs.getUExpGolomb();
                 bs.getUExpGolomb();
                 if (subPicPresent){
@@ -835,7 +836,7 @@ namespace h265{
             }
 
             if (vclHrd){
-              for (int i = 0; i < cpbCnt; i++){
+              for (int i = 0; i < cpbCnt && bs.size(); i++) {
                 bs.getUExpGolomb();
                 bs.getUExpGolomb();
                 if (subPicPresent){

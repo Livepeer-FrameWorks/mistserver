@@ -32,6 +32,36 @@
 namespace DTSC{
   static const size_t RAW_FRAME_TABLE_OVERHEAD = 36 + 16;
   static const size_t RAW_FRAME_READABLE_COUNT = RAW_FRAME_COUNT * 3 / 4;
+  static const size_t RAW_FRAME_TIME_SIZE = 8;
+
+  /// Calculates the size of the page of a track with this layout. With a frame size, that is a raw
+  /// track, which holds RAW_FRAME_COUNT frames instead of the other tables.
+  /// Returns zero if a part of the layout does not fit the 32 bits RelAccX stores sizes in, or if
+  /// the page as a whole cannot be addressed.
+  static size_t trackPageSize(uint64_t fragCount, uint64_t keyCount, uint64_t partCount, uint64_t pageCount, uint64_t frameSize) {
+    uint64_t size = TRACK_TRACK_OFFSET + TRACK_TRACK_RECORDSIZE;
+    if (frameSize) {
+      // Only a single frame record must fit: all of them together do not for an 8K frame, and
+      // nothing reads the size of the table they are in.
+      if (frameSize > UINT32_MAX - RAW_FRAME_TIME_SIZE) { return 0; }
+      size += RAW_FRAME_TABLE_OVERHEAD + (RAW_FRAME_TIME_SIZE + frameSize) * RAW_FRAME_COUNT;
+    } else {
+      const uint64_t tables[][3] = {{fragCount, TRACK_FRAGMENT_RECORDSIZE, TRACK_FRAGMENT_OFFSET},
+                                    {keyCount, TRACK_KEY_RECORDSIZE, TRACK_KEY_OFFSET},
+                                    {partCount, TRACK_PART_RECORDSIZE, TRACK_PART_OFFSET},
+                                    {pageCount, TRACK_PAGE_RECORDSIZE, TRACK_PAGE_OFFSET}};
+      for (const auto & table : tables) {
+        if (table[0] > (UINT32_MAX - table[2]) / table[1]) { return 0; }
+        size += table[2] + table[0] * table[1];
+      }
+      // The tables are fields of one record, whose size is 32 bits as well.
+      if (size > UINT32_MAX) { return 0; }
+    }
+    return size <= SIZE_MAX ? size : 0;
+  }
+
+  /// The most tracks a track list can hold: its size must fit the 32 bits RelAccX stores it in.
+  static const size_t MAX_TRACK_LIST = (UINT32_MAX - META_META_OFFSET - META_META_RECORDSIZE - META_TRACK_OFFSET) / META_TRACK_RECORDSIZE;
 
   static size_t firstReadableFrame(const Util::RelAccX & frames) {
     const size_t end = frames.getEndPos();
@@ -158,7 +188,7 @@ namespace DTSC{
       VERYHIGH_MSG("No valid version");
       return false;
     }
-    if (ntohl(((int *)data)[1]) + 8 > dataLen){
+    if ((uint64_t)Bit::btohl(data + 4) + 8 > dataLen) {
       VERYHIGH_MSG("Length mismatch");
       return false;
     }
@@ -246,6 +276,11 @@ namespace DTSC{
       null();
       return;
     }
+    if (len && len < 4) {
+      FAIL_MSG("ReInit received a packet with size < 4");
+      null();
+      return;
+    }
     if (!data_[0] || !data_[1] || !data_[2] || !data_[3]){
       null();
       return;
@@ -259,7 +294,7 @@ namespace DTSC{
       null();
       return;
     }
-    if (len <= 0){len = ntohl(((int *)data_)[1]) + 8;}
+    if (len <= 0) { len = Bit::btohl(data_ + 4) + 8; }
     // clear any existing controlled contents
     if (master && noCopy){null();}
     // set control flag to !noCopy
@@ -269,6 +304,10 @@ namespace DTSC{
       data = (char *)data_;
     }else{
       resize(len);
+      if (bufferLen < len) {
+        null();
+        return;
+      }
       memcpy(data, data_, len);
     }
     // check header type and store packet length
@@ -283,6 +322,10 @@ namespace DTSC{
     if (!memcmp(data, Magic_Header, 4)){version = DTSC_HEAD;}
     if (!memcmp(data, Magic_Command, 4)){version = DTCM;}
     if (version == DTSC_INVALID){FAIL_MSG("ReInit received a packet with invalid header");}
+    if (version == DTSC_V2 && len < 20) {
+      FAIL_MSG("ReInit received a version 2 packet of %u bytes, too short for its track and time", len);
+      version = DTSC_INVALID;
+    }
   }
 
   /// Re-initializes this Packet to contain a generic DTSC packet with the given data fields.
@@ -421,50 +464,39 @@ namespace DTSC{
     return offset + 5;
   }
 
-  /// Helper function for skipping over whole DTSC parts
-  static char *skipDTSC(char *p, char *max){
-    if (p + 1 >= max || p[0] == 0x00){
-      return 0; // out of packet! 1 == error
-    }
-    if (p[0] == DTSC_INT || p[0] == DTSC_DOUBLE) {
-      // int or double, skip 9 bytes to next value
-      return p + 9;
-    }
-    if (p[0] == DTSC_NULL) {
-      // null, skip 1 byte to next value
-      return p + 1;
-    }
-    if (p[0] == DTSC_STR){
-      if (p + 4 >= max){
-        return 0; // out of packet!
+  /// Helper function for skipping over whole DTSC parts.
+  /// Returns null if the part does not end before max, or is nested too deep.
+  static char *skipDTSC(char *p, char *max, size_t depth = 0) {
+    if (p >= max) { return 0; }
+    const size_t left = max - p;
+    switch (p[0]) {
+      case DTSC_INT:
+      case DTSC_DOUBLE: return left > 9 ? p + 9 : 0;
+      case DTSC_NULL: return left > 1 ? p + 1 : 0;
+      case DTSC_STR: {
+        if (left <= 5) { return 0; }
+        const uint32_t strLen = Bit::btohl(p + 1);
+        return strLen < left - 5 ? p + 5 + strLen : 0;
       }
-      return p + 5 + Bit::btohl(p + 1);
-    }
-    if (p[0] == DTSC_OBJ || p[0] == DTSC_CON){
-      p++;
-      // object, scan contents
-      while (p < max && p[0] + p[1] != 0){// while not encountering 0x0000 (we assume 0x0000EE)
-        if (p + 2 >= max){
-          return 0; // out of packet!
+      case DTSC_OBJ:
+      case DTSC_CON:
+      case DTSC_ARR: {
+        if (depth >= DTMI_MAX_DEPTH) { return 0; }
+        const bool named = p[0] != DTSC_ARR;
+        ++p;
+        while (max - p >= 2 && (p[0] || p[1])) { // while not encountering 0x0000 (we assume 0x0000EE)
+          if (named) {
+            const size_t nameLen = Bit::btohs(p);
+            if (nameLen + 2 >= (size_t)(max - p)) { return 0; }
+            p += 2 + nameLen;
+          }
+          p = skipDTSC(p, max, depth + 1);
+          if (!p) { return 0; }
         }
-        p += 2 + Bit::btohs(p); // skip size
-        // otherwise, search through the contents, if needed, and continue
-        p = skipDTSC(p, max);
-        if (!p){return 0;}
+        return max - p > 3 ? p + 3 : 0; // skip end marker
       }
-      return p + 3;
+      default: return 0;
     }
-    if (p[0] == DTSC_ARR){
-      p++;
-      // array, scan contents
-      while (p < max && p[0] + p[1] != 0){// while not encountering 0x0000 (we assume 0x0000EE)
-        // search through contents...
-        p = skipDTSC(p, max);
-        if (!p){return 0;}
-      }
-      return p + 3; // skip end marker
-    }
-    return 0; // out of packet! 1 == error
   }
 
   ///\brief Retrieves a single parameter as a string
@@ -624,23 +656,44 @@ namespace DTSC{
     return getMember(indice.data(), indice.size());
   }
 
+  /// Returns whether this holds named members.
+  bool Scan::isContainer() const {
+    const char type = getType();
+    return type == DTSC_OBJ || type == DTSC_CON;
+  }
+
+  /// Returns where the first member or element of this object or array is, if it has any.
+  char *Scan::firstMember() const {
+    return p + 1;
+  }
+
+  /// Returns whether there is a member or element at i, rather than the end marker or the end of
+  /// the data (we assume 0x0000 is 0x0000EE). False for null, which skipDTSC returns on bad data.
+  bool Scan::atMember(const char *i) const {
+    return i && p + len - i >= 2 && (i[0] || i[1]);
+  }
+
+  /// Returns the value of the object member at i, which atMember() is true for: what follows its
+  /// name. Returns null if that is outside of the data.
+  char *Scan::memberValue(const char *i) const {
+    const size_t nameLen = Bit::btohs(i);
+    return nameLen + 2 < (size_t)(p + len - i) ? (char *)i + 2 + nameLen : 0;
+  }
+
+  /// Returns the value at i, limited to the data this has from there.
+  Scan Scan::valueAt(char *i) const {
+    return Scan(i, p + len - i);
+  }
+
   /// Returns an object representing the named indice of this object.
   /// Returns an invalid object if this indice doesn't exist or this isn't an object type.
   Scan Scan::getMember(const char *indice, const size_t ind_len) const{
-    if (getType() != DTSC_OBJ && getType() != DTSC_CON){return Scan();}
-    char *i = p + 1;
-    // object, scan contents
-    while (i[0] + i[1] != 0 && i < p + len){// while not encountering 0x0000 (we assume 0x0000EE)
-      if (i + 2 >= p + len){
-        return Scan(); // out of packet!
-      }
-      uint16_t strlen = Bit::btohs(i);
-      i += 2;
-      if (ind_len == strlen && strncmp(indice, i, strlen) == 0){
-        return Scan(i + strlen, len - (i - p));
-      }
-      i = skipDTSC(i + strlen, p + len);
-      if (!i){return Scan();}
+    if (!isContainer()) { return Scan(); }
+    for (char *i = firstMember(); atMember(i);) {
+      char *val = memberValue(i);
+      if (!val) { return Scan(); }
+      if (ind_len == (size_t)(val - i - 2) && !memcmp(indice, i + 2, ind_len)) { return valueAt(val); }
+      i = skipDTSC(val, p + len);
     }
     return Scan();
   }
@@ -652,23 +705,16 @@ namespace DTSC{
 
   /// If this is an object type and contains the given indice/len, sets the indice name to all zeroes.
   void Scan::nullMember(const char * indice, const size_t ind_len){
-    if (getType() != DTSC_OBJ && getType() != DTSC_CON){return;}
-    char * i = p + 1;
-    //object, scan contents
-    while (i[0] + i[1] != 0 && i < p + len){//while not encountering 0x0000 (we assume 0x0000EE)
-      if (i + 2 >= p + len){
-        return;//out of packet!
-      }
-      uint16_t strlen = Bit::btohs(i);
-      i += 2;
-      if (ind_len == strlen && strncmp(indice, i, strlen) == 0){
-        memset(i, 0, strlen);
+    if (!isContainer()) { return; }
+    for (char *i = firstMember(); atMember(i);) {
+      char *val = memberValue(i);
+      if (!val) { return; }
+      if (ind_len == (size_t)(val - i - 2) && !memcmp(indice, i + 2, ind_len)) {
+        memset(i + 2, 0, ind_len);
         return;
       }
-      i = skipDTSC(i + strlen, p + len);
-      if (!i){return;}
+      i = skipDTSC(val, p + len);
     }
-    return;
   }
 
   /// Returns an object representing the named indice of this object.
@@ -688,82 +734,48 @@ namespace DTSC{
   Scan Scan::getMember(const char *indice) const{return getMember(indice, strlen(indice));}
 
   /// Returns the amount of indices if an array, the amount of members if an object, or zero
-  /// otherwise.
+  /// otherwise. An element or member that is cut off or invalid ends the count.
   size_t Scan::getSize() const{
-    uint32_t arr_indice = 0;
-    if (getType() == DTSC_ARR){
-      char *i = p + 1;
-      // array, scan contents
-      while (i[0] + i[1] != 0 && i < p + len){// while not encountering 0x0000 (we assume
-                                                // 0x0000EE)
-        // search through contents...
-        arr_indice++;
-        i = skipDTSC(i, p + len);
-        if (!i){break;}
+    const bool named = isContainer();
+    if (!named && getType() != DTSC_ARR) { return 0; }
+    size_t count = 0;
+    for (char *i = firstMember(); atMember(i); i = skipDTSC(i, p + len)) {
+      if (named) {
+        i = memberValue(i);
+        if (!i) { break; }
       }
+      ++count;
     }
-    if (getType() == DTSC_OBJ || getType() == DTSC_CON){
-      char *i = p + 1;
-      // object, scan contents
-      while (i[0] + i[1] != 0 && i < p + len){// while not encountering 0x0000 (we assume
-                                                // 0x0000EE)
-        if (i + 2 >= p + len){
-          return Scan(); // out of packet!
-        }
-        uint16_t strlen = Bit::btohs(i);
-        i += 2;
-        arr_indice++;
-        i = skipDTSC(i + strlen, p + len);
-        if (!i){break;}
-      }
-    }
-    return arr_indice;
+    return count;
   }
 
   /// Loops over all members of an object or array and calls the callback function for each.
   /// If an object, sets the second argument to the name of the member.
   void Scan::forEachMember(std::function<void(const Scan &, const std::string &)> cb) const {
-    if (getType() == DTSC_ARR) {
-      char *i = p + 1;
-      while (i[0] + i[1] != 0 && i < p + len) { // while not encountering 0x0000 (we assume 0x0000EE)
-        cb(Scan(i, len - (i - p)), "");
-        i = skipDTSC(i, p + len);
-        if (!i) { return; }
+    const bool named = isContainer();
+    if (!named && getType() != DTSC_ARR) { return; }
+    for (char *i = firstMember(); atMember(i); i = skipDTSC(i, p + len)) {
+      if (!named) {
+        cb(valueAt(i), "");
+        continue;
       }
-    }
-    if (getType() == DTSC_OBJ || getType() == DTSC_CON) {
-      char *i = p + 1;
-      while (i[0] + i[1] != 0 && i < p + len) { // while not encountering 0x0000 (we assume 0x0000EE)
-        if (i + 2 >= p + len) { return; } // out of packet!
-        unsigned int strlen = Bit::btohs(i);
-        i += 2;
-        cb(Scan(i + strlen, len - (i - p)), std::string(i, strlen));
-        i = skipDTSC(i + strlen, p + len);
-        if (!i) { return; }
-      }
+      char *val = memberValue(i);
+      if (!val) { return; }
+      cb(valueAt(val), std::string(i + 2, val - i - 2));
+      i = val;
     }
   }
 
   /// Loops over all members of an object or array and calls the callback function for each.
   void Scan::forEachMember(std::function<void(const Scan &)> cb) const {
-    if (getType() == DTSC_ARR) {
-      char *i = p + 1;
-      while (i[0] + i[1] != 0 && i < p + len) { // while not encountering 0x0000 (we assume 0x0000EE)
-        cb(Scan(i, len - (i - p)));
-        i = skipDTSC(i, p + len);
+    const bool named = isContainer();
+    if (!named && getType() != DTSC_ARR) { return; }
+    for (char *i = firstMember(); atMember(i); i = skipDTSC(i, p + len)) {
+      if (named) {
+        i = memberValue(i);
         if (!i) { return; }
       }
-    }
-    if (getType() == DTSC_OBJ || getType() == DTSC_CON) {
-      char *i = p + 1;
-      while (i[0] + i[1] != 0 && i < p + len) { // while not encountering 0x0000 (we assume 0x0000EE)
-        if (i + 2 >= p + len) { return; } // out of packet!
-        unsigned int strlen = Bit::btohs(i);
-        i += 2;
-        cb(Scan(i + strlen, len - (i - p)));
-        i = skipDTSC(i + strlen, p + len);
-        if (!i) { return; }
-      }
+      cb(valueAt(i));
     }
   }
 
@@ -771,41 +783,14 @@ namespace DTSC{
   /// If not an array but an object, it returns the num-th member, instead.
   /// Returns an invalid object if this indice doesn't exist or this isn't an array or object type.
   Scan Scan::getIndice(size_t num) const{
-    if (getType() == DTSC_ARR){
-      char *i = p + 1;
-      unsigned int arr_indice = 0;
-      // array, scan contents
-      while (i[0] + i[1] != 0 && i < p + len){// while not encountering 0x0000 (we assume
-                                                // 0x0000EE)
-        // search through contents...
-        if (arr_indice == num){
-          return Scan(i, len - (i - p));
-        }else{
-          arr_indice++;
-          i = skipDTSC(i, p + len);
-          if (!i){return Scan();}
-        }
+    const bool named = isContainer();
+    if (!named && getType() != DTSC_ARR) { return Scan(); }
+    for (char *i = firstMember(); atMember(i); i = skipDTSC(i, p + len)) {
+      if (named) {
+        i = memberValue(i);
+        if (!i) { break; }
       }
-    }
-    if (getType() == DTSC_OBJ || getType() == DTSC_CON){
-      char *i = p + 1;
-      unsigned int arr_indice = 0;
-      // object, scan contents
-      while (i[0] + i[1] != 0 && i < p + len){// while not encountering 0x0000 (we assume
-                                                // 0x0000EE)
-        if (i + 2 >= p + len){
-          return Scan(); // out of packet!
-        }
-        unsigned int strlen = Bit::btohs(i);
-        i += 2;
-        if (arr_indice == num){
-          return Scan(i + strlen, len - (i - p));
-        }else{
-          arr_indice++;
-          i = skipDTSC(i + strlen, p + len);
-          if (!i){return Scan();}
-        }
-      }
+      if (!num--) { return valueAt(i); }
     }
     return Scan();
   }
@@ -813,32 +798,19 @@ namespace DTSC{
   /// Returns the name of the num-th member of this object.
   /// Returns an empty string on error or when not an object.
   std::string Scan::getIndiceName(size_t num) const{
-    if (getType() == DTSC_OBJ || getType() == DTSC_CON){
-      char *i = p + 1;
-      unsigned int arr_indice = 0;
-      // object, scan contents
-      while (i[0] + i[1] != 0 && i < p + len){// while not encountering 0x0000 (we assume
-                                                // 0x0000EE)
-        if (i + 2 >= p + len){
-          return ""; // out of packet!
-        }
-        unsigned int strlen = Bit::btohs(i);
-        i += 2;
-        if (arr_indice == num){
-          return std::string(i, strlen);
-        }else{
-          arr_indice++;
-          i = skipDTSC(i + strlen, p + len);
-          if (!i){return "";}
-        }
-      }
+    if (!isContainer()) { return ""; }
+    for (char *i = firstMember(); atMember(i);) {
+      char *val = memberValue(i);
+      if (!val) { break; }
+      if (!num--) { return std::string(i + 2, val - i - 2); }
+      i = skipDTSC(val, p + len);
     }
     return "";
   }
 
   /// Returns the first byte of this DTSC value, or 0 on error.
   char Scan::getType() const{
-    if (!p){return 0;}
+    if (!p || !len) { return 0; }
     return p[0];
   }
 
@@ -873,13 +845,13 @@ namespace DTSC{
   /// Returns false on error or in other cases.
   bool Scan::asBool() const{
     switch (getType()){
-    case DTSC_STR: return (p[1] | p[2] | p[3] | p[4]);
+    case DTSC_STR: return len >= 5 && (p[1] | p[2] | p[3] | p[4]);
     case DTSC_INT: return (asInt() != 0);
     case DTSC_NULL: return 0;
     case DTSC_DOUBLE: return asDouble() != 0;
     case DTSC_OBJ:
     case DTSC_CON:
-    case DTSC_ARR: return (p[1] | p[2]);
+    case DTSC_ARR: return len >= 3 && (p[1] | p[2]);
     default: return false;
     }
   }
@@ -889,30 +861,20 @@ namespace DTSC{
   /// Illegal or invalid values return 0.
   int64_t Scan::asInt() const{
     switch (getType()){
-    case DTSC_INT: return Bit::btohll(p + 1);
+    case DTSC_INT: return len >= 9 ? Bit::btohll(p + 1) : 0;
     case DTSC_NULL: return 0;
-    case DTSC_DOUBLE: return Bit::btohd(p + 1);
-    case DTSC_STR:
-      char *str;
-      size_t strlen;
-      getString(str, strlen);
-      if (!strlen) { return 0; }
-      return strtoll(str, 0, 0);
+    case DTSC_DOUBLE: return len >= 9 ? Bit::btohd(p + 1) : 0;
+      case DTSC_STR: return strtoll(asString().c_str(), 0, 0); // The data has no terminating zero
     default: return 0;
     }
   }
 
   double Scan::asDouble() const {
     switch (getType()) {
-      case DTSC_INT: return Bit::btohll(p + 1);
+      case DTSC_INT: return len >= 9 ? Bit::btohll(p + 1) : 0;
       case DTSC_NULL: return 0;
-      case DTSC_DOUBLE: return Bit::btohd(p + 1);
-      case DTSC_STR:
-        char *str;
-        size_t strlen;
-        getString(str, strlen);
-        if (!strlen) { return 0; }
-        return strtoll(str, 0, 0);
+      case DTSC_DOUBLE: return len >= 9 ? Bit::btohd(p + 1) : 0;
+      case DTSC_STR: return strtoll(asString().c_str(), 0, 0); // The data has no terminating zero
       default: return 0;
     }
   }
@@ -940,20 +902,23 @@ namespace DTSC{
       char *str;
       size_t strlen;
       getString(str, strlen);
-      return std::string(str, strlen);
+      return strlen ? std::string(str, strlen) : std::string();
     }break;
     }
     return "";
   }
 
   /// Sets result to a pointer to the string, and strlen to the length of it.
-  /// Sets both to zero if this isn't a DTSC string value.
+  /// Sets both to zero if this isn't a DTSC string value, or if it claims more than the data has.
   /// Attempts absolutely no conversion.
   void Scan::getString(char *&result, size_t &strlen) const{
-    if (getType() == DTSC_STR){
-      result = p + 5;
-      strlen = Bit::btohl(p + 1);
-      return;
+    if (getType() == DTSC_STR && len >= 5) {
+      const uint32_t claimed = Bit::btohl(p + 1);
+      if (claimed <= len - 5) {
+        result = p + 5;
+        strlen = claimed;
+        return;
+      }
     }
     result = 0;
     strlen = 0;
@@ -1004,9 +969,13 @@ namespace DTSC{
   }
 
   std::string Scan::toPrettyString(size_t indent) const{
+    // Each level indents by two, so this is the nesting depth when called without an indent.
+    if (indent > DTMI_MAX_DEPTH * 2) { return "..."; }
     switch (getType()){
     case DTSC_STR:{
-      uint32_t strlen = Bit::btohl(p + 1);
+      char *str;
+      size_t strlen;
+      getString(str, strlen);
       if (strlen > 250){
         std::stringstream ret;
         ret << "\"" << strlen << " bytes of data\"";
@@ -1032,29 +1001,12 @@ namespace DTSC{
       std::stringstream ret;
       ret << "{" << std::endl;
       indent += 2;
-      char *i = p + 1;
       bool first = true;
-      // object, scan contents
-      while (i[0] + i[1] != 0 && i < p + len){// while not encountering 0x0000 (we assume
-                                                // 0x0000EE)
-        if (i + 2 >= p + len){
-          indent -= 2;
-          ret << std::string(indent, ' ') << "}//walked out of object here";
-          return ret.str();
-        }
-        if (!first){ret << "," << std::endl;}
+      forEachMember([&](const Scan & member, const std::string & name) {
+        if (!first) { ret << "," << std::endl; }
         first = false;
-        uint16_t strlen = Bit::btohs(i);
-        i += 2;
-        ret << std::string(indent, ' ') << "\"" << std::string(i, strlen)
-            << "\": " << Scan(i + strlen, len - (i - p)).toPrettyString(indent);
-        i = skipDTSC(i + strlen, p + len);
-        if (!i){
-          indent -= 2;
-          ret << std::string(indent, ' ') << "}//could not locate next object";
-          return ret.str();
-        }
-      }
+        ret << std::string(indent, ' ') << "\"" << name << "\": " << member.toPrettyString(indent);
+      });
       indent -= 2;
       ret << std::endl << std::string(indent, ' ') << "}";
       return ret.str();
@@ -1063,17 +1015,12 @@ namespace DTSC{
       std::stringstream ret;
       ret << "[" << std::endl;
       indent += 2;
-      Scan tmpScan;
-      unsigned int i = 0;
       bool first = true;
-      do{
-        tmpScan = getIndice(i++);
-        if (tmpScan.getType()){
-          if (!first){ret << "," << std::endl;}
-          first = false;
-          ret << std::string(indent, ' ') << tmpScan.toPrettyString(indent);
-        }
-      }while (tmpScan.getType());
+      forEachMember([&](const Scan & element) {
+        if (!first) { ret << "," << std::endl; }
+        first = false;
+        ret << std::string(indent, ' ') << element.toPrettyString(indent);
+      });
       indent -= 2;
       ret << std::endl << std::string(indent, ' ') << "]";
       return ret.str();
@@ -1161,11 +1108,19 @@ namespace DTSC{
     std::ifstream inFile(fileName.c_str());
     if (!inFile.is_open()){return;}
     inFile.seekg(0, std::ios_base::end);
-    size_t fileSize = inFile.tellg();
+    const std::streamoff fileSize = inFile.tellg();
     inFile.seekg(0, std::ios_base::beg);
+    if (fileSize < 8 || fileSize > UINT32_MAX) {
+      FAIL_MSG("Not a header file: %s (%" PRId64 " bytes)", fileName.c_str(), (int64_t)fileSize);
+      return;
+    }
 
     char *scanBuf = (char *)malloc(fileSize);
-    inFile.read(scanBuf, fileSize);
+    if (!scanBuf || !inFile.read(scanBuf, fileSize)) {
+      FAIL_MSG("Could not read header file %s", fileName.c_str());
+      free(scanBuf);
+      return;
+    }
 
     inFile.close();
     DTSC::Packet pkt(scanBuf, fileSize, true);
@@ -1179,13 +1134,19 @@ namespace DTSC{
   void Meta::reInit(const std::string &_streamName, const DTSC::Scan &src){
     clear();
 
-    size_t tNum = src.getMember("tracks").getSize();
+    const DTSC::Scan srcTracks = src.getMember("tracks");
+    size_t tNum = srcTracks.getSize();
+    if (tNum > MAX_TRACK_LIST) {
+      FAIL_MSG("Ignoring the tracks of a header that lists %zu of them", tNum);
+      tNum = 0;
+    }
 
     if (_streamName == ""){
       sBufMem(tNum);
     }else{
       sBufShm(_streamName, tNum, true);
     }
+    if (isMemBuf && !streamMemBuf) { return; }
     streamInit(tNum);
 
     setVod(src.hasMember("vod") && src.getMember("vod").asInt());
@@ -1195,8 +1156,8 @@ namespace DTSC{
 
     if (src.hasMember("inputLocalVars")) { inputLocalVars.fromString(src.getMember("inputLocalVars").asString()); }
 
-    for (int i = 0; i < tNum; i++){
-      addTrackFrom(src.getMember("tracks").getIndice(i));
+    if (tNum) {
+      srcTracks.forEachMember([this](const DTSC::Scan & trak) { addTrackFrom(trak); });
     }
 
     // Unix Time at zero point of a stream
@@ -1215,6 +1176,13 @@ namespace DTSC{
     }
     stream.setReady();
     trackList.setReady();
+  }
+
+  /// Returns the frame size of a track that a header describes and that is received as a raw track,
+  /// or zero for one that is received as a standard track.
+  static size_t rawTrackFrameSize(const std::string & codec, uint64_t width, uint64_t height) {
+    if (codec != "UYVY" && codec != "YUYV") { return 0; }
+    return Util::pixfmtToSize(codec, width, height);
   }
 
   void Meta::addTrackFrom(const DTSC::Scan & trak) {
@@ -1243,14 +1211,18 @@ namespace DTSC{
 
     std::string codec = trak.getMember("codec").asString();
 
-    if (codec == "UYVY" || codec == "YUYV" || codec == "NV12") {
-      size_t staticSize = Util::pixfmtToSize(codec, trak.getMember("width").asInt(), trak.getMember("height").asInt());
+    // Known static frame sizes are raw tracks, which have none of the tables. All others, including
+    // raw formats without a static size here, are standard tracks: see createDescribedTrack.
+    const size_t staticSize = rawTrackFrameSize(codec, trak.getMember("width").asInt(), trak.getMember("height").asInt());
+    if (staticSize) {
       tIdx = addTrack(0, 0, 0, 0, true, staticSize);
-      fragCount = 0;
-      keyCount = 0;
-      partCount = 0;
+      fragLen = keyLen = partLen = keySizeLen = 0;
     } else {
       tIdx = addTrack(fragCount, keyCount, partCount);
+    }
+    if (tIdx == INVALID_TRACK_ID) {
+      FAIL_MSG("Could not add %s track %" PRId64 " from a header", codec.c_str(), trak.getMember("trackid").asInt());
+      return;
     }
 
     setType(tIdx, trak.getMember("type").asString());
@@ -1289,8 +1261,13 @@ namespace DTSC{
 
     //Ok, we have data, let's parse it, too.
     Track &s = tracks[tIdx];
-    uint64_t *vals = (uint64_t *)malloc(4 * fragCount * sizeof(uint64_t));
-    for (int i = 0; i < fragCount; i++){
+    const uint64_t valCount = std::max({4 * (uint64_t)fragCount, 7 * (uint64_t)keyCount, 3 * (uint64_t)partCount});
+    uint64_t *vals = (uint64_t *)malloc(std::max<uint64_t>(valCount, 1) * sizeof(uint64_t));
+    if (!vals) {
+      FAIL_MSG("Could not allocate memory to read the index of track %zu", tIdx);
+      return;
+    }
+    for (size_t i = 0; i < fragCount; i++) {
       char *ptr = fragStor + (i * DTSH_FRAGMENT_SIZE);
       vals[i] = Bit::btohl(ptr);
       vals[fragCount + i] = ptr[4];
@@ -1303,16 +1280,16 @@ namespace DTSC{
     s.fragments.setInts("size", vals + (3 * fragCount), fragCount);
     s.fragments.addRecords(fragCount);
 
-    vals = (uint64_t *)realloc(vals, 7 * keyCount * sizeof(uint64_t));
     uint64_t totalPartCount = 0;
-    for (int i = 0; i < keyCount; i++){
+    const size_t keySizeCount = keySizeLen / 4;
+    for (size_t i = 0; i < keyCount; i++) {
       char *ptr = keyStor + (i * DTSH_KEY_SIZE);
       vals[i] = Bit::btohll(ptr);
       vals[keyCount + i] = Bit::btoh24(ptr + 8);
       vals[(2 * keyCount) + i] = Bit::btohl(ptr + 11);
       vals[(3 * keyCount) + i] = Bit::btohs(ptr + 15);
       vals[(4 * keyCount) + i] = Bit::btohll(ptr + 17);
-      vals[(5 * keyCount) + i] = Bit::btohl(keySizeStor + (i * 4)); // NOT WITH ptr!!
+      vals[(5 * keyCount) + i] = i < keySizeCount ? Bit::btohl(keySizeStor + (i * 4)) : 0; // NOT WITH ptr!!
       vals[(6 * keyCount) + i] = totalPartCount;
       totalPartCount += vals[(3 * keyCount) + i];
     }
@@ -1325,8 +1302,7 @@ namespace DTSC{
     s.keys.setInts("firstpart", vals + (6 * keyCount), keyCount);
     s.keys.addRecords(keyCount);
 
-    vals = (uint64_t *)realloc(vals, 3 * partCount * sizeof(uint64_t));
-    for (int i = 0; i < partCount; i++){
+    for (size_t i = 0; i < partCount; i++) {
       char *ptr = partStor + (i * DTSH_PART_SIZE);
       vals[i] = Bit::btoh24(ptr);
       vals[partCount + i] = Bit::btoh24(ptr + 3);
@@ -1348,8 +1324,8 @@ namespace DTSC{
     size_t bufferSize = META_META_OFFSET + META_TRACK_OFFSET + META_META_RECORDSIZE +
                         (trackCount * META_TRACK_RECORDSIZE);
     isMemBuf = true;
-    streamMemBuf = (char *)malloc(bufferSize);
-    memset(streamMemBuf, 0, bufferSize);
+    streamMemBuf = (char *)calloc(1, bufferSize);
+    if (!streamMemBuf) { FAIL_MSG("Could not allocate %zu bytes for metadata of %zu tracks", bufferSize, trackCount); }
     stream = Util::RelAccX(streamMemBuf, false);
   }
 
@@ -1467,6 +1443,12 @@ namespace DTSC{
 
   void Meta::resizeTrackList(size_t newTrackCount){
     if (!stream.isReady()){return;}
+    // Doubling the size of an empty list, as a header without tracks makes, would not grow it.
+    if (newTrackCount < DEFAULT_TRACK_COUNT) { newTrackCount = DEFAULT_TRACK_COUNT; }
+    if (newTrackCount > MAX_TRACK_LIST) {
+      FAIL_MSG("Not resizing the track list to %zu tracks: it can hold %zu at most", newTrackCount, MAX_TRACK_LIST);
+      return;
+    }
 
     INFO_MSG("Resizing metadata track list from %" PRIu32 " to %zu", trackList.getRCount(), newTrackCount);
 
@@ -1491,13 +1473,13 @@ namespace DTSC{
     // Free/delete old storage, allocate new storage
     if (isMemBuf){
       free(streamMemBuf);
-      streamMemBuf = (char *)malloc(newPageSize);
+      streamMemBuf = (char *)calloc(1, newPageSize);
       if (!streamMemBuf){
         stream = Util::RelAccX();
+        trackList = Util::RelAccX();
         FAIL_MSG("Failed to re-allocate memory for main metadata: %s", strerror(errno));
         return;
       }
-      memset(streamMemBuf, 0, newPageSize);
       stream = Util::RelAccX(streamMemBuf, false);
     }else{
       streamPage.master = true;
@@ -1884,17 +1866,17 @@ namespace DTSC{
 
       size_t newIdx = INVALID_TRACK_ID;
       std::string codec = M.getCodec(*it);
-      if (codec == "UYVY" || codec == "YUYV" || codec == "NV12") {
-        size_t staticSize = Util::pixfmtToSize(codec, M.getWidth(*it), M.getHeight(*it));
+      const size_t staticSize = rawTrackFrameSize(codec, M.getWidth(*it), M.getHeight(*it));
+      const bool copyTrack = copyData && !staticSize;
+      if (staticSize) {
         newIdx = addTrack(0, 0, 0, 0, true, staticSize);
-        fragCount = 0;
-        keyCount = 0;
-        partCount = 0;
-        copyData = false;
       } else {
         newIdx = addTrack(fragCount, keyCount, partCount, pageCount);
       }
-      if (newIdx == INVALID_TRACK_ID) { return; }
+      if (newIdx == INVALID_TRACK_ID) {
+        FAIL_MSG("Could not add %s track %zu while merging tracks", codec.c_str(), M.getID(*it));
+        continue;
+      }
       setInit(newIdx, M.getInit(*it));
       setID(newIdx, M.getID(*it));
       setChannels(newIdx, M.getChannels(*it));
@@ -1908,7 +1890,7 @@ namespace DTSC{
       setType(newIdx, M.getType(*it));
       setCodec(newIdx, M.getCodec(*it));
       setLang(newIdx, M.getLang(*it));
-      if (copyData){
+      if (copyTrack) {
         setFirstms(newIdx, M.getFirstms(*it));
         setLastms(newIdx, M.getLastms(*it));
       }else{
@@ -1930,7 +1912,7 @@ namespace DTSC{
       setPlayReady(newIdx, M.getPlayReady(*it));
       setWidevine(newIdx, M.getWidevine(*it));
       setIvec(newIdx, M.getIvec(*it));
-      if (copyData){tracks[newIdx].track.flowFrom(M.tracks.at(*it).track);}
+      if (copyTrack) { tracks[newIdx].track.flowFrom(M.tracks.at(*it).track); }
     }
 
     if (deleteTracks){
@@ -1991,6 +1973,17 @@ namespace DTSC{
   void Meta::resizeTrack(size_t source, size_t fragCount, size_t keyCount, size_t partCount, size_t pageCount, const char * reason, size_t frameSize){
     if (trackInvalidateCallback) { trackInvalidateCallback(source); }
     size_t pageSize = (isMemBuf ? sizeMemBuf[source] : tM[source].len);
+    if (!frameSize) {
+      fragCount = std::max<size_t>(fragCount, 1);
+      keyCount = std::max<size_t>(keyCount, 1);
+      partCount = std::max<size_t>(partCount, 1);
+      pageCount = std::max<size_t>(pageCount, 1);
+    }
+    const size_t newPageSize = trackPageSize(fragCount, keyCount, partCount, pageCount, frameSize);
+    if (!newPageSize) {
+      FAIL_MSG("Not resizing track %zu (reason: %s): its page would be too large", source, reason);
+      return;
+    }
 
     char *orig = (char *)malloc(pageSize);
     if (!orig){
@@ -2002,34 +1995,26 @@ namespace DTSC{
     Track &t = tracks[source];
     t.track.setReload();
 
-    size_t newPageSize = TRACK_TRACK_OFFSET + TRACK_TRACK_RECORDSIZE +
-                         (TRACK_FRAGMENT_OFFSET + (TRACK_FRAGMENT_RECORDSIZE * fragCount)) +
-                         (TRACK_KEY_OFFSET + (TRACK_KEY_RECORDSIZE * keyCount)) +
-                         (TRACK_PART_OFFSET + (TRACK_PART_RECORDSIZE * partCount)) +
-                         (TRACK_PAGE_OFFSET + (TRACK_PAGE_RECORDSIZE * pageCount));
-
-    // Raw track! Embed the data instead
-    if (frameSize){
-      // Reserve room for RAW_FRAME_COUNT frames
-      newPageSize = TRACK_TRACK_OFFSET + TRACK_TRACK_RECORDSIZE + RAW_FRAME_TABLE_OVERHEAD + (8 + frameSize) * RAW_FRAME_COUNT;
-    }
-
     if (isMemBuf){
-      free(tMemBuf[source]);
-      tMemBuf.erase(source);
-      tMemBuf[source] = (char *)malloc(newPageSize);
-      if (!tMemBuf[source]){
+      char *newMem = (char *)calloc(1, newPageSize);
+      if (!newMem) {
+        // The track keeps its current page, which wraps around when full.
         FAIL_MSG("Failed to re-allocate memory for track %zu: %s", source, strerror(errno));
+        free(orig);
         return;
       }
+      free(tMemBuf[source]);
+      tMemBuf[source] = newMem;
       sizeMemBuf[source] = newPageSize;
-      memset(tMemBuf[source], 0, newPageSize);
       t.track = Util::RelAccX(tMemBuf[source], false);
     }else{
       tM[source].master = true;
       tM[source].init(trackList.getPointer(trackPageField, source), newPageSize, true);
       if (!tM[source].mapped){
         FAIL_MSG("Failed to re-allocate shared memory for track %zu: %s", source, strerror(errno));
+        // The old page is unmapped: nothing may point into it anymore.
+        t.track = t.parts = t.keys = t.fragments = t.pages = t.frames = Util::RelAccX();
+        free(orig);
         return;
       }
       tM[source].master = false;
@@ -2052,7 +2037,8 @@ namespace DTSC{
     t.track.setInt(t.trackBpsField, origAccess.getInt("bps"));
     t.track.setInt(t.trackMaxbpsField, origAccess.getInt("maxbps"));
     t.track.setString(t.trackLangField, origAccess.getPointer("lang"));
-    memcpy(t.track.getPointer(t.trackInitField), origAccess.getPointer("init"), 1024 * 1024);
+    memcpy(t.track.getPointer(t.trackInitField), origAccess.getPointer("init"),
+           std::min(t.trackInitField.size, origAccess.getFieldData("init").size));
     t.track.setInt(t.trackRateField, origAccess.getInt("rate"));
     t.track.setInt(t.trackSizeField, origAccess.getInt("size"));
     t.track.setInt(t.trackChannelsField, origAccess.getInt("channels"));
@@ -2797,37 +2783,57 @@ namespace DTSC{
     // Resize track list if we're running out of tracks
     if (reservedIdx == INVALID_TRACK_ID && trackList.getPresent() >= trackList.getRCount()) {
       resizeTrackList(trackList.getPresent() * 2);
+      if (trackList.getPresent() >= trackList.getRCount()) {
+        FAIL_MSG("Not adding track: the track list has no room for it");
+        return INVALID_TRACK_ID;
+      }
     }
 
-    size_t pageSize = TRACK_TRACK_OFFSET + TRACK_TRACK_RECORDSIZE +
-                      (TRACK_FRAGMENT_OFFSET + (TRACK_FRAGMENT_RECORDSIZE * fragCount)) +
-                      (TRACK_KEY_OFFSET + (TRACK_KEY_RECORDSIZE * keyCount)) +
-                      (TRACK_PART_OFFSET + (TRACK_PART_RECORDSIZE * partCount)) +
-                      (TRACK_PAGE_OFFSET + (TRACK_PAGE_RECORDSIZE * pageCount));
-    // Raw track! Embed the data instead
-    if (frameSize){
-      // Reserve room for RAW_FRAME_COUNT frames
-      pageSize = TRACK_TRACK_OFFSET + TRACK_TRACK_RECORDSIZE + RAW_FRAME_TABLE_OVERHEAD + (8 + frameSize) * RAW_FRAME_COUNT;
+    if (!frameSize) {
+      // Records of a table without room for any would be written past its end, and a full table
+      // grows by doubling its size.
+      fragCount = std::max<size_t>(fragCount, 1);
+      keyCount = std::max<size_t>(keyCount, 1);
+      partCount = std::max<size_t>(partCount, 1);
+      pageCount = std::max<size_t>(pageCount, 1);
+    }
+    const size_t pageSize = trackPageSize(fragCount, keyCount, partCount, pageCount, frameSize);
+    if (!pageSize) {
+      FAIL_MSG("Not adding track: its page would be too large (%zu fragments, %zu keys, %zu parts, %zu pages, %zu byte "
+               "frames)",
+               fragCount, keyCount, partCount, pageCount, frameSize);
+      return INVALID_TRACK_ID;
     }
 
     size_t tNumber = reservedIdx != INVALID_TRACK_ID ? reservedIdx : trackList.getPresent();
 
     snprintf(pageName, NAME_BUFFER_SIZE, SHM_STREAM_TM, streamName.c_str(), getpid(), tNumber);
 
-    Track &t = tracks[tNumber];
-
+    char *pageMem = 0;
     if (isMemBuf){
-      tMemBuf[tNumber] = (char *)malloc(pageSize);
-      sizeMemBuf[tNumber] = pageSize;
-      memset(tMemBuf[tNumber], 0, pageSize);
-
-      t.track = Util::RelAccX(tMemBuf[tNumber], false);
+      // Zeroed on first use, so a raw track takes no memory for frames that never arrive.
+      pageMem = (char *)calloc(1, pageSize);
+      if (pageMem) {
+        tMemBuf[tNumber] = pageMem;
+        sizeMemBuf[tNumber] = pageSize;
+      }
     }else{
-      tM[tNumber].init(pageName, pageSize, true);
-      tM[tNumber].master = false;
-
-      t.track = Util::RelAccX(tM[tNumber].mapped, false);
+      IPC::sharedPage & trackPage = tM[tNumber];
+      trackPage.init(pageName, pageSize, true);
+      pageMem = trackPage.mapped;
+      if (pageMem) {
+        trackPage.master = false;
+      } else {
+        // Still its master, so this removes the page that could not be sized or mapped.
+        tM.erase(tNumber);
+      }
     }
+    if (!pageMem) {
+      FAIL_MSG("Not adding track: could not create its page of %zu bytes: %s", pageSize, strerror(errno));
+      return INVALID_TRACK_ID;
+    }
+    Track & t = tracks[tNumber];
+    t.track = Util::RelAccX(pageMem, false);
     initializeTrack(t, fragCount, keyCount, partCount, pageCount, frameSize);
     t.track.setReady();
     trackList.setString(trackPageField, pageName, tNumber);
@@ -2941,8 +2947,11 @@ namespace DTSC{
       t.track.addField("fragments", RAX_NESTED, TRACK_FRAGMENT_OFFSET + (TRACK_FRAGMENT_RECORDSIZE * fragCount));
       t.track.addField("pages", RAX_NESTED, TRACK_PAGE_OFFSET + (TRACK_PAGE_RECORDSIZE * pageCount));
     }else{
-      // Nested RelAccX header and field definitions, followed by the frame records.
-      t.track.addField("frames", RAX_NESTED, RAW_FRAME_TABLE_OVERHEAD + (8 + frameSize) * RAW_FRAME_COUNT);
+      // Nested RelAccX header and field definitions, followed by the frame records. For large
+      // frames that is more than a field size can hold; nothing reads the size of this last field,
+      // so it then holds the largest that keeps the record size within 32 bits.
+      const uint64_t framesSize = RAW_FRAME_TABLE_OVERHEAD + (RAW_FRAME_TIME_SIZE + (uint64_t)frameSize) * RAW_FRAME_COUNT;
+      t.track.addField("frames", RAX_NESTED, std::min<uint64_t>(framesSize, UINT32_MAX - TRACK_TRACK_RECORDSIZE));
     }
 
     t.track.setRCount(1);
@@ -3106,9 +3115,12 @@ namespace DTSC{
       }
       if (mInfo.fps >= 1 && !t.track.getInt(t.trackFpksField)) { t.track.setInt(t.trackFpksField, mInfo.fps * 1000.0); }
     }
-    if (initLen > t.trackInitField.size){
-      FAIL_MSG("Attempting to store %zu bytes of init data, but we only have room for %" PRIu32 " bytes!", initLen, t.trackInitField.size);
-      initLen = t.trackInitField.size;
+    // The init data is stored after its 16-bit length. A raw track has no room for either.
+    if (t.trackInitField.size < 2) { return; }
+    const size_t initRoom = std::min<size_t>(t.trackInitField.size - 2, UINT16_MAX);
+    if (initLen > initRoom) {
+      FAIL_MSG("Attempting to store %zu bytes of init data, but we only have room for %zu bytes!", initLen, initRoom);
+      initLen = initRoom;
     }
     char *_init = t.track.getPointer(t.trackInitField);
     Bit::htobs(_init, initLen);
@@ -4169,7 +4181,7 @@ namespace DTSC{
     }
     t.frames.setInt(t.framesTimeField, time, endPos);
     if (t.framesDataField.size < dataSize){dataSize = t.framesDataField.size;}
-    memcpy(t.frames.getPointer(t.framesDataField, endPos), data, dataSize);
+    if (dataSize) { memcpy(t.frames.getPointer(t.framesDataField, endPos), data, dataSize); }
     t.frames.addRecords(1);
 
     setMinKeepAway(trackIdx, theJitters[trackIdx].addPack(time));
@@ -4789,7 +4801,7 @@ namespace DTSC{
   /// Returns true if the given track index is marked as valid. For this the track does not have to
   /// be loaded as well
   uint8_t Meta::trackValid(size_t idx) const{
-    if (idx > trackList.getPresent()){return 0;}
+    if (idx >= trackList.getPresent()) { return 0; }
     return trackList.getInt(trackValidField, idx);
   }
 

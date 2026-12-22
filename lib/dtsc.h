@@ -120,6 +120,12 @@ namespace DTSC{
     JSON::Value asJSON() const;
 
   private:
+    bool isContainer() const;
+    char *firstMember() const;
+    bool atMember(const char *i) const;
+    char *memberValue(const char *i) const;
+    Scan valueAt(char *i) const;
+
     char *p;
     size_t len;
   };

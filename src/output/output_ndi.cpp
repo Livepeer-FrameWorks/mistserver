@@ -243,6 +243,13 @@ namespace Mist {
         WARN_MSG("Invalid video dimensions %ux%u", video_frame.xres, video_frame.yres);
         return;
       }
+      // Raw tracks have their frame outside of the packet; NDI reads all of it.
+      const size_t frameSize = Util::pixfmtToSize("UYVY", video_frame.xres, video_frame.yres);
+      if (!frameSize || thisDataLen < frameSize) {
+        videoFramesDropped++;
+        HIGH_MSG("Dropping incomplete raw video frame: %zu bytes, expected %zu", thisDataLen, frameSize);
+        return;
+      }
       video_frame.FourCC = NDIlib_FourCC_type_UYVY;
       video_frame.frame_rate_N = M.getFpks(thisIdx);
       video_frame.frame_rate_D = 1000;
@@ -252,12 +259,12 @@ namespace Mist {
       // are not in NDI's 100ns timebase, so passing them directly produced wrong timecodes.
       // (.timestamp is a receive-only field and is left zero on send.)
       video_frame.timecode = NDIlib_send_timecode_synthesize;
-      video_frame.p_data = (uint8_t *)dataPointer;
-      video_frame.line_stride_in_bytes = dataLen / video_frame.yres;
+      video_frame.p_data = (uint8_t *)thisData;
+      video_frame.line_stride_in_bytes = thisDataLen / video_frame.yres;
       video_frame.p_metadata = nullptr;
 
       // Synchronous send: NDI consumes the frame before returning, so the packet buffer
-      // (dataPointer) does not need to outlive this call. (Async send would require us to
+      // (thisData) does not need to outlive this call. (Async send would require us to
       // keep the pixel memory valid until the next sync - we intentionally avoid that.)
       if (!dev.sendVideo(video_frame)) {
         videoFramesDropped++;

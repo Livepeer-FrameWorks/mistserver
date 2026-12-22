@@ -163,6 +163,9 @@ embeddedframetest = executable('embeddedframetest', 'dtsc_embedded_frames_unit.c
                                dependencies: libmist_dep)
 test('Embedded frame storage fills and wraps safely', embeddedframetest, suite: 'DTSC')
 
+dtscboundstest = executable('dtscboundstest', 'dtsc_bounds_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('DTSC data and headers stay within the memory they have', dtscboundstest, suite: 'DTSC', timeout: 120)
+
 dtscunixzerotest = executable('dtscunixzerotest', 'dtsc_unixzero_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('DTSC preserves the authoritative Unix clock for live DVR', dtscunixzerotest, suite: 'DTSC')
 

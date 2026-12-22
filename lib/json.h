@@ -11,6 +11,10 @@
 
 static const std::set<std::string> emptyset;
 
+/// How deep objects and arrays in packed (DTMI/DTSC) data may be nested. Reading them recurses, so
+/// data from a peer that nests without end would otherwise exhaust the stack.
+#define DTMI_MAX_DEPTH 128
+
 /// JSON-related classes and functions
 namespace JSON{
 

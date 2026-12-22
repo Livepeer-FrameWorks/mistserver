@@ -228,9 +228,11 @@ namespace Mist{
       size_t pktLen = Bit::btohl(hdr + 4);
       char *pkt = (char *)malloc(8 + pktLen * sizeof(char));
       fseek(F, moreHeader, SEEK_SET);
-      if (fread(pkt, 8 + pktLen, 1, F) != 1){
+      if (!pkt || fread(pkt, 8 + pktLen, 1, F) != 1) {
         free(pkt);
-        FAIL_MSG("Could not read packet @ bpos %zu", moreHeader);
+        Util::logExitReason(ER_FORMAT_SPECIFIC, "Reading header for '%s' failed: Could not read packet @ bpos %zu",
+                            HTTP::logTarget(config->getString("input")).c_str(), moreHeader);
+        return false;
       }
       DTSC::Scan S(pkt + 8, pktLen);
       if (S.hasMember("moreheader") && S.getMember("moreheader").asInt()){

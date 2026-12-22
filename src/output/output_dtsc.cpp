@@ -338,9 +338,7 @@ namespace Mist{
         meta.reloadReplacedPagesIfNeeded();
         size_t prevTracks = meta.getValidTracks().size();
 
-        size_t tNum = metaScan.getMember("tracks").getSize();
-        for (int i = 0; i < tNum; i++){
-          DTSC::Scan trk = metaScan.getMember("tracks").getIndice(i);
+        metaScan.getMember("tracks").forEachMember([this](const DTSC::Scan & trk) {
           size_t trackID = trk.getMember("trackid").asInt();
           if (meta.trackIDToIndex(trackID, getpid()) == INVALID_TRACK_ID){
             MEDIUM_MSG("Adding track: %s", trk.asJSON().toString().c_str());
@@ -348,7 +346,7 @@ namespace Mist{
           }else{
             HIGH_MSG("Already had track: %s", trk.asJSON().toString().c_str());
           }
-        }
+        });
         meta.reloadReplacedPagesIfNeeded();
         // Unix Time at zero point of a stream
         if (metaScan.hasMember("unixzero")){

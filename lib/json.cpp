@@ -1674,78 +1674,83 @@ JSON::Value JSON::fromDTMI(const char *data, uint64_t len, uint32_t &i){
   return ret;
 }
 
-/// Parses a single DTMI type - used recursively by the JSON::fromDTMI functions.
-/// This function updates i every call with the new position in the data.
-/// \param data The raw data to parse.
-/// \param len The size of the raw data.
-/// \param i Current parsing position in the raw data (defaults to 0).
-/// \param ret Will be set to JSON::Value, parsed from the raw data.
-void JSON::fromDTMI(const char *data, uint64_t len, uint32_t &i, JSON::Value &ret){
+/// Parses a single DTMI type, recursively. A value that does not fit the data, or that is nested
+/// too deep, moves i to the end of the data, so that every level around it stops there too.
+static void parseDTMI(const char *data, uint64_t len, uint32_t & i, JSON::Value & ret, size_t depth) {
   ret.unset();
   if (i >= len){return;}
+  const uint64_t left = len - i;
   switch (data[i]){
   case 0x01:{// integer
-    if (i + 8 >= len){return;}
+    if (left < 9) { break; }
     ret = Bit::btohll(data + i + 1);
     i += 9; // skip 8(an uint64_t)+1 forwards
     return;
-    break;
   }
   case 0x02:{// string
-    if (i + 4 >= len){return;}
-    uint32_t tmpi = Bit::btohl(data + i + 1);             // set tmpi to UTF-8-long length
-    std::string tmpstr = std::string(data + i + 5, tmpi); // set the string data
-    if (i + 4 + tmpi >= len){return;}
-    i += tmpi + 5; // skip length+size+1 forwards
-    ret = tmpstr;
+    if (left < 5) { break; }
+    const uint32_t strLen = Bit::btohl(data + i + 1);
+    if (strLen > left - 5) { break; }
+    ret = std::string(data + i + 5, strLen);
+    i += strLen + 5; // skip length+size+1 forwards
     return;
-    break;
   }
   case 0x03: { // null
     ++i;
     ret.null();
     return;
-    break;
   }
   case 0x04: { // double
-    if (i + 8 >= len) { return; }
+    if (left < 9) { break; }
     ret = Bit::btohd(data + i + 1);
     i += 9; // skip 8(a double)+1 forwards
     return;
-    break;
   }
   case 0xFF:   // also object
   case 0xE0:{// object
+    if (depth >= DTMI_MAX_DEPTH) { break; }
     ++i;
-    while (data[i] + data[i + 1] != 0 && i < len){// while not encountering 0x0000 (we assume 0x0000EE)
-      if (i + 2 >= len){return;}
-      uint16_t tmpi = Bit::btohs(data + i);                 // set tmpi to the UTF-8 length
-      std::string tmpstr = std::string(data + i + 2, tmpi); // set the string data
-      i += tmpi + 2;                                        // skip length+size forwards
-      ret[tmpstr].unset();
-      fromDTMI(data, len, i,
-               ret[tmpstr]); // add content, recursively parsed, updating i, setting indice to tmpstr
+    while (len - i >= 2 && (data[i] || data[i + 1])) { // while not encountering 0x0000 (we assume 0x0000EE)
+      const uint16_t nameLen = Bit::btohs(data + i);
+      if (nameLen + 2 >= len - i) {
+        i = len;
+        return;
+      }
+      JSON::Value & member = ret[std::string(data + i + 2, nameLen)];
+      i += nameLen + 2; // skip length+size forwards
+      parseDTMI(data, len, i, member, depth + 1); // add content, recursively parsed, updating i
     }
-    i += 3; // skip 0x0000EE
+    i = len - i > 3 ? i + 3 : len; // skip 0x0000EE
     return;
-    break;
   }
   case 0x0A:{// array
+    if (depth >= DTMI_MAX_DEPTH) { break; }
     ++i;
-    while (data[i] + data[i + 1] != 0 && i < len){// while not encountering 0x0000 (we assume 0x0000EE)
+    while (len - i >= 2 && (data[i] || data[i + 1])) { // while not encountering 0x0000 (we assume 0x0000EE)
       JSON::Value tval;
-      fromDTMI(data, len, i, tval); // add content, recursively parsed, updating i
+      parseDTMI(data, len, i, tval, depth + 1); // add content, recursively parsed, updating i
       ret.append(tval);
     }
-    i += 3; // skip 0x0000EE
+    i = len - i > 3 ? i + 3 : len; // skip 0x0000EE
     return;
+  }
+  default:
+    // Its length is unknown, so whatever follows it cannot be found either.
+    FAIL_MSG("Unimplemented DTMI type %hhx, @ %" PRIu32 " / %" PRIu64 " - returning.", data[i], i, len);
     break;
   }
-  }
-  FAIL_MSG("Unimplemented DTMI type %hhx, @ %i / %" PRIu64 " - returning.", data[i], i, len);
-  i += 1;
-  return;
-}// fromOneDTMI
+  i = len;
+}
+
+/// Parses a single DTMI type.
+/// This function updates i every call with the new position in the data.
+/// \param data The raw data to parse.
+/// \param len The size of the raw data.
+/// \param i Current parsing position in the raw data (defaults to 0).
+/// \param ret Will be set to JSON::Value, parsed from the raw data.
+void JSON::fromDTMI(const char *data, uint64_t len, uint32_t & i, JSON::Value & ret) {
+  parseDTMI(data, std::min<uint64_t>(len, UINT32_MAX), i, ret, 0); // Positions are 32-bit
+}
 
 /// Parses a std::string to a valid JSON::Value.
 /// This function will find one DTMI object in the string and return it.
@@ -1775,7 +1780,7 @@ JSON::Value JSON::fromDTMI2(const std::string &data){
 }
 
 void JSON::fromDTMI2(const char *data, uint64_t len, uint32_t &i, JSON::Value &ret){
-  if (len < 20) { return; }
+  if (len < 12 || i > len - 12) { return; }
   uint32_t tid = Bit::btohl(data + i);
   uint64_t time = Bit::btohll(data + i + 4);
   i += 12;

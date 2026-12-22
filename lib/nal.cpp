@@ -26,6 +26,7 @@ namespace nalu{
   }
 
   std::string removeEmulationPrevention(const std::string &data){
+    if (data.size() < 3) { return data; }
     std::string result;
     result.resize(data.size());
     result[0] = data[0];

@@ -167,14 +167,21 @@ namespace Utils{
     return (temp >> 1) * (1 - ((temp & 1) << 1)); // Is actually return (temp / 2) * (1 - (temp & 1) * 2);
   }
 
-  long long unsigned int bitstream::getUExpGolomb(){return golombGetter() - 1;}
+  /// Reads an unsigned Exp-Golomb code. Returns zero if no complete code is left.
+  long long unsigned int bitstream::getUExpGolomb() {
+    const long long unsigned int code = golombGetter();
+    return code ? code - 1 : 0;
+  }
 
   long long int bitstream::peekExpGolomb(){
     long long unsigned int temp = golombPeeker();
     return (temp >> 1) * (1 - ((temp & 1) << 1)); // Is actually return (temp / 2) * (1 - (temp & 1) * 2);
   }
 
-  long long unsigned int bitstream::peekUExpGolomb(){return golombPeeker() - 1;}
+  long long unsigned int bitstream::peekUExpGolomb() {
+    const long long unsigned int code = golombPeeker();
+    return code ? code - 1 : 0;
+  }
 
   bitWriter::bitWriter(){bitSize = 0;}
 

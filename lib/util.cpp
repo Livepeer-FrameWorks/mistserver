@@ -1565,19 +1565,23 @@ namespace Util{
   }
 
   /// Converts a width and height in a given pixel format to the size needed to store those pixels.
-  /// Returns zero if the pixel format is non-constant or unknown
+  /// Returns zero if the pixel format is non-constant or unknown, or if a frame of these dimensions
+  /// has no pixels or does not fit the 32-bit size that frames are stored with.
   size_t pixfmtToSize(const std::string & pixfmt, size_t width, size_t height){
+    // The dimensions can come from the network. Both fit in 32 bits below, so no step wraps.
+    if (!width || !height || width > UINT32_MAX || height > UINT32_MAX) { return 0; }
+    uint64_t rowBytes = 0;
     if (pixfmt == "UYVY" || pixfmt == "YUYV"){
       // 8-bit YUV422, 2 bytes per pixel, no padding
-      return width*height*2;
-    }
-    if (pixfmt == "V210"){
+      rowBytes = (uint64_t)width * 2;
+    } else if (pixfmt == "V210") {
       // 10-bit YUV422, 16 bytes per 6 pixels, width padded to 128-byte multiple
-      size_t rowBytes = width * 16 / 6;
+      rowBytes = (uint64_t)width * 16 / 6;
       if (rowBytes % 128){rowBytes += 128 - (rowBytes % 128);}
-      return rowBytes*height;
+    } else {
+      return 0;
     }
-    return 0;
+    return rowBytes <= UINT32_MAX / height ? rowBytes * height : 0;
   }
 
   void nameThread(const std::string & name) {

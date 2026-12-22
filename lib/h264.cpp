@@ -133,7 +133,7 @@ namespace h264{
       bs.getExpGolomb(); // int64_t offset_for_non_ref_pic
       bs.getExpGolomb(); // int64_t offset_for_top_to_bottom_field
       int64_t num_ref_frames_in_pic_order_cnt_cycle = bs.getUExpGolomb();
-      for (size_t i = 0; i < num_ref_frames_in_pic_order_cnt_cycle; ++i) { bs.getExpGolomb(); }
+      for (size_t i = 0; i < num_ref_frames_in_pic_order_cnt_cycle && bs.size(); ++i) { bs.getExpGolomb(); }
     }
     if (!bs.size()) { return; }
     chars.max_ref_frames = bs.getUExpGolomb(); // max_num_ref_frames

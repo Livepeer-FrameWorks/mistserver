@@ -838,7 +838,7 @@ namespace Mist{
         offset += nalLen+4;
       }
     }
-    if (aMeta.getCodec(packTrack) == "VP8"){
+    if (aMeta.getCodec(packTrack) == "VP8" && packDataSize >= 10) {
       //VP8 packets have a simple header for keyframes
       //Reference: https://www.rfc-editor.org/rfc/rfc6386.html#section-9.1
       if (packData[3] == 0x9d && packData[4] == 0x01 && packData[5] == 0x2a){

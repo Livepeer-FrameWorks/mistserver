@@ -1477,6 +1477,13 @@ namespace Mist{
         INFO_MSG("Raw video frame allocated!");
       }
 
+      // The frame is used where it is, so the packet must hold all of it.
+      const int frameSize = av_image_get_buffer_size(pixelFormat, frame_RAW->width, frame_RAW->height, 1);
+      if (frameSize <= 0 || dataLen < (size_t)frameSize) {
+        HIGH_MSG("Dropping incomplete raw video frame: %zu bytes, expected %d", dataLen, frameSize);
+        return false;
+      }
+
       // Load pixel data from DTSC packet into buffer
       av_image_fill_pointers(frame_RAW->data, pixelFormat, frame_RAW->height, (uint8_t *)dataPointer, frame_RAW->linesize);
       return true;

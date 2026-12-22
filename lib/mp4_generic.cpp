@@ -734,23 +734,28 @@ namespace MP4{
   }
   char HVCC::getLengthSizeMinus1(){return getInt8(21) & 0x03;}
 
+  /// Returns the arrays that are in the box completely. Reading past its end would grow the box.
   std::deque<HVCCArrayEntry> HVCC::getArrays(){
     std::deque<HVCCArrayEntry> r;
-    char arrayCount = getInt8(22);
-    int offset = 23;
-    for (int i = 0; i < arrayCount; i++){
+    const size_t len = payloadSize();
+    if (len < 23) { return r; }
+    const char *p = payload();
+    const size_t arrayCount = (uint8_t)p[22];
+    size_t offset = 23;
+    for (size_t i = 0; i < arrayCount && len - offset >= 3; ++i) {
       HVCCArrayEntry entry;
-      entry.arrayCompleteness = ((getInt8(offset) >> 7) & 0x01);
-      entry.nalUnitType = (getInt8(offset) & 0x3F);
-      offset++;
-      short naluCount = getInt16(offset);
-      offset += 2;
-      for (int j = 0; j < naluCount; j++){
-        short naluSize = getInt16(offset);
-        offset += 2;
-        std::string nalu;
-        for (int k = 0; k < naluSize; k++){nalu += (char)getInt8(offset++);}
-        entry.nalUnits.push_back(nalu);
+      entry.arrayCompleteness = ((p[offset] >> 7) & 0x01);
+      entry.nalUnitType = (p[offset] & 0x3F);
+      const size_t naluCount = Bit::btohs(p + offset + 1);
+      offset += 3;
+      for (size_t j = 0; j < naluCount; ++j) {
+        const size_t naluSize = (len - offset < 2) ? len : Bit::btohs(p + offset);
+        if (len - offset < 2 + naluSize) { // Cut off, so nothing can follow it either
+          r.push_back(entry);
+          return r;
+        }
+        entry.nalUnits.push_back(std::string(p + offset + 2, naluSize));
+        offset += 2 + naluSize;
       }
       r.push_back(entry);
     }

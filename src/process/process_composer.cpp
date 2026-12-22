@@ -203,9 +203,16 @@ namespace Mist {
         if (thisIdx == vidIdx) {
           std::lock_guard<std::recursive_mutex> guard(*ptrLock);
           ptrTime = M.packetTimeToUnixMs(thisTime);
-          ptr.pix = (PixFmtUYVY::Pixels *)thisData;
           ptr.width = M.getWidth(thisIdx);
           ptr.height = M.getHeight(thisIdx);
+          // Drawing reads a whole frame, which a packet of a raw track need not hold.
+          const size_t frameSize = Util::pixfmtToSize("UYVY", ptr.width, ptr.height);
+          if (!frameSize || thisDataLen < frameSize) {
+            ptr.pix = 0;
+            HIGH_MSG("Dropping incomplete raw video frame: %zu bytes, expected %zu", thisDataLen, frameSize);
+            return;
+          }
+          ptr.pix = (PixFmtUYVY::Pixels *)thisData;
 
 #ifdef HASQUIRC
           if (qrParser && lastQrCheck + 5000 < thisTime) {
