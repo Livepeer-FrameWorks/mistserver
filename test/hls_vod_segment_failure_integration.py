@@ -22,6 +22,9 @@ stopped    A simulated-live stream read with a duration ends after that duration
 recorded   A simulated-live stream recorded from its start to its end keeps every frame up to the
            last one.
 processed  The same for a processing stream, which the processing of a DVR chapter records.
+gapped     The same for a chapter whose recording has a gap longer than twice the buffer's inactivity
+           timeout after a middle segment, processed at twice the real-time speed as a DVR chapter
+           is: the input waits out the gap, and the recording finishes with every frame in place.
 skipped    A middle segment of a local manifest is missing. The header records its gap and stores no
            per-segment offset that playback would not use."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,7 +43,9 @@ from test_ports import free_port
 
 build, ffmpeg, probe, mode = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4]
 SEGMENTS, FAILED, SECONDS, FPS = 6, 2, 2, 10
-LIVE = mode in ('realtime', 'stopped', 'recorded', 'processed')
+LIVE = mode in ('realtime', 'stopped', 'recorded', 'processed', 'gapped')
+# Seconds of wall clock time the playlist leaves out after segment FAILED in the gapped mode.
+GAP = 80 if mode == 'gapped' else 0
 # The simulated-live modes read the middle segment again during playback once the input's 16 MiB
 # segment cache no longer holds it: their segments are large, and there is one more of them.
 SOURCE = SEGMENTS + 1 if LIVE else SEGMENTS
@@ -72,6 +77,11 @@ def make_segments(media, env, large=False):
     return counts
 
 
+def segment_start(i):
+    """Seconds from the start of the playlist to segment i."""
+    return i * SECONDS + (GAP if i > FAILED else 0)
+
+
 def playlist(names, encrypted=False):
     body = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:%d\n#EXT-X-PLAYLIST-TYPE:VOD\n' % SECONDS
     if encrypted:
@@ -79,7 +89,9 @@ def playlist(names, encrypted=False):
     for i, name in enumerate(names):
         if i:
             body += '#EXT-X-DISCONTINUITY\n'
-        body += '#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:%02d.000Z\n#EXTINF:%d.000,\n%s\n' % (i * SECONDS, SECONDS, name)
+        start = segment_start(i)
+        body += '#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:%02d:%02d.000Z\n#EXTINF:%d.000,\n%s\n' % (
+            start // 60, start % 60, SECONDS, name)
     return body + '#EXT-X-ENDLIST\n'
 
 
@@ -98,10 +110,10 @@ def check_positions(fixture, path, played, audio=None):
     segment are left out, since whether one at the time of that frame is played depends on rounding."""
     video = media_times(fixture.tool_env, path, 'v')
     assert video, ('playback carried no video', path.stat().st_size)
-    # Segment i holds the frames at 2000 i + 100 k ms; the first played segment sets the origin.
-    origin = video[0] - played[0] * SECONDS * 1000
+    # Segment i holds the frames at its playlist start + 100 k ms; the first played segment sets the origin.
+    origin = video[0] - segment_start(played[0]) * 1000
     shifted = [round(t - origin) for t in video]
-    expected = [i * SECONDS * 1000 + k * 1000 // FPS for i in played for k in range(SECONDS * FPS)]
+    expected = [segment_start(i) * 1000 + k * 1000 // FPS for i in played for k in range(SECONDS * FPS)]
     problems = []
     if len(shifted) != len(expected) or any(abs(a - b) > 2 for a, b in zip(shifted, expected)):
         problems.append(('played video frames are not segments %s at their playlist positions' % played,
@@ -124,7 +136,7 @@ def served():
     try:
         media = fixture.root / 'hls'
         media.mkdir()
-        audio = make_segments(media, fixture.tool_env, large=LIVE)
+        audio = make_segments(media, fixture.tool_env, large=LIVE and mode != 'gapped')
         if mode == 'encrypted':
             for i in range(SEGMENTS):
                 segment = media / ('s%d.ts' % i)
@@ -225,9 +237,10 @@ def served():
         config = {'source': 'http://127.0.0.1:%d/vod.m3u8' % server.server_port}
         if LIVE:
             config['realtime'] = True
-        if mode == 'processed':
+        if mode in ('processed', 'gapped'):
             # A processing stream, as the one a DVR chapter is finalized through.
-            config.update({'process_controlled_realtime': True, 'realtime_speed': 1, 'processes': []})
+            config.update({'process_controlled_realtime': True, 'realtime_speed': 2 if mode == 'gapped' else 1,
+                           'processes': []})
         streams = {stream: config}
         fixture.start(streams_override=streams, extra_protocols=[{'connector': 'HTTPTS'}])
         fixture.streams.update(streams)
@@ -237,13 +250,13 @@ def served():
             # Boots the simulated-live input, which feeds the stream at its own pace.
             with urllib.request.urlopen('http://127.0.0.1:%d/json_%s.js' % (fixture.http, stream), timeout=30) as response:
                 response.read()
-        if mode in ('recorded', 'processed'):
+        if mode in ('recorded', 'processed', 'gapped'):
             # The push a chapter's processing starts: the output process records the stream to a file.
             output = fixture.root / 'recorded.mkv'
             recorder = subprocess.Popen([str(build / 'MistOutEBML'), '-s', stream, str(output)], env=fixture.env,
                                         stdout=fixture.log, stderr=subprocess.STDOUT)
             fixture.children.append(recorder)
-            assert recorder.wait(timeout=120) == 0, 'the recording exited with an error'
+            assert recorder.wait(timeout=180) == 0, 'the recording exited with an error'
         else:
             # Read from the start, unpaced so the reader keeps up with the feed, until the duration
             # in seconds or the end of the stream.
@@ -253,7 +266,7 @@ def served():
                 url += '?start=0&rate=0'
             with urllib.request.urlopen(url, timeout=120) as response:
                 output.write_bytes(response.read())
-        if mode not in ('encrypted', 'stopped', 'recorded', 'processed'):
+        if mode not in ('encrypted', 'stopped', 'recorded', 'processed', 'gapped'):
             assert state['misbehaved'], 'the source never misbehaved, so this does not test a failing download'
         played = [i for i in range(SOURCE) if not (mode in ('retried', 'realtime') and i == FAILED)]
         if mode == 'stopped':

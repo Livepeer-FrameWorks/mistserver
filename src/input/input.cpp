@@ -1717,10 +1717,21 @@ namespace Mist{
         }
         pacedSpeed = activeSpeed;
         int64_t scaledDeadline = bootMsOffset + (int64_t)(packetSourceMs / activeSpeed);
+        uint64_t markedSecs = Util::bootSecs();
         while (config->is_active && userSelect[idx] && (int64_t)(Util::bootMS() + readaheadMs) < scaledDeadline) {
           int64_t remaining = scaledDeadline - (int64_t)(Util::bootMS() + readaheadMs);
           if (remaining <= 0) { break; }
           Util::sleep(std::min((uint64_t)remaining, (uint64_t)1000));
+          // A gap in the source is paced like its media: no packet arrives for as long as the gap
+          // lasts at this speed, which can outlast the buffer's inactivity timeout and its idle
+          // track removal. The tracks this input feeds are marked updated while it waits, so the
+          // buffer sees a live source; a source that died or hangs marks nothing.
+          if (Util::bootSecs() != markedSecs) {
+            markedSecs = Util::bootSecs();
+            for (const auto & fed : realTimeTrackMap) {
+              if (liveMeta.trackValid(fed.second)) { liveMeta.markUpdated(fed.second); }
+            }
+          }
         }
       }
 

@@ -2471,6 +2471,11 @@ if ffmpeg_program.found() and ffprobe_program.found()
               ffprobe_program, 'processed'],
        depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistInBuffer'], exec_tgts['MistOutEBML']],
        suite: 'Processing', timeout: 240, is_parallel: false)
+  test('A processing stream of an HLS input with a long recording gap records to its end', find_program('python3'),
+       args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
+              ffprobe_program, 'gapped'],
+       depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistInBuffer'], exec_tgts['MistOutEBML']],
+       suite: 'Processing', timeout: 300, is_parallel: false)
   if find_program('openssl', required: false).found()
     test('Encrypted VOD HLS segments without range requests decrypt from their first byte', find_program('python3'),
          args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
