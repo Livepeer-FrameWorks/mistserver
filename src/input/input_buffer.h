@@ -123,6 +123,10 @@ namespace Mist{
     std::map<std::string, uint64_t> procNextBoot;
     std::set<std::string> procHardFailed; // configs that hit unrecoverable error
     std::set<std::string> procStopped; // configs whose process the controller stopped (its session)
+    // Configs whose start already held the stream out of READY in this publisher session. Only the
+    // first start holds: a restart follows an exit, and a process that keeps exiting would hold
+    // READY, and every output waiting for it, for as long as it keeps failing.
+    std::set<std::string> procHeldReady;
     // Replacement layer from PROCESS_REPLACE, applied on top of processOverride or the stream config:
     // keyed failed config -> the process configs that take its place.
     std::map<std::string, JSON::Value> processReplacements;

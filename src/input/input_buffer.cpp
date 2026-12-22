@@ -1046,6 +1046,7 @@ namespace Mist{
           publisherSessionEnded = false;
           processOverrideResolved = false;
           procStopped.clear();
+          procHeldReady.clear();
         }
         if (!sourceUsers.count(id) && retainedSourceTracks.size()) {
           // A new publisher session: a retained track it did not resume is stale.
@@ -1667,6 +1668,7 @@ namespace Mist{
           procNextBoot.erase(processConfig);
           procHardFailed.erase(processConfig);
           procStopped.erase(processConfig);
+          procHeldReady.erase(processConfig);
           it = runningProcs.erase(it);
         } else {
           ++it;
@@ -1814,8 +1816,12 @@ namespace Mist{
           argarr.push_back(std::to_string(Util::printDebugLevel));
         }
       }
-      // Only count process as not-running if it's not inconsequential
-      if (!args.isMember("inconsequential") || !args["inconsequential"].asBool()) { allProcsRunning = false; }
+      // The first start of a process that is not inconsequential holds READY until the next check
+      // finds it running, so outputs that connect see the process run. A restart does not hold
+      // READY (see procHeldReady).
+      if ((!args.isMember("inconsequential") || !args["inconsequential"].asBool()) && procHeldReady.insert(config).second) {
+        allProcsRunning = false;
+      }
       if (processControlledRealtime) { reserveProcessOutputs(config, args); }
       // The process applies the graph's rendition decision instead of deciding again on what
       // the tracks report when it starts (see RenditionDecision).
