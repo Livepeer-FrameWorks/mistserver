@@ -475,10 +475,30 @@ namespace Mist{
           headerData(M.getID(curPart.trackID))
             .getPart(curPart.index, &curPart.bpos, &curPart.size, &curPart.time, &curPart.offset, &curPart.keyframe, 0,
                      &curPart.duration);
+          noteSampleRead(M.getID(curPart.trackID), curPart);
           curPositions.insert(curPart);
         }
       }
     } while (idx != INVALID_TRACK_ID && thisIdx != idx);
+  }
+
+  void InputMP4::noteSampleRead(size_t trackID, const MP4::PartTime & part) {
+    std::pair<SampleRead, SampleRead> & read = samplesRead[trackID];
+    if (read.first.valid && read.first.part.index == part.index) {
+      read.first.part = part;
+      return;
+    }
+    SampleRead sample;
+    sample.part = part;
+    sample.valid = true;
+    if (!part.index) {
+      sample.previousKnown = true;
+    } else if (read.first.valid && read.first.part.index + 1 == part.index) {
+      sample.previousKnown = true;
+      sample.previousTime = read.first.part.time;
+    }
+    read.second = read.first;
+    read.first = sample;
   }
 
   void InputMP4::seek(uint64_t seekTime, size_t idx){// seek to a point
@@ -537,17 +557,41 @@ namespace Mist{
 
     for (auto & currIdx : indexes) {
       addPart.trackID = currIdx;
-      MP4::TrackHeader & thisHeader = headerData(M.getID(currIdx));
+      const size_t trackID = M.getID(currIdx);
+      MP4::TrackHeader & thisHeader = headerData(trackID);
       size_t headerDataSize = thisHeader.size();
-      for (size_t i = 0; i < headerDataSize; i++) {
+      // Each page load seeks to the first sample of the page, which usually is a sample read just
+      // before (the one that ended the previous page) or lies past the last one read. Sample times
+      // never decrease, so the search for it can start at the last sample read whenever that one
+      // is not past it; only seeking back reads the sample tables from the first sample again.
+      size_t firstSample = 0;
+      if (!nextBox && samplesRead.count(trackID)) {
+        const std::pair<SampleRead, SampleRead> & read = samplesRead[trackID];
+        bool cached = false;
+        for (const SampleRead *sample : {&read.first, &read.second}) {
+          if (!sample->firstAtOrAfter(seekTime) || !partInFile(sample->part)) { continue; }
+          addPart = sample->part;
+          addPart.trackID = currIdx;
+          curPositions.insert(addPart);
+          cached = true;
+          break;
+        }
+        if (cached) { continue; }
+        if (read.first.valid && read.first.part.index < headerDataSize &&
+            (read.first.part.time < seekTime || read.first.firstAtOrAfter(seekTime))) {
+          firstSample = read.first.part.index;
+        }
+      }
+      for (size_t i = firstSample; i < headerDataSize; i++) {
         thisHeader.getPart(i, &addPart.bpos, &addPart.size, &addPart.time, &addPart.offset, &addPart.keyframe, moofPos,
                            &addPart.duration);
+        addPart.index = i;
+        if (!nextBox) { noteSampleRead(trackID, addPart); }
 
         // Skip any parts that are outside the file limits
-        if (inFile.getSize() != std::string::npos && addPart.bpos + addPart.size > inFile.getSize()) { continue; }
+        if (!partInFile(addPart)) { continue; }
 
         if (addPart.time >= seekTime) {
-          addPart.index = i;
           curPositions.insert(addPart);
           if (!nextBox) { break; }
         }

@@ -92,6 +92,10 @@ namespace MP4{
     // next variables are needed for the stsc/stco loop
     uint64_t bposIndex; ///< Current read index in stsc box
     uint64_t bposSample; ///< First sample number in current chunk entry
+    uint64_t bposChunk{0}; ///< Chunk of the sample whose byte position was looked up last
+    uint64_t bposChunkSample{0}; ///< Sample whose byte position was looked up last
+    uint64_t bposChunkOffset{0}; ///< Byte position of that sample
+    bool bposChunkKnown{false}; ///< Whether the three fields above hold
     // next variables are needed for the stts loop
     uint64_t timeIndex; ///< Index in STTS box
     uint64_t timeSample;   ///< Sample counter for STTS box

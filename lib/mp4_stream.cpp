@@ -117,6 +117,7 @@ namespace MP4{
   void TrackHeader::nextMoof(){
     timeIndex = timeSample = timeFirstSample = timeTotal = timeExtra = 0;
     bposIndex = bposSample = 0;
+    bposChunkKnown = false;
     offsetIndex = offsetSample = 0;
 
     trafMode = true;
@@ -127,6 +128,7 @@ namespace MP4{
   void TrackHeader::revertToMoov(){
     timeIndex = timeSample = timeFirstSample = timeTotal = timeExtra = 0;
     bposIndex = bposSample = 0;
+    bposChunkKnown = false;
     offsetIndex = offsetSample = 0;
     keyIndex = keySample = 0;
 
@@ -197,6 +199,7 @@ namespace MP4{
     hasOffsets = cttsBox.isType("ctts");
 
     stszBox.copyFrom(stblBox.getChild<STSZ>());
+    bposChunkKnown = false;
 
     stcoBox.copyFrom(stblBox.getChild<STCO>());
     co64Box.copyFrom(stblBox.getChild<CO64>());
@@ -537,7 +540,18 @@ namespace MP4{
         *byteOffset = (stco64 ? co64Box.getChunkOffset(chunkIndex) : stcoBox.getChunkOffset(chunkIndex));
         // Increase the offset by all samples in the chunk we already passed to arrive at our current sample
         uint64_t sampleStart = bposSample + (chunkIndex - (entry.firstChunk - 1)) * entry.samplesPerChunk;
-        for (int j = sampleStart; j < index; j++){*byteOffset += stszBox.getEntrySize(j);}
+        // A chunk can hold tens of thousands of samples (a single-track file has no other track to
+        // interleave with), so the sum continues from the sample looked up last when that one lies
+        // in the same chunk at or before this one, instead of restarting at the chunk's first.
+        if (bposChunkKnown && bposChunk == chunkIndex && bposChunkSample >= sampleStart && bposChunkSample <= index) {
+          sampleStart = bposChunkSample;
+          *byteOffset = bposChunkOffset;
+        }
+        for (uint64_t j = sampleStart; j < index; j++) { *byteOffset += stszBox.getEntrySize(j); }
+        bposChunkKnown = true;
+        bposChunk = chunkIndex;
+        bposChunkSample = index;
+        bposChunkOffset = *byteOffset;
       }
 
       // Look up byte length of packet, if requested

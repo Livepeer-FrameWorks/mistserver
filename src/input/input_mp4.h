@@ -39,6 +39,26 @@ namespace Mist{
 
     std::deque<MP4::TrackHeader> trackHeaders;
     std::set<MP4::PartTime> curPositions;
+    /// A sample of a moov-indexed track as its header returned it, with the time of the sample
+    /// before it when that one was read just before.
+    struct SampleRead {
+        MP4::PartTime part;
+        bool valid = false;
+        bool previousKnown = false; ///< Whether previousTime holds, or the sample is the first one.
+        uint64_t previousTime = 0;
+        /// Whether this sample is the first one at or after the given time.
+        bool firstAtOrAfter(uint64_t time) const {
+          return valid && part.time >= time && previousKnown && (!part.index || previousTime < time);
+        }
+    };
+    /// Per track ID, the last two samples its header returned. The header reads its sample tables
+    /// forward from the last one; going back to an earlier sample starts them over from the first.
+    std::map<size_t, std::pair<SampleRead, SampleRead>> samplesRead;
+    void noteSampleRead(size_t trackID, const MP4::PartTime & part);
+    /// Whether the whole sample lies within the source file as far as its size is known.
+    bool partInFile(const MP4::PartTime & part) {
+      return inFile.getSize() == std::string::npos || part.bpos + part.size <= inFile.getSize();
+    }
   };
 }// namespace Mist
 
