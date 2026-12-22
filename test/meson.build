@@ -2083,6 +2083,8 @@ test('RTMP enhanced audio advertises only codecs with packet writers', rtmpcodec
 rtmpreplaceaudiotest = executable('rtmpreplaceaudiotest', 'rtmp_replace_audio_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Custom audio of a push comes from HTTP servers it may reach, within limits', rtmpreplaceaudiotest, suite: 'RTMP',
      timeout: 90)
+streamnametest = executable('streamnametest', 'stream_name_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('A stream name cannot leave its folder or change a command', streamnametest, suite: 'Util')
 tsprivatereadinesstest = executable('tsprivatereadinesstest', 'ts_private_readiness_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Unknown private PIDs do not delay H264 AAC transport readiness', tsprivatereadinesstest, suite: 'TS')
 
@@ -2346,6 +2348,10 @@ if ffmpeg_program.found()
   test('The query of a trigger URL is sent unchanged and never logged', find_program('python3'),
        args: [files('trigger_url_secret_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'Triggers', timeout: 180, is_parallel: false)
+  test('A stream name adds nothing to the command of its source', find_program('python3'),
+       args: [files('stream_command_name_integration.py'), meson.project_build_root()],
+       depends: media_test_deps + [exec_tgts['MistInTS'], exec_tgts['MistOutMP4']], suite: 'Util', timeout: 90,
+       is_parallel: false)
   if exec_tgts.has_key('MistOutTSSRT')
     test('The parameters of an SRT viewer name no files', find_program('python3'),
          args: [files('srt_viewer_parameter_integration.py'), meson.project_build_root(), ffmpeg_program],

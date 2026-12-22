@@ -188,6 +188,15 @@ namespace Mist{
     
     //Do variable substitution on command
     std::string tmpCmd = opt["exec"].asStringRef();
+    if (tmpCmd.find('$') != std::string::npos &&
+        !(Util::nameFitsCommand(streamName) && Util::nameFitsCommand(opt["source"].asStringRef()))) {
+      Util::logExitReason(ER_EXEC_FAILURE, "the name of this stream cannot be part of the command of a process");
+      std::lock_guard<std::mutex> guard(xMutex);
+      conf.is_active = false;
+      co.is_active = false;
+      xCV.notify_all();
+      return;
+    }
     Util::streamVariables(tmpCmd, streamName, opt["source"].asStringRef());
 
     std::deque<std::string> args;

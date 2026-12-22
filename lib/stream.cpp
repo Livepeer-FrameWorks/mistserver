@@ -299,6 +299,16 @@ void Util::sanitizeName(std::string &streamname){
     if (postplus.find('?') != std::string::npos){
       postplus = postplus.substr(0, (postplus.find('?')));
     }
+    // This part can be a path, but no line break and no way out of the folder it is used in.
+    postplus = Triggers::payloadLine(postplus);
+    for (size_t pos = 0; pos <= postplus.size();) {
+      const size_t end = std::min(postplus.find('/', pos), postplus.size());
+      if (postplus.compare(pos, end - pos, "..") == 0) {
+        postplus.erase(pos, end - pos + 1);
+      } else {
+        pos = end + 1;
+      }
+    }
     streamname = preplus + "+" + postplus;
     return;
   }
@@ -313,6 +323,20 @@ void Util::sanitizeName(std::string &streamname){
       *i = tolower(*i);
     }
   }
+}
+
+bool Util::nameFitsCommand(const std::string & streamname) {
+  const size_t plus = streamname.find('+');
+  if (plus == std::string::npos) { return true; }
+  const std::string chosen = streamname.substr(plus + 1);
+  return chosen.find_first_of(" '\"\\$") == std::string::npos && chosen.compare(0, 1, "-");
+}
+
+/// Whether a source or target is a command with variables that this stream's name does not fit.
+static bool nameBreaksCommand(const std::string & command, const std::string & streamname) {
+  const size_t scheme = command.find("-exec:");
+  return scheme != std::string::npos && command.find('$') != std::string::npos &&
+    command.find_first_of(":/ ") == scheme + 5 && !Util::nameFitsCommand(streamname);
 }
 
 /// Initalizes the packetSorter in sync mode.
@@ -884,6 +908,11 @@ bool Util::startInput(std::string streamname, std::string filename, bool forkFir
     filename = stream_cfg["source"].asStringRef();
   }
 
+  if (!literalSource && nameBreaksCommand(filename, streamname)) {
+    FAIL_MSG("Not starting stream %s: its name cannot be part of the command of its source", streamname.c_str());
+    return false;
+  }
+
   bool hadOriginal = getenv("MIST_ORIGINAL_SOURCE");
   if (!hadOriginal){setenv("MIST_ORIGINAL_SOURCE", filename.c_str(), 1);}
   if (!literalSource) { streamVariables(filename, streamname); }
@@ -1182,6 +1211,11 @@ pid_t Util::startPush(const std::string & streamname, std::string & target, int 
   }
   if (!target.size()){
     INFO_MSG("Aborting push of stream %s - target is empty", streamname.c_str());
+    return 0;
+  }
+
+  if (nameBreaksCommand(target, streamname)) {
+    FAIL_MSG("Aborting push of stream %s: its name cannot be part of the command of its target", streamname.c_str());
     return 0;
   }
 

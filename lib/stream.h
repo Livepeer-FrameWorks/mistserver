@@ -37,6 +37,9 @@ namespace Util{
   /// The alphanumeric token in the regular file at path, or an empty string if there is none.
   std::string readTokenFile(const std::string & path);
   void sanitizeName(std::string &streamname);
+  /// Whether a command with variables stays the configured one for this stream: whoever opens a
+  /// stream chooses the part of its name after the +, which must be at most one plain argument.
+  bool nameFitsCommand(const std::string & streamname);
   bool streamAlive(std::string &streamname);
   bool streamPullAlive(const std::string & streamname);
   void replaceDrainedProcessingBuffer(const std::string & streamname);
