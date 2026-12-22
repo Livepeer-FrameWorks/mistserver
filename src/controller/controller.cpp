@@ -879,14 +879,13 @@ int main_loop(int argc, char **argv){
     Controller::E.addSocket(uSock.getSock(), [&](void *) {
       while (uSock.Receive()) {
         JSON::Value Request(PARSEJSON, uSock.data, uSock.data.size());
-        if (Request.isMember("certbot_token") || Request.isMember("process_token")) {
+        if (Util::printDebugLevel >= DLVL_MEDIUM) {
+          // Whatever is sent can hold secrets: tokens, passwords, and addresses in a configuration.
           JSON::Value shown = Request;
-          for (const char *name : {"certbot_token", "process_token"}) {
+          for (const char *name : {"certbot_token", "process_token", "authorize", "config", "config_restore"}) {
             if (shown.isMember(name)) { shown[name] = "(hidden)"; }
           }
           MEDIUM_MSG("UDP API: %s", shown.toString().c_str());
-        } else {
-          MEDIUM_MSG("UDP API: %.*s", (int)uSock.data.size(), (const char *)uSock.data);
         }
         Request["minimal"] = true;
         JSON::Value Response;

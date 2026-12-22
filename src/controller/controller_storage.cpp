@@ -4,6 +4,7 @@
 #include "controller_capabilities.h"
 #include "controller_push.h"
 #include "controller_streams.h"
+#include "trigger_config_policy.h"
 
 #include <mist/auth.h>
 #include <mist/comms.h>
@@ -432,7 +433,9 @@ namespace Controller{
             if (tmp[cs.key()] != lastConfigWriteAttempt[cs.key()]){
               ERROR_MSG("Error writing config.%s to %s", cs.key().c_str(), cs->asStringRef().c_str());
               std::cout << "**config." << cs.key() <<"**" << std::endl;
-              std::cout << tmp[cs.key()].toString() << std::endl;
+              JSON::Value shown = tmp[cs.key()];
+              if (cs.key() == "config") { hideTriggerQueries(shown); }
+              std::cout << shown.toString() << std::endl;
               std::cout << "**End config." << cs.key() << "**" << std::endl;
             }
           }else{
@@ -454,7 +457,9 @@ namespace Controller{
         if (tmp != lastConfigWriteAttempt){
           ERROR_MSG("Error writing config to %s", Controller::conf.getString("configFile").c_str());
           std::cout << "**Config**" << std::endl;
-          std::cout << mainConfig.toString() << std::endl;
+          JSON::Value shown = mainConfig;
+          if (shown.isMember("config")) { hideTriggerQueries(shown["config"]); }
+          std::cout << shown.toString() << std::endl;
           std::cout << "**End config**" << std::endl;
         }
       }else{

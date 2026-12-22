@@ -25,4 +25,20 @@ namespace Controller {
     }
     return true;
   }
+
+  /// Hides the query of every trigger handler in a configuration that is shown instead of stored,
+  /// because it can hold the secret by which a handler knows this server.
+  inline void hideTriggerQueries(JSON::Value & config) {
+    if (!config.isMember("triggers")) { return; }
+    jsonForEach (config["triggers"], triggerIt) {
+      jsonForEach (*triggerIt, handlerIt) {
+        JSON::Value & handler = handlerIt->isArray() ? (*handlerIt)[0u] : (*handlerIt)["handler"];
+        const std::string url = handler.asString();
+        const size_t query = url.find('?');
+        if (url.find("://") != std::string::npos && query != std::string::npos) {
+          handler = url.substr(0, query) + "?(hidden)";
+        }
+      }
+    }
+  }
 } // namespace Controller

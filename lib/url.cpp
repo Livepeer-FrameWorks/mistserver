@@ -329,12 +329,12 @@ std::string HTTP::URL::getLinkFrom(const HTTP::URL & fromUrl) const{
 HTTP::URL HTTP::URL::link(const std::string &l) const{
   // Full link
   if (l.find("://") < l.find('/') && l.find('/') != std::string::npos) {
-    DONTEVEN_MSG("Full link: %s", l.c_str());
+    DONTEVEN_MSG("Full link");
     return URL(l);
   }
   // Absolute link
   if (l[0] == '/'){
-    DONTEVEN_MSG("Absolute link: %s", l.c_str());
+    DONTEVEN_MSG("Absolute link");
     if (l.size() > 1 && l[1] == '/'){
       // Same-protocol full link
       return URL(protocol + ":" + l);
@@ -353,7 +353,7 @@ HTTP::URL HTTP::URL::link(const std::string &l) const{
   }
   // Relative link
   std::string base = getBase();
-  DONTEVEN_MSG("Relative link: %s+%s", base.c_str(), l.c_str());
+  DONTEVEN_MSG("Relative link");
   return URL(base + l);
 }
 

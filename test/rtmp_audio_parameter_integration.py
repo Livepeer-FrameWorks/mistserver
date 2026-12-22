@@ -91,30 +91,40 @@ def amf(value):
     return b'\0' + struct.pack('>d', value)
 
 
-def publish_then_play(port, published, params, played):
-    """Publishes a stream with these parameters and plays another on one connection. Returns whether it plays."""
-    with socket.create_connection(('127.0.0.1', port), 10) as s:
-        s.settimeout(10)
-
-        def command(*values):
-            body = b''.join(amf(v) for v in values)
-            chunks = b'\xc3'.join(body[i:i + 128] for i in range(0, len(body), 128))
-            s.sendall(b'\x03\0\0\0' + struct.pack('>I', len(body))[1:] + b'\x14' + struct.pack('<I', 1) + chunks)
-        s.sendall(b'\x03' + b'\0' * 1536)
+class RTMP:
+    """One connection of an RTMP client."""
+    def __init__(self, port, app='play'):
+        self.sock = socket.create_connection(('127.0.0.1', port), 10)
+        self.sock.sendall(b'\x03' + b'\0' * 1536)
         reply = b''
         while len(reply) < 3073:
-            reply += s.recv(4096)
-        s.sendall(reply[1:1537])
-        command('connect', 1.0, {'app': 'play', 'tcUrl': 'rtmp://127.0.0.1:%d/play' % port})
-        command('createStream', 2.0, None)
-        command('publish', 3.0, None, published + '?' + params, 'live')
-        time.sleep(1)
-        command('play', 4.0, None, played)
-        received, end = b'', time.monotonic() + 6
-        s.settimeout(1)
+            data = self.sock.recv(4096)
+            assert data, 'the RTMP handshake ended early'
+            reply += data
+        self.sock.sendall(reply[1:1537])
+        self.command('connect', 1.0, {'app': app, 'tcUrl': 'rtmp://127.0.0.1:%d/%s' % (port, app)})
+        self.command('createStream', 2.0, None)
+
+    def command(self, *values):
+        body = b''.join(amf(v) for v in values)
+        chunks = b'\xc3'.join(body[i:i + 128] for i in range(0, len(body), 128))
+        self.sock.sendall(b'\x03\0\0\0' + struct.pack('>I', len(body))[1:] + b'\x14' + struct.pack('<I', 1) + chunks)
+
+    def publish(self, name):
+        self.command('publish', 3.0, None, name, 'live')
+        return self
+
+    def play(self, name):
+        self.command('play', 4.0, None, name)
+        return self
+
+    def receive(self, seconds):
+        """What the server sends until it stops or the time is over."""
+        received, end = b'', time.monotonic() + seconds
+        self.sock.settimeout(1)
         while time.monotonic() < end:
             try:
-                data = s.recv(65536)
+                data = self.sock.recv(65536)
             except TimeoutError:
                 continue
             except OSError:
@@ -122,7 +132,15 @@ def publish_then_play(port, published, params, played):
             if not data:
                 break
             received += data
-        return b'NetStream.Play.Start' in received
+        self.sock.close()
+        return received
+
+
+def publish_then_play(port, published, params, played):
+    """Publishes a stream with these parameters and plays another on one connection. Returns whether it plays."""
+    client = RTMP(port).publish(published + '?' + params)
+    time.sleep(1)
+    return b'NetStream.Play.Start' in client.play(played).receive(6)
 
 
 def main():

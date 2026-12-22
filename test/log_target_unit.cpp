@@ -15,6 +15,10 @@ int main() {
     {"mkv-exec:send --key secretkey", "mkv-exec:<command>"},
     {"/recordings/stream.mkv?token=secret", "/recordings/stream.mkv"},
     {"file:///recordings/stream.mkv?token=secret", "file:///recordings/stream.mkv"},
+    {"http://localhost:18007/triggers?k=secret", "http://localhost:18007"},
+    {"http://localhost:18007?k=secret", "http://localhost:18007"},
+    {"http://localhost?k=secret:1@x/y", "http://localhost"},
+    {"/usr/local/bin/handler", "/usr/local/bin/handler"},
     {"", ""},
   };
   int failed = 0;
