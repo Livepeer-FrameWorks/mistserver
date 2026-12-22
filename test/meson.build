@@ -363,6 +363,17 @@ if ffmpeg_program.found() and ffprobe_program.found()
                    exec_tgts.get('MistUtilNuke')],
          suite: 'TS', timeout: 180, is_parallel: false)
   endforeach
+  foreach video_timing : ['late', 'header-first', 'early-end', 'vod-gaps']
+    test('A TS recording and its Matroska remux keep all media with ' + video_timing + ' video',
+         find_program('python3'),
+         args: [files('dvr_late_video_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program,
+                video_timing],
+         depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInBuffer'), exec_tgts.get('MistInFLV'),
+                   exec_tgts.get('MistInHLS'), exec_tgts.get('MistOutRTMP'), exec_tgts.get('MistOutHTTP'),
+                   exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistOutEBML'), exec_tgts.get('MistSession'),
+                   exec_tgts.get('MistUtilNuke')],
+         suite: 'TS', timeout: 240, is_parallel: false)
+  endforeach
   ebmlseekintegrationtest = find_program('ebml_seek_integration.sh')
   test('EBML audio ahead of video loads from its first packet', ebmlseekintegrationtest,
        args: [ffmpeg_program, inputebmlseektest], suite: 'EBML', timeout: 60)
