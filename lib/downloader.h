@@ -29,6 +29,8 @@ namespace HTTP{
   /// addresses, and the addresses of this host's own interfaces, are never allowed. Rules that
   /// are not a stream's configuration (its page is missing) only allow public addresses.
   void restrictPushTargets(const JSON::Value & rules);
+  /// Whether those rules limit the destinations of this process at all.
+  bool pushTargetsRestricted();
   /// Whether a push of this process may connect or send to the address.
   bool pushMayConnect(const sockaddr *addr);
 

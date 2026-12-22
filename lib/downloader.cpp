@@ -249,6 +249,10 @@ namespace HTTP{
     return Socket::isPublicAddress(addr);
   }
 
+  bool pushTargetsRestricted() {
+    return pushRestricted;
+  }
+
   bool pushMayConnect(const sockaddr *addr) {
     if (!pushRestricted) { return true; }
     if (pushRefusesAll) { return false; }

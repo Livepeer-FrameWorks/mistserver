@@ -37,13 +37,15 @@ namespace Mist{
 
   void CMAFPushTrack::connect(std::string debugParam){
     D.setHeader("Transfer-Encoding", "chunked");
+    D.destinationCheck = HTTP::pushMayConnect;
     D.prepareRequest(url, "POST", D.getSocket());
 
     HTTP::Parser &http = D.getHTTP();
     http.sendingChunks = true;
     http.SendRequest(D.getSocket());
 
-    if (debugParam.length()){
+    // The debug files are for whoever runs this server, not for whoever may only choose a public target.
+    if (debugParam.length() && !HTTP::pushTargetsRestricted()) {
       if (debugParam[debugParam.length() - 1] != '/'){debugParam += '/';}
       debug = true;
       std::string filename = url.getUrl();

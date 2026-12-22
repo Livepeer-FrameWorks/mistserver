@@ -2351,13 +2351,13 @@ if ffmpeg_program.found()
          args: [files('srt_viewer_parameter_integration.py'), meson.project_build_root(), ffmpeg_program],
          depends: media_test_deps + [exec_tgts['MistOutTSSRT']], suite: 'SRT', timeout: 180, is_parallel: false)
   endif
-  push_address_deps = [exec_tgts['MistOutRTMP']]
+  push_address_deps = [exec_tgts['MistOutRTMP'], exec_tgts['MistOutCMAF']]
   if exec_tgts.has_key('MistOutTSSRT')
     push_address_deps += exec_tgts['MistOutTSSRT']
   endif
   test('A push with public_push_targets does not reach this host', find_program('python3'),
        args: [files('push_target_address_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + push_address_deps, suite: 'Processing', timeout: 240, is_parallel: false)
+       depends: media_test_deps + push_address_deps, suite: 'Processing', timeout: 300, is_parallel: false)
   test('A source cannot lead its input to local services or files', find_program('python3'),
        args: [files('input_source_address_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: false)

@@ -72,7 +72,7 @@ def contacted(f, stream, scheme, host, listen_hosts, seconds):
     kind = socket.SOCK_DGRAM if scheme == 'srt' else socket.SOCK_STREAM
     socks = listeners(kind, listen_hosts, port)
     shown = '[%s]' % host if ':' in host else host
-    target = '%s://%s:%d/live/key' % (scheme, shown, port) if scheme == 'rtmp' else 'srt://%s:%d?streamid=key' % (shown, port)
+    target = '%s://%s:%d/live/key' % (scheme, shown, port) if scheme != 'srt' else 'srt://%s:%d?streamid=key' % (shown, port)
     api(f, {'push_start': {'stream': stream, 'target': target}})
     reached = False
     deadline = time.monotonic() + seconds
@@ -120,9 +120,10 @@ def main():
             except OSError:
                 return False
         until(account, 30, 'the controller API did not start')
-        cases = [('rtmp', 'localhost', ['127.0.0.1', '::1']), ('srt', 'localhost', ['127.0.0.1', '::1'])]
+        cases = [('rtmp', 'localhost', ['127.0.0.1', '::1']), ('srt', 'localhost', ['127.0.0.1', '::1']),
+                 ('cmaf', 'localhost', ['127.0.0.1', '::1'])]
         if own:
-            cases += [('rtmp', own, [own]), ('srt', own, [own])]
+            cases += [('rtmp', own, [own]), ('srt', own, [own]), ('cmaf', own, [own])]
         else:
             print('SKIP this host has no non-loopback address for the own-address cases', flush=True)
         failures = []
