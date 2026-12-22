@@ -4,6 +4,10 @@
 # it. Every page a reader loads has to carry the times the header gave its packets, whichever
 # segment the page starts in: a reader that starts in the last segment, and one that reads the
 # whole stream page by page, both get every frame of what they asked for.
+#
+# A playlist without program date times whose timestamps simply continue needs no offset for any
+# segment, so its header lists none. It plays from the input that wrote the header and from one
+# that reads it back.
 set -eu
 
 if [ "$#" -ne 7 ]; then
@@ -40,7 +44,7 @@ ipc_root="$work/ipc"
 mkdir -p "$ipc_root"
 controller_pid=
 # Each reader gets a stream, and so an input, of its own.
-streams="hlsdiscready hlsdisclate hlsdiscwhole"
+streams="hlsdiscready hlsdisclate hlsdiscwhole hlscontfirst hlscontread"
 
 cleanup() {
   status=$?
@@ -81,6 +85,10 @@ while [ "$i" -lt "$segments" ]; do
   i=$((i + 1))
 done
 printf '#EXT-X-ENDLIST\n' >>"$playlist"
+continuous="$work/continuous.m3u8"
+"$ffmpeg" -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=64x36:rate=$fps:duration=20" \
+  -c:v libx264 -pix_fmt yuv420p -preset ultrafast -g "$fps" -an -f hls -hls_time 10 -hls_playlist_type vod \
+  -hls_segment_filename "$work/cont%d.ts" "$continuous"
 python3 -c 'import os, sys, time
 for path in sys.argv[1:]:
     os.utime(path, (time.time() - 3600, time.time() - 3600))' "$work"/*.ts "$playlist"
@@ -88,7 +96,11 @@ for path in sys.argv[1:]:
 port=$(python3 "$(dirname "$0")/test_ports.py" 1 $$)
 stream_config=
 for stream in $streams; do
-  stream_config="$stream_config${stream_config:+,}\"$stream\":{\"name\":\"$stream\",\"source\":\"$playlist\"}"
+  case "$stream" in
+    hlscont*) source="$continuous" ;;
+    *) source="$playlist" ;;
+  esac
+  stream_config="$stream_config${stream_config:+,}\"$stream\":{\"name\":\"$stream\",\"source\":\"$source\"}"
 done
 printf '%s\n' "{\"config\":{\"controller\":{\"interface\":\"127.0.0.1\",\"port\":$port,\"username\":null},\"debug\":4,\"protocols\":[],\"sessionInputMode\":15,\"sessionOutputMode\":15,\"sessionStreamInfoMode\":1,\"sessionUnspecifiedMode\":0,\"sessionViewerMode\":14,\"tknMode\":15},\"streams\":{$stream_config}}" \
   >"$work/config.json"
@@ -132,12 +144,23 @@ read_range() {
 video_frames() {
   "$ffprobe" -v error -select_streams v:0 -show_entries packet=pts -of csv=p=0 "$work/$1" 2>/dev/null |
     python3 -c 'import sys
-times = sorted(int(line.split(",")[0]) for line in sys.stdin if line.strip() and line.split(",")[0].isdigit())
+fields = (line.strip().split(",")[0] for line in sys.stdin)
+times = sorted(int(field) for field in fields if field.isdigit())
 print(len(times), round((times[-1] - times[0]) / 90) if times else 0)'
 }
 
 # The first read writes the header.
 read_range hlsdiscready ready.ts 0 1
+
+# The continuous playlist plays from the input that indexed it and from one that reads its header.
+for stream in hlscontfirst hlscontread; do
+  read_range "$stream" "$stream.ts" 12000 5
+  set -- $(video_frames "$stream.ts")
+  if [ "$1" -lt $((5 * fps - fps)) ]; then
+    echo "a read of 5 s of the continuous playlist through $stream got $1 video frames" >&2
+    exit 1
+  fi
+done
 
 # A reader that starts in the last segment loads its first page there.
 start=$(((2 * seconds + 5) * 1000))

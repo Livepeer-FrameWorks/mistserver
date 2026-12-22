@@ -1107,10 +1107,11 @@ JSON::Value &JSON::Value::operator[](uint32_t i){
   return *arrVal[i];
 }
 
-/// Retrieves the JSON::Value at this position in the object.
-/// Fails horribly if that values does not exist.
+/// Retrieves the JSON::Value at this position in the object, or a null value if it does not exist.
 const JSON::Value &JSON::Value::operator[](const std::string &i) const{
-  return *objVal.find(i)->second;
+  std::map<std::string, JSON::Value *>::const_iterator found = objVal.find(i);
+  if (found == objVal.end()) { return nullObj; }
+  return *found->second;
 }
 
 /// Retrieves the JSON::Value at this position in the object.
