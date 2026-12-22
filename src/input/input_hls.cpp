@@ -656,10 +656,35 @@ namespace Mist{
       config->is_active = false;
       return;
     }
-    // The reloaded entries do not know which segments the header has no media for. Playback
-    // skips those, so what it reads matches the header's keys and parts.
-    if (!M.inputLocalVars.isMember("skippedSegments")) { return; }
+    // The reloaded entries do not know which segments the header has no media for, nor where it
+    // placed them. Playback skips those and places the others alike, so what it reads matches
+    // the header's keys and parts.
     std::lock_guard<std::mutex> guard(entryMutex);
+    if (!M.inputLocalVars["zUTC"].asInt() && M.inputLocalVars.isMember("segmentsPlaced")) {
+      for (auto & playlist : listEntries) {
+        const std::string playlistKey = JSON::Value(playlist.first).asString();
+        const JSON::Value & placements = M.inputLocalVars["segmentOffsets"][playlistKey];
+        // Only the segments the header indexed are placed; later ones are read as they come.
+        const uint64_t indexed = M.inputLocalVars["parsedSegments"][playlistKey].asInt();
+        for (playListEntries & entry : playlist.second) {
+          if (entry.bytePos > indexed) { continue; }
+          entry.placed = true;
+          entry.timeOffset = entry.remapOffset = 0;
+          entry.remapPacket = 0;
+          const std::string key = JSON::Value(entry.bytePos).asString();
+          if (!placements.isMember(key)) { continue; }
+          const JSON::Value & placement = placements[key];
+          entry.placed = placement.isArray() && placement.size();
+          if (!entry.placed) { continue; }
+          entry.timeOffset = placement[0u].asInt();
+          if (placement.size() >= 3) {
+            entry.remapPacket = placement[1u].asInt();
+            entry.remapOffset = placement[2u].asInt();
+          }
+        }
+      }
+    }
+    if (!M.inputLocalVars.isMember("skippedSegments")) { return; }
     jsonForEachConst (M.inputLocalVars["skippedSegments"], i) {
       std::deque<playListEntries> & entries = listEntries[JSON::Value(i.key()).asInt()];
       jsonForEachConst (*i, j) {
@@ -690,6 +715,13 @@ namespace Mist{
     }
     if (!M.inputLocalVars.isMember("pidMappingR")){
       INFO_MSG("Header needs update as it contains no packet id mappings, regenerating");
+      return false;
+    }
+    // Segments without program date times are placed by the times of the segments before them,
+    // which a reader that starts after a timestamp discontinuity has not read.
+    const bool placedByHeader = !M.inputLocalVars["zUTC"].asInt();
+    if (placedByHeader && !M.inputLocalVars.isMember("segmentsPlaced")) {
+      INFO_MSG("Header needs update as it does not record where its segments are placed, regenerating");
       return false;
     }
     // Recover playlist entries
@@ -816,6 +848,9 @@ namespace Mist{
         }
         allowRemap = true;
         bool segmentHasPackets = false;
+        uint64_t segmentPackets = 0;
+        entryIt->placed = !zUTC;
+        entryIt->remapPacket = 0;
         DTSC::Packet headerPack;
         while (config->is_active && readNext(segDowner, headerPack, entryIt->bytePos)){
           if (!config->is_active){return false;}
@@ -825,6 +860,7 @@ namespace Mist{
           size_t tmpTrackId = headerPack.getTrackId();
           uint64_t packetId = getPacketID(pListIt->first, tmpTrackId);
           uint64_t packetTime = getPacketTime(headerPack.getTime(), tmpTrackId, pListIt->first, entryIt->mUTC);
+          if (entryIt->placed) { notePlacement(*entryIt, segmentPackets++, headerPack.getTime(), packetTime); }
           size_t idx = M.trackIDToIndex(packetId, ownPid);
           if (idx == INVALID_TRACK_ID || !M.getCodec(idx).size()){
             segDowner.initializeMetadata(meta, tmpTrackId, packetId);
@@ -870,6 +906,8 @@ namespace Mist{
   void InputHLS::injectLocalVars(){
     meta.inputLocalVars.null();
     meta.inputLocalVars["version"] = HLS_INDEX_VERSION;
+    // Without program date times, playback places segments by the offsets listed here.
+    if (!zUTC) { meta.inputLocalVars["segmentsPlaced"] = true; }
 
     // Write playlist entry info
     JSON::Value allEntries;
@@ -880,6 +918,20 @@ namespace Mist{
       for (std::deque<playListEntries>::iterator entryIt = pListIt->second.begin();
          entryIt != pListIt->second.end(); entryIt++){
         if (entryIt->skipped) { skippedSegments[JSON::Value(pListIt->first).asString()].append(entryIt->bytePos); }
+        // Lists the segments placed with an offset other than zero, and those not placed at all.
+        if (!zUTC && !entryIt->skipped && (!entryIt->placed || entryIt->timeOffset || entryIt->remapPacket)) {
+          JSON::Value placement = false;
+          if (entryIt->placed) {
+            placement.null();
+            placement.append(entryIt->timeOffset);
+            if (entryIt->remapPacket) {
+              placement.append(entryIt->remapPacket);
+              placement.append(entryIt->remapOffset);
+            }
+          }
+          meta.inputLocalVars["segmentOffsets"][JSON::Value(pListIt->first).asString()][JSON::Value(entryIt->bytePos).asString()] =
+            placement;
+        }
         JSON::Value thisEntries;
         thisEntries.append(entryIt->relative_filename);
         thisEntries.append(entryIt->bytePos);
@@ -1104,7 +1156,10 @@ namespace Mist{
       if (readNext(segDowner, thisPacket, segIdx)){
         if (!thisPacket){continue;}
         tid = getOriginalTrackId(currentPlaylist, thisPacket.getTrackId());
-        uint64_t packetTime = getPacketTime(thisPacket.getTime(), tid, currentPlaylist, currentEntry.mUTC);
+        uint64_t packetTime = 0;
+        if (!placedTime(thisPacket.getTime(), packetTime)) {
+          packetTime = getPacketTime(thisPacket.getTime(), tid, currentPlaylist, currentEntry.mUTC);
+        }
         // Is it one we want?
         if (idx == INVALID_TRACK_ID || getMappedTrackId(M.getID(idx)) == thisPacket.getTrackId()){
           INSANE_MSG("Packet %" PRIu32 "@%" PRIu64 "ms -> %" PRIu64 "ms", tid, thisPacket.getTime(), packetTime);
@@ -1206,6 +1261,7 @@ namespace Mist{
       }
       playListEntries & e = curPlaylist.at(currentIndex);
       allowRemap = true;
+      startPlacement(e);
       // A segment the header has no media for is not read; getNext moves on to the next one.
       if (e.skipped) {
         segDowner.close();
@@ -1266,16 +1322,18 @@ namespace Mist{
         VERYHIGH_MSG("Adjusting timestamp %" PRIu64 " -> %" PRIu64 " (offset is %" PRId64 ")", newTime, newTime + plsTimeOffset[currentPlaylist], plsTimeOffset[currentPlaylist]);
         newTime += plsTimeOffset[currentPlaylist];
       }
-      if (plsLastTime.count(currentPlaylist)){
-        if (plsInterval.count(currentPlaylist)){
-          if (allowRemap &&
-              (newTime < plsLastTime[currentPlaylist] ||
-               newTime > plsLastTime[currentPlaylist] + (plsInterval[currentPlaylist] + 5) * 60)) {
+      // Each track of a playlist keeps its own last time and packet interval: the tracks of a
+      // segment interleave, so the times of the playlist as a whole go back and forth.
+      const std::pair<uint64_t, uint64_t> track(currentPlaylist, tid);
+      if (plsLastTime.count(track)) {
+        const uint64_t lastTime = plsLastTime[track];
+        if (plsInterval.count(track)) {
+          const uint64_t interval = plsInterval[track];
+          if (allowRemap && (newTime < lastTime || newTime > lastTime + (interval + 5) * 60)) {
             allowRemap = false;
             // time difference too great, change offset to correct for it
             int64_t prevOffset = plsTimeOffset[currentPlaylist];
-            plsTimeOffset[currentPlaylist] +=
-                (int64_t)(plsLastTime[currentPlaylist] + plsInterval[currentPlaylist]) - (int64_t)newTime;
+            plsTimeOffset[currentPlaylist] += (int64_t)(lastTime + interval) - (int64_t)newTime;
             newTime = packetTime + plsTimeOffset[currentPlaylist];
             MEDIUM_MSG("[Guess; New offset: %" PRId64 " -> %" PRId64 "] Packet %" PRIu64 "@%" PRIu64
                       "ms -> %" PRIu64 "ms",
@@ -1283,14 +1341,12 @@ namespace Mist{
           }
         }
         // check if time increased, and no increase yet or is less than current, set new interval
-        if (newTime > plsLastTime[currentPlaylist] &&
-            (!plsInterval.count(currentPlaylist) ||
-              newTime - plsLastTime[currentPlaylist] < plsInterval[currentPlaylist])){
-          plsInterval[currentPlaylist] = newTime - plsLastTime[currentPlaylist];
+        if (newTime > lastTime && (!plsInterval.count(track) || newTime - lastTime < plsInterval[track])) {
+          plsInterval[track] = newTime - lastTime;
         }
       }
       // store last time for interval/offset calculations
-      plsLastTime[tid] = newTime;
+      plsLastTime[track] = newTime;
     }
     return newTime;
   }
@@ -1593,6 +1649,7 @@ namespace Mist{
         continue;
       }
       allowRemap = true;
+      startPlacement(ntry);
       return true;
     }
     return false;

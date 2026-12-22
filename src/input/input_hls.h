@@ -27,6 +27,13 @@ namespace Mist{
     float duration; ///< Duration of entry in seconds
     uint64_t timestamp; ///< zUTC-based timestamp for this entry
     bool skipped; ///< The header indexed no media for this segment: playback leaves a gap here
+    /// Without EXT-X-PROGRAM-DATE-TIME, the header places a segment by the times of the segments
+    /// before it: the offset it added to the segment's packet times, from packet remapPacket on
+    /// remapOffset instead. Playback adds the same, wherever it starts reading.
+    int64_t timeOffset{0};
+    uint64_t remapPacket{0};
+    int64_t remapOffset{0};
+    bool placed{false}; ///< Whether the three fields above hold
     uint64_t wait;
     char ivec[16];
     char keyAES[16];
@@ -126,8 +133,42 @@ namespace Mist{
     std::map<uint64_t, uint64_t> pidMapping;
     std::map<uint64_t, uint64_t> pidMappingR;
     std::map<int, int64_t> plsTimeOffset;
-    std::map<int, uint64_t> plsLastTime;
-    std::map<int, uint64_t> plsInterval;
+    /// Per playlist and track: the last packet time, and the smallest step between two packets.
+    std::map<std::pair<uint64_t, uint64_t>, uint64_t> plsLastTime;
+    std::map<std::pair<uint64_t, uint64_t>, uint64_t> plsInterval;
+    /// The placement of the segment playback reads, copied from its entry, and how many packets
+    /// of it were read so far.
+    playListEntries placement;
+    uint64_t placementPackets{0};
+    void startPlacement(const playListEntries & entry) {
+      placement = entry;
+      placementPackets = 0;
+    }
+    /// Records the offset the header added to packet number packet of a segment. A segment whose
+    /// offset changes more than once is left unplaced: playback then works its times out itself.
+    static void notePlacement(playListEntries & entry, uint64_t packet, uint64_t rawTime, uint64_t placedTime) {
+      const int64_t offset = (int64_t)placedTime - (int64_t)rawTime;
+      if (!packet) {
+        entry.timeOffset = offset;
+        return;
+      }
+      if (offset == (entry.remapPacket ? entry.remapOffset : entry.timeOffset)) { return; }
+      if (entry.remapPacket) {
+        entry.placed = false;
+        return;
+      }
+      entry.remapPacket = packet;
+      entry.remapOffset = offset;
+    }
+    /// The time the header gave a packet of the segment playback reads, if it placed the segment.
+    bool placedTime(uint64_t rawTime, uint64_t & time) {
+      if (!placement.placed) { return false; }
+      const uint64_t packet = placementPackets++;
+      const int64_t offset =
+        placement.remapPacket && packet >= placement.remapPacket ? placement.remapOffset : placement.timeOffset;
+      time = (int64_t)rawTime + offset < 0 ? 0 : rawTime + offset;
+      return true;
+    }
 
     size_t currentIndex;
     std::string currentFile;

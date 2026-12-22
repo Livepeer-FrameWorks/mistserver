@@ -371,6 +371,11 @@ if ffmpeg_program.found() and ffprobe_program.found()
          args: [ffmpeg_program, exec_tgts.get('MistController'), exec_tgts.get('MistInMP4'),
                 exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistUtilNuke'), timeout_program],
          suite: 'MP4', timeout: 900, is_parallel: false)
+    test('VOD HLS pages carry the header times of segments after a timestamp discontinuity',
+         find_program('hls_vod_discontinuity_integration.sh'),
+         args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'), exec_tgts.get('MistInHLS'),
+                exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistUtilNuke'), timeout_program],
+         suite: 'HLS', timeout: 600, is_parallel: false)
     recordingtrackreplacedtest = find_program('recording_track_replaced_integration.sh')
     test('A recording continues across a reconnect that resumes its tracks', recordingtrackreplacedtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
