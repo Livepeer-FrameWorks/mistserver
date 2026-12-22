@@ -1,11 +1,12 @@
 #include "output_rtmp.h"
 
 #include "rtmp_codec_policy.h"
+#include "rtmp_replace_audio.h"
 
-#include <mist/downloader.h>
 #include <mist/auth.h>
 #include <mist/bitfields.h>
 #include <mist/defines.h>
+#include <mist/downloader.h>
 #include <mist/encode.h>
 #include <mist/http_parser.h>
 #include <mist/stream.h>
@@ -103,6 +104,7 @@ namespace Mist {
     hasSilence = false;
     lastAudioInserted = 0;
     hasCustomAudio = false;
+    customAudioRead = false;
     customAudioIterator = 0;
     currentFrameTimestamp = 0;
     lastAck = Util::bootSecs();
@@ -1271,16 +1273,6 @@ namespace Mist {
   void OutRTMP::sendHeader(){
     FLV::Tag tag;
     std::set<size_t> selectedTracks, vidTracks, audTracks;
-    // Will contain the full audio=<> parameter in it, which should be CSV's of
-    // {path, url, filename, silent, silence}1..*
-    std::string audioParameterBuffer;
-    // Current parameter we're parsing
-    std::string audioParameter;
-    // Indicates position where the previous parameter ended
-    int prevPos = 0;
-    // Used to read a custom AAC file 
-    HTTP::URIReader inAAC;
-
     for (const auto & it : userSelect) {
       selectedTracks.insert(it.first);
       const std::string & type = M.getType(it.first);
@@ -1394,41 +1386,30 @@ namespace Mist {
         myConn.SendNow(RTMPStream::SendMedia(tag));
       }
     }
-    // Insert silent init data if audio set to silent or loop a custom AAC file
-    audioParameterBuffer = targetParams["replace_audio"];
-    HIGH_MSG("audioParameterBuffer: %s", audioParameterBuffer.c_str());
-    // Read until we find a , or end of audioParameterBuffer
-    for (std::string::size_type i = 0; i < audioParameterBuffer.size(); i++){
-      if ( (audioParameterBuffer[i] == ',') || i + 1 == (audioParameterBuffer.size()) ){
-        // If end of buffer reached, take entire string
-        if (i + 1 == audioParameterBuffer.size()){i++;}
-        // Get audio parameter
-        audioParameter = audioParameterBuffer.substr(prevPos, i - prevPos);
-        HIGH_MSG("Parsing audio parameter %s", audioParameter.c_str());
-        // Inc i to skip the ,
-        i++; 
-        prevPos = i;
-        
-        if (audioParameter == "silence" || audioParameter == "silent"){
-          hasSilence = true;
-          INFO_MSG("Filling audio track with silence");
+    // Silence can be asked for by a viewer as well as by a push. Custom audio is read from a source,
+    // which only the target of a push may name, and once: the header is sent again on every change
+    // of the track selection.
+    if (isRecording() && !customAudioRead) {
+      customAudioRead = true;
+      const std::string sources = targetParams["replace_audio"];
+      for (size_t start = 0; start < sources.size() && !customAudio.size();) {
+        const size_t end = std::min(sources.find(',', start), sources.size());
+        const std::string source = sources.substr(start, end - start);
+        start = end + 1;
+        if (selectsSilence(source)) {
+          targetParams["audio"] = source;
           break;
         }
-        // Else parse AAC track(s) until we find one which works for us
-        else{
-          inAAC.open(audioParameter);
-          if (inAAC && !inAAC.isEOF()){
-            inAAC.readAll(customAudio);
-            // Copy to buffer since inAAC will be closed soon...
-            hasCustomAudio = customAudio.size();
-            customAudioIterator = 0;
-            break;
-          } else {
-            INFO_MSG("Could not parse audio parameter %s. Skipping...", audioParameter.c_str());
-          }
-        }
+        HTTP::URIReader inAAC;
+        if (inAAC.open(source)) { inAAC.readAll(customAudio); }
+        keepWholeADTSFrames(customAudio);
+        if (!customAudio.size()) { WARN_MSG("No AAC audio in a source for custom audio; skipping it"); }
       }
+      hasCustomAudio = customAudio.size();
+      customAudioIterator = 0;
     }
+    hasSilence = selectsSilence(targetParams["audio"]);
+    if (hasSilence) { INFO_MSG("Filling audio track with silence"); }
     if (hasSilence && tag.DTSCAudioInit("AAC", 44100, 32, 2, std::string("\022\020V\345\000", 5))){
       // InitData contains AudioSpecificConfig:
       //                   \022       \020       V        \345     \000
@@ -1914,8 +1895,9 @@ namespace Mist {
         std::map<std::string, std::string> incomingParams;
         HTTP::parseVars(tmpVars, incomingParams);
         for (const std::string param :
-             {"audio", "video", "meta", "subtitle", "start", "stop", "startunix", "stopunix", "duration", "waitkey",
-              "waittrackcount", "mintrackms", "maxtrackms", "mintrackkeys", "maxwaittrackms", "noinput"}) {
+             {"audio",          "video",    "meta",    "subtitle",       "start",      "stop",       "startunix",
+              "stopunix",       "duration", "waitkey", "waittrackcount", "mintrackms", "maxtrackms", "mintrackkeys",
+              "maxwaittrackms", "noinput",  "keepts",  "pushdelay",      "vidmap",     "audmap"}) {
           if (incomingParams.count(param)) { targetParams[param] = incomingParams[param]; }
         }
       }

@@ -2324,6 +2324,14 @@ if ffmpeg_program.found()
   test('HLS defaults to AAC over EAC-3', find_program('python3'),
        args: [files('hls_audio_preference_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: false)
+  if ffprobe_program.found()
+    test('An RTMP viewer cannot have its audio parameter opened', find_program('python3'),
+         args: [files('rtmp_audio_parameter_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
+         depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'RTMP', timeout: 300, is_parallel: false)
+  endif
+  test('Custom audio of an RTMP push holds only whole frames of its file', find_program('python3'),
+       args: [files('rtmp_custom_audio_integration.py'), meson.project_build_root(), ffmpeg_program],
+       depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'RTMP', timeout: 600, is_parallel: false)
   push_address_deps = [exec_tgts['MistOutRTMP']]
   if exec_tgts.has_key('MistOutTSSRT')
     push_address_deps += exec_tgts['MistOutTSSRT']

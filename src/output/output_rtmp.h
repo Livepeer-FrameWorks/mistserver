@@ -50,6 +50,8 @@ namespace Mist{
     uint64_t lastSilence;
     // Indicates whether the track should loop a custom audio file instead of normal audio
     bool hasCustomAudio;
+    /// Whether the sources for custom audio were read, whatever came of it.
+    bool customAudioRead;
     // Last timestamp we inserted custom audio / silence
     uint64_t lastAudioInserted;
     // Info on AAC file (including headers and such)
