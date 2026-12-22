@@ -16,6 +16,7 @@
 #endif
 
 #include "../io.h"
+#include "dtsh_freshness.h"
 
 namespace Mist {
 
@@ -171,6 +172,8 @@ namespace Mist {
     // header the page is blacklisted and served around.
     std::map<size_t, std::map<uint32_t, uint32_t>> pageLoadFails;
     bool headerFromDisk = false; ///< Whether meta came from a .dtsh / existing page rather than this boot's own parse.
+    DtshSourceFile headerSource; ///< The local source file, as it was when this boot checked its header file.
+    int64_t headerFileMtime = 0; ///< Modification time of the source's header file when this boot checked it.
 
     static Input *singleton;
 

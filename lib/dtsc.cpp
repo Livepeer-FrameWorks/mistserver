@@ -16,6 +16,8 @@
 #include "shared_memory.h"
 #include "stream.h"
 #include "timing.h"
+#include "urireader.h"
+#include "url.h"
 #include "util.h"
 
 #include <arpa/inet.h> //for htonl/ntohl
@@ -4545,12 +4547,38 @@ namespace DTSC{
 
   /// Writes the current Meta object in DTSH format to the given uri
   void Meta::toFile(const std::string &uri) const{
-    // Create writing socket
+    const HTTP::URL target = HTTP::localURIResolver().link(uri);
+    if (!target.isLocalPath()) {
+      Socket::Connection outFile;
+      if (!Util::externalWriter(uri, outFile, false)) { return; }
+      if (outFile) {
+        send(outFile, false, getValidTracks(), false);
+        Util::finishExternalWriter(uri, outFile);
+      }
+      return;
+    }
+    // Inputs trust a header file they can read and regenerating one means reading the whole
+    // source, so a local header only ever appears whole: it is written under a name of this
+    // process and renamed over the header once all of it is written. A reader, a crash or a
+    // second input generating the same header at the same time then never leaves a partial one.
+    const std::string path = target.getFilePath();
+    const std::string staged = path + ".tmp." + std::to_string(getpid());
     Socket::Connection outFile;
-    if (!Util::externalWriter(uri, outFile, false)) { return; }
-    if (outFile){
+    if (!Util::externalWriter(staged, outFile, false)) { return; }
+    bool written = false;
+    if (outFile) {
       send(outFile, false, getValidTracks(), false);
-      Util::finishExternalWriter(uri, outFile);
+      written = outFile;
+    }
+    outFile.close();
+    if (!written) {
+      WARN_MSG("Could not write header file %s", path.c_str());
+      unlink(staged.c_str());
+      return;
+    }
+    if (rename(staged.c_str(), path.c_str())) {
+      WARN_MSG("Could not move header file into place at %s: %s", path.c_str(), strerror(errno));
+      unlink(staged.c_str());
     }
   }
 

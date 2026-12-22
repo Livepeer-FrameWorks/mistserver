@@ -362,6 +362,10 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistSession'), exec_tgts.get('MistUtilLog'),
                 exec_tgts.get('MistUtilNuke'), timeout_program],
          suite: 'MP4', timeout: 120, is_parallel: false)
+    dtshintegritytest = find_program('dtsh_sidecar_integrity_integration.sh')
+    test('Inputs use DTSH sidecars that describe their source and write them whole', dtshintegritytest,
+         args: [ffmpeg_program, exec_tgts.get('MistController'), exec_tgts.get('MistInMP4'), timeout_program],
+         suite: 'MP4', timeout: 120, is_parallel: false)
     recordingtrackreplacedtest = find_program('recording_track_replaced_integration.sh')
     test('A recording continues across a reconnect that resumes its tracks', recordingtrackreplacedtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),

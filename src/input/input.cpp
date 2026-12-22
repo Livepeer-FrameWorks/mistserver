@@ -383,16 +383,15 @@ namespace Mist{
         INSANE_MSG("Source is not a file - ignoring header check");
         return;
       }
+      // Whether a header file describes this source is decided once it is read (see
+      // readExistingHeader); a header this boot writes records the source as it is now.
+      headerSource = dtshSourceFile(bufStream);
       std::string headerFile = f + ".dtsh";
       if (stat(headerFile.c_str(), &bufHeader) != 0){
         INSANE_MSG("No header exists to compare - ignoring header check");
         return;
       }
-      // the same second is not enough - add a 15 second window where we consider it too old
-      if (bufHeader.st_mtime < bufStream.st_mtime + 15){
-        INFO_MSG("Overwriting outdated DTSH header file: %s ", headerFile.c_str());
-        remove(headerFile.c_str());
-      }
+      headerFileMtime = bufHeader.st_mtime;
 
       // the same second is not enough - add a 15 second window where we consider it too old
       if (hasSrt && bufHeader.st_mtime < srtStream.st_mtime + 15){
@@ -847,6 +846,7 @@ namespace Mist{
       const size_t headerTracks = M.getValidTracks().size();
       INFO_MSG("Created header in %.3f ms (%zu tracks)", (double)timer / 1000.0, headerTracks);
       if (headerTracks) {
+        recordDtshSource(meta.inputLocalVars, headerSource);
         M.toFile(config->getString("input") + ".dtsh");
       } else {
         // A cached header without tracks would be read back by the next input instead of the source.
@@ -2265,6 +2265,11 @@ namespace Mist{
     inFile.readAll(scanBuf, fileSize);
     inFile.close();
     if (!fileSize){return false;}
+    // A header file states its own length; one that is shorter or longer was not written whole.
+    if (fileSize < 8 || memcmp(scanBuf, DTSC::Magic_Header, 4) || Bit::btohl(scanBuf + 4) + 8 != fileSize) {
+      INFO_MSG("Header file %s is incomplete or not a header (%zu bytes); regenerating", fileName.c_str(), fileSize);
+      return false;
+    }
     DTSC::Packet pkt(scanBuf, fileSize, true);
     HIGH_MSG("Retrieved header of %zu bytes", fileSize);
     if (config->getBool("realtime")) {
@@ -2280,8 +2285,17 @@ namespace Mist{
     }
     meta.reInit(config->getBool("realtime") ? "" : streamName, pkt.getScan());
 
+    // A rejected header leaves no tracks behind: inputs that do not reset the metadata before
+    // parsing their source would add the source's tracks to the rejected ones.
     if (meta.version != DTSH_VERSION){
       INFO_MSG("Updating wrong version header file from version %u to %u", meta.version, DTSH_VERSION);
+      meta.clear();
+      return false;
+    }
+    if (!dtshDescribesSource(meta.inputLocalVars, headerSource, headerFileMtime)) {
+      // The header this boot generates replaces it.
+      INFO_MSG("Overwriting outdated DTSH header file: %s", fileName.c_str());
+      meta.clear();
       return false;
     }
     if (meta) { headerFromDisk = true; }
