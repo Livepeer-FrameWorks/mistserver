@@ -1466,6 +1466,23 @@ namespace Mist{
     return keyTime < pos ? keyTime : pos;
   }
 
+  /// The time of the keyframe that starts the GOP of video track tid that pos falls in, or pos
+  /// itself when the track has no frame at pos: its video starts later or, in a VoD source, ended
+  /// before. A recording that starts there keeps the media of its other tracks from pos on. The
+  /// last key of a live track still grows, so it covers every later pos.
+  uint64_t Output::gopStart(size_t tid, uint64_t pos) const {
+    DTSC::Keys keys(M.getKeys(tid));
+    if (!keys.getValidCount()) { return pos; }
+    const uint32_t key = M.getKeyIndexForTime(tid, pos);
+    const uint64_t keyTime = keys.getTime(key);
+    if (keyTime >= pos) { return pos; }
+    const bool lastKey = key + 1 >= keys.getEndValid();
+    if (pos < keyTime + keys.getDuration(key) || (lastKey && (M.getLive() || pos <= M.getLastms(tid)))) {
+      return keyTime;
+    }
+    return pos;
+  }
+
   bool Output::seek(size_t tid, uint64_t pos, bool getNextKey) {
     if (!M.trackValid(tid)){
       MEDIUM_MSG("Aborting seek to %" PRIu64 "ms in track %zu: Invalid track id.", pos, tid);
@@ -1781,7 +1798,7 @@ namespace Mist{
         }
         size_t mainTrack = getMainSelectedTrack();
         if (mainTrack != INVALID_TRACK_ID && M.getType(mainTrack) == "video"){
-          seekPos = M.getTimeForKeyIndex(mainTrack, M.getKeyIndexForTime(mainTrack, startRec));
+          seekPos = gopStart(mainTrack, startRec);
           if (seekPos != startRec){
             INFO_MSG("Shifting recording start from %" PRIu64 " to %" PRIu64 " so that it starts with a keyframe", startRec, seekPos);
           }
@@ -1806,10 +1823,13 @@ namespace Mist{
         }
       }
       {
+        // A recording starts at the first media of its tracks at the earliest, also when the
+        // video of a source starts after that.
+        if (seekPos < startTime()) { seekPos = startTime(); }
         size_t mainTrack = getMainSelectedTrack();
         if (mainTrack != INVALID_TRACK_ID && M.getType(mainTrack) == "video"){
           uint64_t preSeekPos = seekPos;
-          seekPos = M.getTimeForKeyIndex(mainTrack, M.getKeyIndexForTime(mainTrack, seekPos));
+          seekPos = gopStart(mainTrack, seekPos);
           if (seekPos != preSeekPos){
             INFO_MSG("Shifting recording start from %" PRIu64 " to %" PRIu64 " so that it starts with a keyframe", preSeekPos, seekPos);
           }

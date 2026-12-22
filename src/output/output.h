@@ -46,6 +46,7 @@ namespace Mist{
     bool seek(uint64_t pos, bool toKey = false);
     bool seek(size_t tid, uint64_t pos, bool getNextKey);
     uint64_t recordingTrackStart(size_t tid, uint64_t pos);
+    uint64_t gopStart(size_t tid, uint64_t pos) const;
     /// Whether the last seek of a track started at the first packet the track ever had, so the
     /// output has, for example, the priming its codec delay (DTSC::Meta::getCodecDelay) covers.
     bool startsAtFirstPacket(size_t tid) const { return fromFirstPacket.count(tid); }
