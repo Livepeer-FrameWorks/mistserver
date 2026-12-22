@@ -1618,6 +1618,10 @@ test('HTTP response persistence and framing', http_response_test, suite: 'HTTP p
 
 http_request_target_test = executable('http_request_target_test', 'http_request_target.cpp', header_tgts, dependencies: libmist_dep)
 test('HTTP request target keeps composed query', http_request_target_test, suite: 'HTTP parser')
+httprequestinjectiontest = executable('httprequestinjectiontest', 'http_request_injection_unit.cpp', header_tgts,
+                                      dependencies: libmist_dep)
+test('An address or header value cannot add to an HTTP request', httprequestinjectiontest, suite: 'HTTP parser',
+     timeout: 120)
 
 hls_live_window_test = executable('hls_live_window_test', 'hls_live_window.cpp', header_tgts, dependencies: libmist_dep)
 test('CMAF HLS playlist generator', hls_live_window_test, suite: 'HLS')

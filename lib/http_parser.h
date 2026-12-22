@@ -22,6 +22,13 @@ namespace HTTP{
   /// Reads from vars and returns a properly encoded argument list string.
   std::string argStr(const std::map<std::string, std::string> & vars, bool withQuestionMark = true);
 
+  /// Whether text holds a space or a control character. Either ends a part of a request line.
+  bool breaksRequestLine(const std::string & text);
+
+  /// Percent-encodes the spaces and control characters of a request target, and nothing else: a
+  /// target without them, escapes and signatures included, is returned byte for byte.
+  std::string encodeTargetBreaks(const std::string & target);
+
   /// Simple class for reading and writing HTTP 1.0 and 1.1.
   class Parser{
   public:

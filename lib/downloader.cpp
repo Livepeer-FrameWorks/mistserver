@@ -356,7 +356,12 @@ namespace HTTP{
 
   /// Prepares a request for the given URL, does not send anything
   void Downloader::prepareRequest(const HTTP::URL & link, const std::string & method, Socket::Connection & conn) {
-    if (!canRequest(link)){return;}
+    if (!canRequest(link)) {
+      // The callers send what H holds to an open connection.
+      H.Clean();
+      conn.close();
+      return;
+    }
     bool needSSL = (link.protocol == "https" || link.protocol == "wss");
     H.Clean();
     // A kept-alive connection the peer has since closed reads as end-of-stream;
@@ -430,6 +435,9 @@ namespace HTTP{
         H.SetHeader("Host", link.host);
       }
     }
+
+    // A digest login signs the target, so it has to be what is sent.
+    H.url = encodeTargetBreaks(H.url);
 
     if (method.size()){H.method = method;}
     if (link.host.find("mistserver") != std::string::npos){
@@ -993,6 +1001,11 @@ namespace HTTP{
 
   bool Downloader::canRequest(const HTTP::URL &link){
     if (!link.host.size()){return false;}
+    // The host and port are part of the request as they are.
+    if (breaksRequestLine(link.host) || breaksRequestLine(link.port)) {
+      FAIL_MSG("Not a host and port that can be requested");
+      return false;
+    }
     if (link.protocol != "http" && link.protocol != "https" && link.protocol != "ws" && link.protocol != "wss"){
       FAIL_MSG("Protocol not supported: %s", link.protocol.c_str());
       return false;

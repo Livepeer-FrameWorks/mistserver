@@ -175,9 +175,59 @@ static std::string encodeRequestTarget(const std::string & url) {
   return Encodings::URL::encode(url.substr(0, qmark), "/:=@[]") + url.substr(qmark);
 }
 
+static bool isControl(const char c) {
+  return (unsigned char)c < 0x20 || (unsigned char)c == 0x7f;
+}
+
+bool HTTP::breaksRequestLine(const std::string & text) {
+  for (const char c : text) {
+    if (c == ' ' || isControl(c)) { return true; }
+  }
+  return false;
+}
+
+std::string HTTP::encodeTargetBreaks(const std::string & target) {
+  if (!breaksRequestLine(target)) { return target; }
+  std::string out;
+  for (const char c : target) {
+    if (c == ' ' || isControl(c)) {
+      out += "%" + Encodings::Hex::chr(c);
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
 /// The request target as sent on the wire: percent-encoded exactly once.
 static std::string requestTarget(const std::string & url, bool urlEncoded) {
-  return urlEncoded ? url : encodeRequestTarget(url);
+  return HTTP::encodeTargetBreaks(urlEncoded ? url : encodeRequestTarget(url));
+}
+
+/// The part of a method or protocol that can stand in a request line: all of it up to a space or
+/// control character.
+static std::string requestToken(const std::string & text) {
+  size_t end = 0;
+  while (end < text.size() && text[end] != ' ' && !isControl(text[end])) { ++end; }
+  return text.substr(0, end);
+}
+
+/// The request line, including its line end.
+static std::string requestLine(const std::string & method, const std::string & target, const std::string & protocol) {
+  return requestToken(method) + " " + target + " " + requestToken(protocol) + "\r\n";
+}
+
+/// The line of one header, including its line end, or nothing for a header that is not sent: one
+/// without a value, or with a name that no header can have. A control character in the value
+/// becomes a space, as RFC 9110 section 5.5 asks of line breaks and zero bytes; tabs stay.
+static std::string headerLine(const std::string & name, const std::string & value) {
+  if (!name.size() || !value.size()) { return ""; }
+  if (HTTP::breaksRequestLine(name) || name.find(':') != std::string::npos) { return ""; }
+  std::string line = name + ": " + value;
+  for (size_t i = name.size() + 2; i < line.size(); ++i) {
+    if (line[i] != '\t' && isControl(line[i])) { line[i] = ' '; }
+  }
+  return line + "\r\n";
 }
 
 /// Returns a string containing a valid HTTP 1.0 or 1.1 request, ready for sending.
@@ -190,15 +240,11 @@ std::string &HTTP::Parser::BuildRequest(){
   if (protocol.size() < 5 || protocol[4] != '/'){protocol = "HTTP/1.0";}
   const std::string target = requestTarget(url, urlEncoded);
   if (!(method == "POST" && GetHeader("Content-Type") == "application/x-www-form-urlencoded") && vars.size() && url.find('?') == std::string::npos){
-    builder = method + " " + target + allVars() + " " + protocol + "\r\n";
+    builder = requestLine(method, target + allVars(), protocol);
   }else{
-    builder = method + " " + target + " " + protocol + "\r\n";
+    builder = requestLine(method, target, protocol);
   }
-  for (it = headers.begin(); it != headers.end(); it++){
-    if ((*it).first != "" && (*it).second != ""){
-      builder += (*it).first + ": " + (*it).second + "\r\n";
-    }
-  }
+  for (it = headers.begin(); it != headers.end(); it++) { builder += headerLine(it->first, it->second); }
   builder += "\r\n" + body;
   return builder;
 }
@@ -219,16 +265,12 @@ void HTTP::Parser::sendRequest(Socket::Connection &conn, const void *reqbody,
     std::map<std::string, std::string>::iterator it;
     if (protocol.size() < 5 || protocol[4] != '/'){protocol = "HTTP/1.0";}
     if (!(method == "POST" && GetHeader("Content-Type") == "application/x-www-form-urlencoded") && vars.size() && url.find('?') == std::string::npos){
-      builder = method + " " + requestTarget(url, urlEncoded) + allVars() + " " + protocol + "\r\n";
+      builder = requestLine(method, requestTarget(url, urlEncoded) + allVars(), protocol);
     }else{
-      builder = method + " " + requestTarget(url, urlEncoded) + " " + protocol + "\r\n";
+      builder = requestLine(method, requestTarget(url, urlEncoded), protocol);
     }
     if (reqbodyLen){SetHeader("Content-Length", reqbodyLen);}
-    for (it = headers.begin(); it != headers.end(); it++){
-      if ((*it).first != "" && (*it).second != ""){
-        builder += (*it).first + ": " + (*it).second + "\r\n";
-      }
-    }
+    for (it = headers.begin(); it != headers.end(); it++) { builder += headerLine(it->first, it->second); }
     builder += "\r\n";
     if (reqbodyLen){
       if (reqbody){builder += std::string((char *)reqbody, reqbodyLen);}
@@ -242,17 +284,15 @@ void HTTP::Parser::sendRequest(Socket::Connection &conn, const void *reqbody,
   if (protocol.size() < 5 || protocol[4] != '/'){protocol = "HTTP/1.0";}
   if (!(method == "POST" && GetHeader("Content-Type") == "application/x-www-form-urlencoded") && vars.size() &&
       url.find('?') == std::string::npos) {
-    builder = method + " " + requestTarget(url, urlEncoded) + allVars() + " " + protocol + "\r\n";
+    builder = requestLine(method, requestTarget(url, urlEncoded) + allVars(), protocol);
   } else {
-    builder = method + " " + requestTarget(url, urlEncoded) + " " + protocol + "\r\n";
+    builder = requestLine(method, requestTarget(url, urlEncoded), protocol);
   }
   conn.SendNow(builder);
   if (reqbodyLen){SetHeader("Content-Length", reqbodyLen);}
   for (it = headers.begin(); it != headers.end(); it++){
-    if ((*it).first != "" && (*it).second != ""){
-      builder = (*it).first + ": " + (*it).second + "\r\n";
-      conn.SendNow(builder);
-    }
+    builder = headerLine(it->first, it->second);
+    if (builder.size()) { conn.SendNow(builder); }
   }
   conn.SendNow("\r\n", 2);
 
@@ -277,11 +317,7 @@ std::string &HTTP::Parser::BuildResponse(std::string code, std::string message){
   std::map<std::string, std::string>::iterator it;
   if (protocol.size() < 5 || protocol[4] != '/'){protocol = "HTTP/1.0";}
   builder = protocol + " " + code + " " + message + "\r\n";
-  for (it = headers.begin(); it != headers.end(); it++){
-    if ((*it).first != "" && (*it).second != ""){
-      builder += (*it).first + ": " + (*it).second + "\r\n";
-    }
-  }
+  for (it = headers.begin(); it != headers.end(); it++) { builder += headerLine(it->first, it->second); }
   builder += "\r\n";
   builder += body;
   return builder;
@@ -309,10 +345,8 @@ void HTTP::Parser::SendResponse(std::string code, std::string message, Socket::C
   builder = protocol + " " + code + " " + message + "\r\n";
   conn.SendNow(builder);
   for (it = headers.begin(); it != headers.end(); it++){
-    if ((*it).first != "" && (*it).second != ""){
-      builder = (*it).first + ": " + (*it).second + "\r\n";
-      conn.SendNow(builder);
-    }
+    builder = headerLine(it->first, it->second);
+    if (builder.size()) { conn.SendNow(builder); }
   }
   conn.SendNow("\r\n", 2);
   conn.SendNow(body);

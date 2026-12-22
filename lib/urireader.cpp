@@ -29,7 +29,9 @@ namespace HTTP{
       newUrl.user = "";
       newUrl.pass = "";
       std::string requestPath = "/" + Encodings::URL::encode(url.path, "/:=@[]#?&");
-      if (url.args.size()) requestPath += "?" + url.args;
+      // The signature covers the target as it is sent.
+      newUrl.args = encodeTargetBreaks(url.args);
+      if (newUrl.args.size()) requestPath += "?" + newUrl.args;
       // Calculate Authorization data
       if (method.size()) {
 
