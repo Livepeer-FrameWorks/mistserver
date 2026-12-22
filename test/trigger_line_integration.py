@@ -61,9 +61,13 @@ def main():
             except (urllib.error.HTTPError, urllib.error.URLError, OSError):
                 pass
 
-        def payloads(action):
+        def payloads(action, wanted):
+            """What the handler gets from an action, once each wanted trigger ran and no other follows."""
             received.clear()
             action()
+            end = time.monotonic() + 30
+            while time.monotonic() < end and not wanted <= {kind for kind, _ in received}:
+                time.sleep(0.1)
             time.sleep(2)
             return list(received)
 
@@ -74,10 +78,11 @@ def main():
             return count
         plain, forged = {}, {}
         for text, out in (('x', plain), ('x%0Aforged%0D%0Aforged', forged)):
-            seen = payloads(lambda: RTMP(rtmp).publish(f.stream + '+' + text + '?key=' + text))
-            seen += payloads(lambda: RTMP(rtmp).play(f.stream + '?tkn=' + text))
-            seen += payloads(lambda: view(f.stream + '.flv', 'tkn=%s' % text))
-            seen += payloads(lambda: RTMP(rtmp, app='live\nforged' if out is forged else 'live').publish(f.stream))
+            app = 'live\nforged' if out is forged else 'live'
+            seen = payloads(lambda: RTMP(rtmp).publish(f.stream + '+' + text + '?key=' + text), {'RTMP_PUSH_REWRITE', 'PUSH_REWRITE'})
+            seen += payloads(lambda: RTMP(rtmp).play(f.stream + '?tkn=' + text), {'PLAY_REWRITE', 'USER_NEW', 'CONN_PLAY'})
+            seen += payloads(lambda: view(f.stream + '.flv', 'tkn=%s' % text), {'PLAY_REWRITE', 'USER_NEW', 'CONN_PLAY', 'CONN_CLOSE'})
+            seen += payloads(lambda: RTMP(rtmp, app=app).publish(f.stream), {'RTMP_PUSH_REWRITE', 'PUSH_REWRITE'})
             out.update(lines(seen))
         failures = []
         print('payload lines without line breaks in the requests:', plain, flush=True)
