@@ -3999,13 +3999,26 @@ namespace DTSC{
     return result.str();
   }
 
+  /// The controller's systemBoot setting. Callers convert per packet, and reading the global
+  /// configuration maps its shared page each time, so the value is reread at most once a second.
+  static uint64_t globalSystemBoot() {
+    thread_local uint64_t cachedBoot = 0;
+    thread_local uint64_t cachedAtMs = 0;
+    const uint64_t now = Util::bootMS();
+    if (!cachedBoot || now < cachedAtMs || now >= cachedAtMs + 1000) {
+      cachedBoot = Util::getGlobalConfig("systemBoot").asInt();
+      cachedAtMs = now;
+    }
+    return cachedBoot;
+  }
+
   uint64_t Meta::packetTimeToUnixMs(uint64_t pktTime, uint64_t systemBoot) const{
     if (getUTCOffset()){
       return pktTime + getUTCOffset();
     }
     if (getLive()){
       // Grab system boot time from global config file if possible
-      if (!systemBoot){systemBoot = Util::getGlobalConfig("systemBoot").asInt();}
+      if (!systemBoot) { systemBoot = globalSystemBoot(); }
       // fall back to local calculation if loading from global config fails
       if (!systemBoot){systemBoot = (Util::unixMS() - Util::bootMS());}
       return pktTime + systemBoot + getBootMsOffset();
@@ -4019,7 +4032,7 @@ namespace DTSC{
     }
     if (getLive()){
       // Grab system boot time from global config file if possible
-      if (!systemBoot){systemBoot = Util::getGlobalConfig("systemBoot").asInt();}
+      if (!systemBoot) { systemBoot = globalSystemBoot(); }
       // fall back to local calculation if loading from global config fails
       if (!systemBoot){systemBoot = (Util::unixMS() - Util::bootMS());}
       return unixTime - (systemBoot + getBootMsOffset());
