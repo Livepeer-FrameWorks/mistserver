@@ -188,6 +188,12 @@ namespace Mist{
     virtual bool inlineRestartCapable() const{
       return false;
     }///< True if the output is capable of restarting mid-stream. This is used for swapping recording files
+    /// True if the format announces a track that joins a live stream with a header sent mid-stream
+    /// (sendHeader), and carries each track on its own clock. Such an output then adds a new live
+    /// track between two packets, from the keyframe it is at, instead of in the middle of a GOP.
+    virtual bool addsLiveTracksMidStream() const { return false; }
+    uint64_t liveTracksCheckedMs = 0; ///< Boot ms of the last check for live tracks to add.
+    std::map<size_t, uint64_t> lastSentMs; ///< Per track, the time of its last packet such an output sent.
     void closeMyConn();
     bool pushing;
     std::map<std::string, std::string> targetParams; /*LTS*/

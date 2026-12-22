@@ -93,8 +93,10 @@ namespace Mist{
   }
 
   void TSOutput::sendNext(){
+    // An output that adds live tracks between packets (see Output::addsLiveTracksMidStream) does
+    // not reselect here, where a reselection loses the packet in hand.
     static uint64_t lastMeta = 0;
-    if (Util::epoch() > lastMeta + 5){
+    if (!addsLiveTracksMidStream() && Util::epoch() > lastMeta + 5) {
       lastMeta = Util::epoch();
       if (selectDefaultTracks()){
         INFO_MSG("Track selection changed - resending headers and continuing");

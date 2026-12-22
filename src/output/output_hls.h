@@ -14,6 +14,8 @@ namespace Mist{
     bool isReadyForPlay();
     virtual void onFail(const std::string &msg, bool critical = false);
     virtual std::string getStatsName(){return Output::getStatsName();}
+    /// A segment holds the tracks its playlist lists; it never gains one.
+    bool addsLiveTracksMidStream() const override { return false; }
 
   protected:
     std::string h264init(const std::string &initData);

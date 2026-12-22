@@ -32,6 +32,7 @@ namespace Mist{
     void flushTS();
     std::map<size_t, size_t> pidMap;
     virtual bool inlineRestartCapable() const{return true;}
+    bool addsLiveTracksMidStream() const override { return true; }
     std::map<size_t, bool> first;
     std::map<size_t, uint64_t> aacPhases; ///< Sample offset of each AAC track's frame grid
     std::map<size_t, uint16_t> contCounters;

@@ -891,7 +891,16 @@ namespace Mist{
             seek(*it, seekTargets[*it], false);
           }else{
             if (buffer.getSyncMode()){
-              seek(*it, recordingTrackStart(*it, seekTargets.begin()->second), false);
+              uint64_t start = recordingTrackStart(*it, seekTargets.begin()->second);
+              if (sentHeader && addsLiveTracksMidStream()) {
+                // A video track that joins after the header starts at the keyframe of its GOP: the
+                // frames before the next keyframe do not decode without it. A track that comes
+                // back resumes after the last packet it sent.
+                if (M.getType(*it) == "video") { start = gopStart(*it, start); }
+                const auto sent = lastSentMs.find(*it);
+                if (sent != lastSentMs.end() && start <= sent->second) { start = sent->second + 1; }
+              }
+              seek(*it, start, false);
             }else{
               seek(*it, 0, false);
             }
@@ -2158,7 +2167,7 @@ namespace Mist{
 
   /// Called right before sendNext(). Should return true if this is a stopping point.
   bool Output::reachedPlannedStop(){
-    // Outputs reselect tracks on their own schedule (TS every 5 s), so while a
+    // Outputs reselect tracks on their own schedule, so while a
     // selected track is lost the replacement is also checked here, keeping the
     // stop close to the point where the old track ended.
     if (!selectedTrackReplaced && lostSelectedTypes.size() && Util::bootMS() >= nextReplacementCheckMs) {
@@ -2675,6 +2684,15 @@ namespace Mist{
           DONTEVEN_MSG("sendHeader");
           sendHeader();
         }
+        // Between two packets the buffer holds the next packet of every track, so a reselection
+        // loses none of them.
+        if (sentHeader && M.getLive() && addsLiveTracksMidStream() && thisBootMs >= liveTracksCheckedMs + 250) {
+          liveTracksCheckedMs = thisBootMs;
+          if (selectDefaultTracks()) {
+            INFO_MSG("Track selection changed - sending a header for the new selection");
+            sendHeader();
+          }
+        }
 
         suggestedWait = prepareNext();
         if (suggestedWait){
@@ -2890,6 +2908,7 @@ namespace Mist{
               noteWrittenSourceEnds();
             }
           }
+          if (addsLiveTracksMidStream() && thisPacket) { lastSentMs[thisIdx] = thisTime; }
           sendNext();
         }
         if (!meta){
@@ -4254,12 +4273,21 @@ namespace Mist{
   }
 
   /// True when selecting this track would put a new track in the place of a
-  /// selected track of the same type that left the stream. Process-controlled
+  /// selected track of the same type that left the stream, or that lost its
+  /// producer and waits for a returning publisher to resume it: a new track of
+  /// that type comes from a publisher that did not resume it. Process-controlled
   /// recordings follow their processes' track lifecycle and never qualify.
   bool Output::replacesLostSelectedTrack(size_t trackIdx) const {
-    if (!isRecordingToFile || lostSelectedTypes.empty() || userSelect.count(trackIdx)) { return false; }
-    if (!lostSelectedTypes.count(M.getType(trackIdx))) { return false; }
-    return !processingControlledRealtime();
+    if (!isRecordingToFile || userSelect.count(trackIdx) || processingControlledRealtime()) { return false; }
+    const std::string type = M.getType(trackIdx);
+    if (lostSelectedTypes.count(type)) { return true; }
+    if (!M.getLive()) { return false; }
+    for (const auto & selected : userSelect) {
+      if (M.trackValid(selected.first) && M.getType(selected.first) == type && !M.isClaimed(selected.first)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// Records a track this recording wrote, with a snapshot of its metadata,
