@@ -2343,7 +2343,7 @@ if ffmpeg_program.found()
        depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'RTMP', timeout: 600, is_parallel: false)
   test('A client cannot add lines to a trigger payload', find_program('python3'),
        args: [files('trigger_line_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + [exec_tgts['MistOutRTMP'], exec_tgts['MistOutFLV']], suite: 'Triggers', timeout: 180,
+       depends: media_test_deps + [exec_tgts['MistOutRTMP'], exec_tgts['MistOutMP4']], suite: 'Triggers', timeout: 180,
        is_parallel: false)
   test('The query of a trigger URL is sent unchanged and never logged', find_program('python3'),
        args: [files('trigger_url_secret_integration.py'), meson.project_build_root(), ffmpeg_program],

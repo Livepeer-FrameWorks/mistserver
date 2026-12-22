@@ -11,7 +11,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from controller_capacity_lifecycle_integration import Fixture, until
+from controller_capacity_lifecycle_integration import Fixture, processes, until
 from rtmp_audio_parameter_integration import RTMP
 from test_ports import free_port
 
@@ -64,10 +64,14 @@ def main():
         def payloads(action, wanted):
             """What the handler gets from an action, once each wanted trigger ran and no other follows."""
             received.clear()
-            action()
+            client = action()
             end = time.monotonic() + 30
             while time.monotonic() < end and not wanted <= {kind for kind, _ in received}:
                 time.sleep(0.1)
+            missed = wanted - {kind for kind, _ in received}
+            assert not missed, ('triggers that did not run within 30 seconds', sorted(missed))
+            if client:
+                client.sock.close()  # Open until here: a client that is gone gets no media, and runs no CONN_PLAY.
             time.sleep(2)
             return list(received)
 
@@ -81,8 +85,8 @@ def main():
             app = 'live\nforged' if out is forged else 'live'
             seen = payloads(lambda: RTMP(rtmp).publish(f.stream + '+' + text + '?key=' + text), {'RTMP_PUSH_REWRITE', 'PUSH_REWRITE'})
             seen += payloads(lambda: RTMP(rtmp).play(f.stream + '?tkn=' + text), {'PLAY_REWRITE', 'USER_NEW', 'CONN_PLAY'})
-            seen += payloads(lambda: view(f.stream + '.flv', 'tkn=%s' % text), {'PLAY_REWRITE', 'USER_NEW', 'CONN_PLAY', 'CONN_CLOSE'})
-            seen += payloads(lambda: RTMP(rtmp, app=app).publish(f.stream), {'RTMP_PUSH_REWRITE', 'PUSH_REWRITE'})
+            seen += payloads(lambda: view(f.stream + '.mp4', 'tkn=%s' % text), {'PLAY_REWRITE', 'USER_NEW', 'CONN_PLAY', 'CONN_CLOSE'})
+            seen += payloads(lambda: RTMP(rtmp, app=app).publish(f.stream + '+y'), {'RTMP_PUSH_REWRITE', 'PUSH_REWRITE'})
             out.update(lines(seen))
         failures = []
         print('payload lines without line breaks in the requests:', plain, flush=True)
@@ -95,6 +99,8 @@ def main():
         missing = [k for k in ('PUSH_REWRITE', 'RTMP_PUSH_REWRITE', 'CONN_PLAY', 'USER_NEW', 'PLAY_REWRITE') if k not in plain]
         assert not missing, ('these triggers were not tried', missing)
         assert not failures, failures
+        # A handler that still works on a push would start a session while the controller stops.
+        until(lambda: len(processes(f.group, 'MistOutRTMP')) <= 1, 30, 'an RTMP handler outlived its client')
         success = True
     finally:
         f.close(failed=not success)
