@@ -10,7 +10,7 @@ import json
 import subprocess
 import sys
 import urllib.request
-from controller_capacity_lifecycle_integration import Fixture
+from controller_capacity_lifecycle_integration import Fixture, stream_tracks
 
 build, ffmpeg, ffprobe, target = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4]
 f = Fixture(build / 'MistController', ffmpeg)
@@ -31,8 +31,7 @@ try:
                     '-threads', '1', '-preset', 'veryfast', '-g', '20', '-c:a', 'aac', str(source)],
                    env=f.tool_env, check=True, timeout=30)
     f.start(streams_override={f.stream: {'source': str(source)}}, extra_protocols=[{'connector': 'HTTPTS'}])
-    with urllib.request.urlopen('http://127.0.0.1:%d/json_%s.js' % (f.http, f.stream), timeout=30) as response:
-        tracks = {t['type']: t for t in json.load(response)['meta']['tracks'].values()}
+    tracks = {t['type']: t for t in stream_tracks(f.http, f.stream)}
     start = tracks['video']['firstms'] + 2000  # the second keyframe's decode time
     url = 'http://127.0.0.1:%d/%s.%s?start=%d&duration=3' % (f.http, f.stream, target, start)
     with urllib.request.urlopen(url, timeout=30) as response:

@@ -9,8 +9,7 @@ from pathlib import Path
 import json
 import subprocess
 import sys
-import urllib.request
-from controller_capacity_lifecycle_integration import Fixture
+from controller_capacity_lifecycle_integration import Fixture, stream_tracks
 
 build, ffmpeg, ffprobe, codec = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4]
 f = Fixture(build / 'MistController', ffmpeg)
@@ -39,8 +38,7 @@ try:
     key = leading[0]
     f.start(streams_override={f.stream: {'source': str(source)}})
     # The video decode clock keeps the frame cadence, so the keyframe decodes this far after the first.
-    with urllib.request.urlopen('http://127.0.0.1:%d/json_%s.js' % (f.http, f.stream), timeout=30) as response:
-        tracks = {t['type']: t for t in json.load(response)['meta']['tracks'].values()}
+    tracks = {t['type']: t for t in stream_tracks(f.http, f.stream)}
     start = round((float(video[key]['pts_time']) - float(video[0]['pts_time'])) * 1000) + tracks['video']['firstms']
     with (f.root / 'recording.log').open('wb') as log:
         subprocess.run([str(build / 'MistOutMP4'), '-s', f.stream, str(output) + '?start=%d&duration=3' % start],

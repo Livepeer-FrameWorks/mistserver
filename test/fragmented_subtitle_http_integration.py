@@ -13,7 +13,7 @@ from decimal import Decimal
 import subprocess
 import sys
 import urllib.request
-from controller_capacity_lifecycle_integration import Fixture
+from controller_capacity_lifecycle_integration import Fixture, stream_tracks
 
 def boxes(data, start=0, end=None):
     end = len(data) if end is None else end
@@ -116,8 +116,7 @@ for mode in ('moof', 'absolute', 'progressive', 'moof-noaudio', 'absolute-noaudi
             ms = int((Decimal(seconds) + lead) * 1000)
             return '%02d:%02d:%02d.%03d' % (ms//3600000,ms//60000%60,ms//1000%60,ms%1000)
         fixture.start(streams_override={fixture.stream:{'source':str(source)}}, extra_protocols=[{'connector':'SubRip'}])
-        with urllib.request.urlopen('http://127.0.0.1:%d/json_%s.js' % (fixture.http, fixture.stream), timeout=30) as response:
-            tracks = json.load(response)['meta']['tracks'].values()
+        tracks = stream_tracks(fixture.http, fixture.stream)
         video_first = min(Decimal(track['firstms']) for track in tracks if track['type'] == 'video') / 1000
         lead = video_first - min(Decimal(packet['pts_time']) for packet in source_video)
         assert 0 <= lead < Decimal('0.1'), (mode, 'stream timeline moved by more than one priming delay', lead)

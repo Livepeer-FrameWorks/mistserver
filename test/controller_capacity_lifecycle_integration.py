@@ -35,6 +35,19 @@ def until(predicate, seconds, message):
         time.sleep(0.1)
 
 
+def stream_tracks(port, stream, seconds=30):
+    """The tracks of a stream. Asking for them starts it, and until it runs the answer has no metadata."""
+    deadline = time.monotonic() + seconds
+    while True:
+        with urllib.request.urlopen('http://127.0.0.1:%d/json_%s.js' % (port, stream), timeout=seconds) as response:
+            info = json.load(response)
+        if info.get('meta', {}).get('tracks'):
+            return info['meta']['tracks'].values()
+        starting = info.get('error') in ('Stream is booting', 'Stream is initializing', 'Stream is waiting for data')
+        assert starting and time.monotonic() < deadline, ('no stream metadata', info.get('error'))
+        time.sleep(0.1)
+
+
 def process_table():
     if Path('/proc/self/stat').exists():
         result = {}
