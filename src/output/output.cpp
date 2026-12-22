@@ -4188,10 +4188,16 @@ namespace Mist{
       streamConfMissingMs = 0;
       streamConfProcessControlled = false;
     }
-    if (streamConf.isReady() && !streamConf.isReload() && streamConfPage.exists()) {
-      return streamConfProcessControlled;
-    }
     const uint64_t now = Util::bootMS();
+    // Outputs ask this several times per packet. A reload flag is seen at once; that the page was
+    // unlinked (an fstat) is checked at most once a second, as a missing page is looked for again.
+    if (streamConf.isReady() && !streamConf.isReload()) {
+      if (now >= streamConfCheckedMs && now < streamConfCheckedMs + 1000) { return streamConfProcessControlled; }
+      if (streamConfPage.exists()) {
+        streamConfCheckedMs = now;
+        return streamConfProcessControlled;
+      }
+    }
     if (streamConfMissingMs && now < streamConfMissingMs + 1000) { return streamConfProcessControlled; }
     streamConf = Util::RelAccX();
     char tmpBuf[NAME_BUFFER_SIZE];
@@ -4274,9 +4280,14 @@ namespace Mist{
   /// is gone the page is read again, as it can name a restarted input by now. True while the page
   /// is not found, which is looked for again at most once a second.
   bool Output::streamInputAlive() {
-    if (streamInputPid && (!kill(streamInputPid, 0) || errno == EPERM)) { return true; }
-    const bool hadInput = streamInputPid;
     const uint64_t now = Util::bootMS();
+    // Asked once or more per packet: an input seen alive within the last 100 ms still counts as alive.
+    if (streamInputPid && now >= streamInputAliveMs && now < streamInputAliveMs + 100) { return true; }
+    if (streamInputPid && (!kill(streamInputPid, 0) || errno == EPERM)) {
+      streamInputAliveMs = now;
+      return true;
+    }
+    const bool hadInput = streamInputPid;
     if (!hadInput && streamInputPidReadMs && now < streamInputPidReadMs + 1000) { return true; }
     streamInputPidReadMs = now;
     streamInputPid = 0;

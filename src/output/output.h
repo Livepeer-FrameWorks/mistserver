@@ -109,6 +109,7 @@ namespace Mist{
     mutable std::string streamConfName;
     mutable uint64_t streamConfMissingMs = 0; ///< when the configuration page was last found missing
     mutable bool streamConfProcessControlled = false;
+    mutable uint64_t streamConfCheckedMs = 0; ///< when the configuration page was last seen still linked
     void markBufferHold(size_t trackIdx);
     bool processingControlledRealtimeSelectionEnded(ProcessingBufferState bufferState);
     bool processingControlledRealtimeSelectionEnded() {
@@ -243,6 +244,7 @@ namespace Mist{
     bool streamInputAlive();
     pid_t streamInputPid = 0; ///< the stream's input process, from its input PID page
     uint64_t streamInputPidReadMs = 0; ///< when the input PID page was last looked for
+    uint64_t streamInputAliveMs = 0; ///< when the input process was last seen alive
 
     // Playback timing related
     uint64_t timingBootMs; ///< System boot time of the last playback speed change.
