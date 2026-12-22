@@ -711,13 +711,17 @@ namespace Mist{
       // The track threads buffer what this loop parsed. A source that waits is not read further while a
       // thread has more than PIPE_UNBUFFERED_MS of it left to buffer: a thread that fell behind
       // on a busy host would otherwise buffer seconds of source at once, and the readers of the
-      // stream would see that as a jump instead of the pace the feed holds them to.
+      // stream would see that as a jump instead of the pace the feed holds them to. While a feed
+      // pause outlasts the hold of the source, the threads drop what they take instead, which
+      // counts as handled: measured against what they buffered before, every read would wait for
+      // the next pass of a thread, and the sender, left waiting on its full connection for seconds
+      // at a time, would start the next hold with that much of its send timeout already gone.
       bool behind = false;
       if (sourceWaits && !held && M) {
         std::lock_guard<std::mutex> guard(threadClaimMutex);
         for (const size_t track : M.getMySourceTracks(getpid())) {
           if (!M.trackLoaded(track) || !M.trackValid(track)) { continue; }
-          if (feedTrackReadMs(track) > M.getLastms(track) + PIPE_UNBUFFERED_MS) {
+          if (feedTrackReadMs(track) > feedTrackHandledMs(track) + PIPE_UNBUFFERED_MS) {
             behind = true;
             break;
           }

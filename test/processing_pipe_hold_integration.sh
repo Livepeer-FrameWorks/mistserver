@@ -20,7 +20,9 @@
 # connection that accepted no data for 25 s, as nginx (send_timeout), CloudFront and Mist's own
 # outputs do after 15 to 60 s. A pause outlasts that, so the input holds the source for at most
 # 20 s of each pause and drops what it reads after that: the server keeps sending the whole
-# source, the input logs what it dropped, and the recording misses only that.
+# source, the input logs what it dropped, and the recording misses only that. While it drops, the
+# input reads as fast as the server sends: a server left waiting on its full connection for
+# seconds at a time starts the next hold with that much of its send timeout gone.
 #
 # MIST_PIPE_HOLD_MODE=http-mkv-unheld: as unheld, with the source served over HTTP and pulled by
 # MistInEBML. A live HTTP source cannot be seeked in, so the input has to start a buffer and feed it.
@@ -605,6 +607,14 @@ if [ -n "$limited_hold" ]; then
   fi
   if ! grep -hE 'Dropped [0-9]+ frames, [0-9]+ ms of the source' "$work/input.log"; then
     echo "no feed pause outlasted the input's hold of an HTTP source" >&2
+    exit 1
+  fi
+  # The server sends at source_speed x real time, and the input drops what it reads, so dropping
+  # takes it through the source faster than real time.
+  slow_drop=$(sed -n 's/.*Dropped [0-9]* frames, \([0-9]*\) ms of the source, in \([0-9]*\) ms of a feed pause.*/\1 \2/p' \
+    "$work/input.log" | awk '$2 >= 5000 && $1 < $2 { print $1 "ms of the source in " $2 "ms"; exit }')
+  if [ -n "$slow_drop" ]; then
+    echo "the input dropped $slow_drop of a feed pause: it read its source slower than real time while dropping it" >&2
     exit 1
   fi
 fi

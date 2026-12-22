@@ -113,10 +113,12 @@ namespace Mist {
     uint64_t feedDiscardFrames = 0; ///< frames dropped since feedDiscardSinceMs
     uint64_t feedDiscardFirstMs = 0; ///< time of the first of them
     uint64_t feedDiscardLastMs = 0; ///< time of the newest of them
+    std::map<size_t, uint64_t> feedDiscardTrackMs; ///< per track, the newest time dropped since feedDiscardSinceMs
     bool sourceHeldByFeedPause();
     bool feedPaused();
     void endFeedDiscard();
     virtual uint64_t feedTrackReadMs(size_t track);
+    uint64_t feedTrackHandledMs(size_t track);
     bool feedBufferRunning();
     pid_t feedBufferPid = 0; ///< the stream's buffer, from its input PID page
     void releaseDrainingBuffer();

@@ -1302,6 +1302,7 @@ namespace Mist{
              feedDiscardFrames, feedDiscardFrames ? feedDiscardLastMs - feedDiscardFirstMs : 0,
              Util::bootMS() - feedDiscardSinceMs, limitedHoldMs);
     feedDiscardSinceMs = 0;
+    feedDiscardTrackMs.clear();
   }
 
   /// Drops a packet this input read from its source while a feed pause outlasted the hold of its
@@ -1312,8 +1313,19 @@ namespace Mist{
     if (!feedDiscardFrames || packTime < feedDiscardFirstMs) { feedDiscardFirstMs = packTime; }
     if (!feedDiscardFrames || packTime > feedDiscardLastMs) { feedDiscardLastMs = packTime; }
     ++feedDiscardFrames;
+    uint64_t & trackMs = feedDiscardTrackMs[track];
+    if (packTime > trackMs) { trackMs = packTime; }
     noteLostFrame(packTime, M.getLastms(track));
     return true;
+  }
+
+  /// How far this input took its source on one of its tracks: what it buffered on it, or dropped
+  /// while a feed pause outlasted the hold of its source (discardFeedPacket). Dropped packets are
+  /// never buffered, so while the input drops its source only they show how far it got.
+  uint64_t Input::feedTrackHandledMs(size_t track) {
+    const uint64_t bufferedMs = M.getLastms(track);
+    std::map<size_t, uint64_t>::const_iterator dropped = feedDiscardTrackMs.find(track);
+    return dropped != feedDiscardTrackMs.end() && dropped->second > bufferedMs ? dropped->second : bufferedMs;
   }
 
   /// Whether the buffer pauses the feed of the process-controlled stream of this input for a
