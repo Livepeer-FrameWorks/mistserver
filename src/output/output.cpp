@@ -2164,7 +2164,7 @@ namespace Mist{
       return true;
     }
     // check if we need to split here
-    if (inlineRestartCapable() && targetParams.count("split")){
+    if (isRecordingToFile && inlineRestartCapable() && targetParams.count("split")) {
       // Make sure that inlineRestartCapable outputs with splitting enabled only stop right before
       // keyframes This works because this function is executed right BEFORE sendNext(), causing
       // thisPacket to be the next packet in the newly splitted file.
@@ -2241,8 +2241,15 @@ namespace Mist{
     }else if (config->hasOption("target")){
       origTarget = config->getString("target");
     }
+    // A playlist and its segments are files that only a recording writes. Any other output can have
+    // these parameters from its viewer, so there they name nothing.
+    const bool fileTarget = isFileTarget();
+    if (!fileTarget) {
+      for (const char *param : {"m3u8", "segment", "split", "append"}) { targetParams.erase(param); }
+    }
+    const bool segmenting = targetParams.count("m3u8");
     // Check if the target segment contains any of the required variables
-    if (targetParams.count("m3u8")){
+    if (segmenting) {
       std::string tmpTarget;
       if (targetParams.count("segment")){
         tmpTarget = targetParams["segment"];
@@ -2270,7 +2277,7 @@ namespace Mist{
       addEndlist = false;
     }
     // When segmenting to a playlist, handle any existing files and init some data
-    if (targetParams.count("m3u8")){
+    if (segmenting) {
       // Load system boot time from the global config
       systemBoot = Util::getGlobalConfig("systemBoot").asInt();
       // fall back to local calculation if loading from global config fails
@@ -2366,7 +2373,7 @@ namespace Mist{
     Comms::sessionConfigCache();
     /*LTS-START*/
     // Connect to file target, if needed
-    if (isFileTarget()){
+    if (fileTarget) {
       isRecordingToFile = true;
       if (!streamName.size()){
         WARN_MSG("Recording unconnected %s output to file! Cancelled.", capa["name"].asString().c_str());
@@ -2383,7 +2390,7 @@ namespace Mist{
       }
       initialSeek();
       // Initialises the playlist if we are segmenting the output with a playlist
-      if (targetParams.count("m3u8")){
+      if (segmenting) {
         if (reInitPlaylist){
           uint64_t unixMs = M.packetTimeToUnixMs(currentStartTime, systemBoot);
           reinitPlaylist(playlistBuffer, targetAge, maxEntries, segmentCount, segmentsRemoved, unixMs, targetDuration, playlistLocation);
@@ -2437,7 +2444,7 @@ namespace Mist{
       }
       parseData = true;
       wantRequest = false;
-      if (!targetParams.count("m3u8")) { config->getOption("target", true).append(currentTarget); }
+      if (!segmenting) { config->getOption("target", true).append(currentTarget); }
       if (!targetParams.count("realtime")){
         realTime = 0;
       }
@@ -2726,7 +2733,7 @@ namespace Mist{
             // Otherwise, do an inline restart (e.g. new segment)
 
             // Write the segment to the playlist if applicable
-            if (targetParams.count("m3u8")){
+            if (segmenting) {
               // We require an active connection to the playlist
               // except for VOD, where we connect and write at the end of segmenting
               if (!plsConn && M.getLive()){
@@ -2903,7 +2910,7 @@ namespace Mist{
     }
     onFinish();
     // Write last segment
-    if (targetParams.count("m3u8") && (firstPacketTime != 0xFFFFFFFFFFFFFFFFull) && (lastPacketTime - firstPacketTime > 0)){
+    if (segmenting && (firstPacketTime != 0xFFFFFFFFFFFFFFFFull) && (lastPacketTime - firstPacketTime > 0)) {
       // If this is a non-live source, we can finally open up the connection to the playlist file
       if (!M.getLive()) { Util::externalWriter(playlistLocationString, plsConn); }
       if (plsConn){

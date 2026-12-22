@@ -2346,6 +2346,11 @@ if ffmpeg_program.found()
   test('The query of a trigger URL is sent unchanged and never logged', find_program('python3'),
        args: [files('trigger_url_secret_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'Triggers', timeout: 180, is_parallel: false)
+  if exec_tgts.has_key('MistOutTSSRT')
+    test('The parameters of an SRT viewer name no files', find_program('python3'),
+         args: [files('srt_viewer_parameter_integration.py'), meson.project_build_root(), ffmpeg_program],
+         depends: media_test_deps + [exec_tgts['MistOutTSSRT']], suite: 'SRT', timeout: 180, is_parallel: false)
+  endif
   push_address_deps = [exec_tgts['MistOutRTMP']]
   if exec_tgts.has_key('MistOutTSSRT')
     push_address_deps += exec_tgts['MistOutTSSRT']
