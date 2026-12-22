@@ -4484,12 +4484,18 @@ var overlayBlueprints = {
       message_container.appendChild(p11);
       message_container.update = function(message2) {
         MistUtil.empty(p11);
-        p11.innerHTML = message2;
+        var custom = MistVideo2.info && MistVideo2.info.on_error;
+        if (!message2 || !custom) {
+          p11.appendChild(document.createTextNode(message2 || ""));
+          return;
+        }
+        var text = document.createElement("span");
+        text.appendChild(document.createTextNode(message2));
+        p11.innerHTML = custom.replace(/\<error>/, function() {
+          return text.innerHTML;
+        });
       };
       if (message) {
-        if (MistVideo2.info.on_error) {
-          message = MistVideo2.info.on_error.replace(/\<error>/, message);
-        }
         message_container.update(message);
         var d = document.createElement("p");
         d.className = "details mistvideo-description";

@@ -12,7 +12,7 @@ import { uiCore } from '../core/ui_core.js';
 import { copy } from '../core/clipboard.js';
 import { mistHelpers } from '../core/mist_helpers.js';
 import { sockets } from '../core/sockets.js';
-import { el, getval } from '../core/dom_helpers.js';
+import { el, getval, setText } from '../core/dom_helpers.js';
 
 const pr = pushRenderers;
 
@@ -161,7 +161,8 @@ export function pushes(options){
             if (streamname.indexOf("+") < 0) {
               editLabel.textContent = tr("Edit stream");
             } else {
-              editLabel.innerHTML = tr("Edit <b>")+streamname.split("+")[0]+"</b>";
+              editLabel.appendChild(document.createTextNode(tr("Edit stream")+" "));
+              editLabel.appendChild(el("b",null,streamname.split("+")[0]));
             }
             const gototabs = [
               [editLabel,function(){ editStream(streamname); },"Edit","Change the settings of this stream."],
@@ -331,7 +332,7 @@ export function pushes(options){
                       return el("div");
                     },
                     update: function(item){
-                      this.innerHTML = format.time(item[0])+' ['+item[1]+'] '+item[2];
+                      setText(this, format.time(item[0])+' ['+item[1]+'] '+item[2]);
                     }
                   }
                 });

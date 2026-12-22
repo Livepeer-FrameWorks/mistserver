@@ -98,8 +98,8 @@ namespace Mist{
         H.SetBody(json_resp.toString());
       }else{
         H.Clean();
-        H.SetBody("if (!mistvideo){var mistvideo ={};}\nmistvideo['" + streamName +
-                  "'] = " + json_resp.toString() + ";\n");
+        H.SetBody("if (!mistvideo){var mistvideo ={};}\nmistvideo[" + JSON::string_escape(streamName) +
+                  "] = " + json_resp.toString() + ";\n");
       }
       H.setCORSHeaders();
       if (method == "OPTIONS" || method == "HEAD"){
@@ -193,6 +193,37 @@ namespace Mist{
       }
   };
 
+  /// Escapes text for use in HTML content and in quoted attributes.
+  static std::string htmlEscape(const std::string & text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char c : text) {
+      switch (c) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': out += "&quot;"; break;
+        case '\'': out += "&#39;"; break;
+        default: out += c;
+      }
+    }
+    return out;
+  }
+
+  /// Makes serialized JSON usable inside a script element, which ends at the first "</script" even within a string.
+  static std::string scriptJSON(const std::string & json) {
+    std::string out;
+    out.reserve(json.size());
+    for (const char c : json) {
+      if (c == '<') {
+        out += "\\u003c";
+      } else {
+        out += c;
+      }
+    }
+    return out;
+  }
+
   void OutHTTP::HTMLResponse(const HTTP::Parser & req, bool headersOnly){
     HTTPOutput::respondHTTP(req, headersOnly);
     HTTP::URL fullURL(req.GetHeader("Host"));
@@ -229,6 +260,9 @@ namespace Mist{
       if ((req.GetVar("autoplay") == "false") || (req.GetVar("autoplay") == "0")) { opts["autoplay"] = false; }
     }
 
+    // The part of a stream name after its "+" can hold any character.
+    const std::string htmlName = htmlEscape(streamName);
+    const std::string jsName = scriptJSON(JSON::string_escape(streamName));
     std::string seekTo = "";
     if (req.GetVar("t").size()){
       uint64_t autoSeekTime = 0;
@@ -247,8 +281,8 @@ namespace Mist{
         seekTo = "var f = function(){if (mv.reference && mv.reference.player && "
                  "mv.reference.player.api){mv.reference.player.api.currentTime = " +
                  JSON::Value(autoSeekTime).toString() +
-                 ";}this.removeEventListener(\"initialized\",f);}; document.getElementById(\"" +
-                 streamName + "\").addEventListener(\"initialized\",f);";
+                 ";}this.removeEventListener(\"initialized\",f);}; document.getElementById(" +
+          jsName + ").addEventListener(\"initialized\",f);";
       }
     }
 
@@ -262,22 +296,22 @@ namespace Mist{
       return;
     }
 
-    std::string hlsUrl = "/hls/" + streamName + "/index.m3u8";
-    std::string mp4Url = "/" + streamName + ".mp4";
+    std::string hlsUrl = "/hls/" + htmlName + "/index.m3u8";
+    std::string mp4Url = "/" + htmlName + ".mp4";
 
-    H.SetBody("<!DOCTYPE html><html><head><title>" + streamName +
+    H.SetBody("<!DOCTYPE html><html><head><title>" + htmlName +
               "</title><meta name=\"viewport\" content=\"width=device-width, "
               "initial-scale=1\"><style>html{margin:0;padding:0;display:table;width:100%;height:"
               "100%;overflow:hidden}body{color:white;background:#0f0f0f;margin:0;padding:0;display:table-cell;"
               "vertical-align:middle;text-align:center}body>div{max-width:100vw;max-height:100vh}body>div>div{text-align:left}</style></"
               "head><body><div class=mistvideo id=\"" +
-              streamName + "\"><noscript><video controls autoplay><source src=\"" + hlsUrl +
+              htmlName + "\"><noscript><video controls autoplay><source src=\"" + hlsUrl +
               "\" type=\"application/vnd.apple.mpegurl\"><source src=\"" + mp4Url + "\" type=\"video/mp4\"><a href=\"" +
               hlsUrl + "\">Click here to play the video [Apple]</a><br><a href=\"" + mp4Url +
               "\">Click here to play the video [MP4]</a></video></noscript><script "
               "src=\"player.js\"></script><script>var mv={reference:false}; var opts=" +
-              opts.toString() + ";opts.target=document.getElementById('" + streamName +
-              "');opts.MistVideoObject = mv;mistPlay('" + streamName + "',opts);" + seekTo + "</script></div></body></html>");
+              scriptJSON(opts.toString()) + ";opts.target=document.getElementById(" + jsName +
+              ");opts.MistVideoObject = mv;mistPlay(" + jsName + ",opts);" + seekTo + "</script></div></body></html>");
     H.SendResponse("200", "OK", myConn);
     responded = true;
     H.Clean();
@@ -920,10 +954,10 @@ namespace Mist{
         H.Clean();
         return;
       }
-      response = "// Generating info code for stream " + streamName + "\n\nif (!mistvideo){var mistvideo ={};}\n";
+      response = "// Generating info code for stream " + JSON::string_escape(streamName) + "\n\nif (!mistvideo){var mistvideo ={};}\n";
       JSON::Value json_resp = getStatusJSON(reqHost, useragent, metaEverywhere);
       if (rURL.substr(0, 6) != "/json_"){
-        response += "mistvideo['" + streamName + "'] = " + json_resp.toString() + ";\n";
+        response += "mistvideo[" + JSON::string_escape(streamName) + "] = " + json_resp.toString() + ";\n";
       }else{
         response = json_resp.toString();
       }
@@ -989,9 +1023,10 @@ namespace Mist{
 
       if ((rURL.substr(0, 7) == "/embed_") && (rURL.length() > 10) &&
           (rURL.substr(rURL.length() - 3, 3) == ".js")){
-        response.append("var container = document.createElement(\"div\");\ncontainer.id = \"" +
-                        streamName + "\";\ndocument.write(container.outerHTML);\nmistPlay(\"" +
-                        streamName + "\",{target:document.getElementById(\"" + streamName + "\")});");
+        const std::string jsName = JSON::string_escape(streamName);
+        response.append("var container = document.createElement(\"div\");\ncontainer.id = " + jsName +
+                        ";\ndocument.write(container.outerHTML);\nmistPlay(" + jsName +
+                        ",{target:document.getElementById(" + jsName + ")});");
       }
 
       H.SetBody(response);

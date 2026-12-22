@@ -170,14 +170,17 @@ export const overlayBlueprints = {
         message_container.appendChild(p);
         message_container.update = function(message){
           MistUtil.empty(p);
-          //p.appendChild(document.createTextNode(message));
-          p.innerHTML = message; //allow custom html messages (configured in MI/HTTP/nostreamtext)
+          var custom = MistVideo.info && MistVideo.info.on_error;
+          if (!message || !custom) {
+            p.appendChild(document.createTextNode(message || ""));
+            return;
+          }
+          //the server's configured text may be HTML; the message it embeds is text
+          var text = document.createElement("span");
+          text.appendChild(document.createTextNode(message));
+          p.innerHTML = custom.replace(/\<error>/,function(){ return text.innerHTML; });
         };
         if (message) {
-          if (MistVideo.info.on_error) {
-            message = MistVideo.info.on_error.replace(/\<error>/,message);
-          }
-          
           message_container.update(message);
           
           var d = document.createElement("p");

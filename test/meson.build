@@ -1102,6 +1102,10 @@ if host_machine.system() != 'windows'
          depends: [exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
          suite: 'HTTP', timeout: 90, is_parallel: false)
   endforeach
+  test('The player page shows request data as data', find_program('python3'),
+       args: [files('http_player_page_escaping_integration.py'), exec_tgts.get('MistController')],
+       depends: [exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
+       suite: 'HTTP', timeout: 90, is_parallel: false)
   test('The API WebSocket cannot create the first account', find_program('python3'),
        args: [files('controller_websocket_account_integration.py'), exec_tgts.get('MistController')],
        suite: 'Controller', timeout: 90, is_parallel: false)

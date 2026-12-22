@@ -51,6 +51,30 @@ export function el(tag, attrs, children) {
   return node;
 }
 
+/**
+ * setText(node, value) - shows a value from a stream, a client or a remote server.
+ * Those can hold any characters, so they never go through innerHTML.
+ */
+export function setText(node, value) {
+  node.textContent = (value === null || typeof value === 'undefined') ? '' : String(value);
+}
+
+/**
+ * streamNameNodes(streamname, configured) - a stream name with the base of a wildcard stream
+ * highlighted, or marked as unconfigured. The part after the "+" can hold any character.
+ */
+export function streamNameNodes(streamname, configured) {
+  if (!configured) {
+    return [
+      el('span', {class: 'wildparent'}, streamname),
+      el('div', {class: 'description'}, 'Unconfigured')
+    ];
+  }
+  const plus = streamname.indexOf('+');
+  if (plus < 0) return [streamname];
+  return [el('span', {class: 'wildparent'}, streamname.slice(0, plus + 1)), streamname.slice(plus + 1)];
+}
+
 
 /**
  * deepExtend(target, src1, src2, ...) - recursive merge of plain objects.

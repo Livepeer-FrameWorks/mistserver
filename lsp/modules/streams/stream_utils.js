@@ -15,7 +15,7 @@ import { findOutput } from '../core/capabilities.js';
 import { sockets } from '../core/sockets.js';
 import { streamHints } from './stream_hints.js';
 import { mistHelpers } from '../core/mist_helpers.js';
-import { el, getval } from '../core/dom_helpers.js';
+import { el, getval, setText } from '../core/dom_helpers.js';
 import { parseURL, otherhost } from '../core/app_state.js';
 import { mistPlay, mistplayers, MistUtil as PlayerUtil } from '@player';
 import { getActiveThemeId } from '../core/themes.js';
@@ -1174,14 +1174,14 @@ export const stream = {
                               return {
                                 header: 'Track '+track.idx,
                                 body: [
-                                  codecName(track),
+                                  [codecName(track)],
                                   displayDuration(track),
                                   format.addUnit(format.number(track.jitter),"ms"),
                                   peakoravg(track,"bps"),
                                   peakoravg(track,"maxbps"),
                                   track.channels,
                                   format.addUnit(format.number(track.rate),'Hz'),
-                                  ('language' in track ? track.language : 'unknown'),
+                                  ['language' in track ? track.language : 'unknown'],
                                   track.nth,
                                   track.trackid,
                                   track.pid == 0 ? 'none' : track.pid,
@@ -1194,14 +1194,14 @@ export const stream = {
                               return {
                                 header: 'Track '+track.idx,
                                 body: [
-                                  codecName(track),
+                                  [codecName(track)],
                                   displayDuration(track),
                                   format.addUnit(format.number(track.jitter),"ms"),
                                   peakoravg(track,"bps"),
                                   peakoravg(track,"maxbps"),
                                   format.addUnit(track.width,'x ')+format.addUnit(track.height,'px'),
                                   (track.fpks == 0 ? "variable" : format.addUnit(format.number(Math.round(track.fpks/10)/100,{round:false}),'fps')),
-                                  ('language' in track ? track.language : 'unknown'),
+                                  ['language' in track ? track.language : 'unknown'],
                                   track.nth,
                                   track.trackid,
                                   track.pid == 0 ? 'none' : track.pid,
@@ -1223,12 +1223,12 @@ export const stream = {
                               return {
                                 header: 'Track '+track.idx,
                                 body: [
-                                  codecName(track),
+                                  [codecName(track)],
                                   displayDuration(track),
                                   format.addUnit(format.number(track.jitter),"ms"),
                                   peakoravg(track,"bps"),
                                   peakoravg(track,"maxbps"),
-                                  ('language' in track ? track.language : 'unknown'),
+                                  ['language' in track ? track.language : 'unknown'],
                                   track.nth,
                                   track.trackid,
                                   track.pid == 0 ? 'none' : track.pid,
@@ -1241,7 +1241,7 @@ export const stream = {
                               return {
                                 header: 'Track '+track.idx,
                                 body: [
-                                  codecName(track),
+                                  [codecName(track)],
                                   displayDuration(track),
                                   format.addUnit(format.number(track.jitter),"ms"),
                                   peakoravg(track,"bps"),
@@ -1480,7 +1480,7 @@ export const stream = {
             const tr = el("tr");
             tr.appendChild(el("th", null, legend.name+":"));
             const td = el("td");
-            td.innerHTML = d.ainfo[i];
+            setText(td, d.ainfo[i]);
             if (legend.unit) td.appendChild(el("span", {class: "unit"}, legend.unit));
             tr.appendChild(td);
             t.appendChild(tr);
@@ -3092,10 +3092,10 @@ export const stream = {
   clients: function(streamname){
     const layout = {
       Host: function(d){
-        return d.host;
+        return [d.host];
       },
       Protocol: function(d){
-        return d.protocol.replace("INPUT:","");
+        return [d.protocol.replace("INPUT:","")];
       },
       Connected: function(d){
         return format.duration(d.conntime);

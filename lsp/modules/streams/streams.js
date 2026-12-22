@@ -15,7 +15,7 @@ import { findInput } from '../core/capabilities.js';
 import { sockets } from '../core/sockets.js';
 import { streamHints } from './stream_hints.js';
 import { mistHelpers } from '../core/mist_helpers.js';
-import { el, getval, setval } from '../core/dom_helpers.js';
+import { el, getval, setval, streamNameNodes } from '../core/dom_helpers.js';
 import { defineSection } from '../core/section_registry.js';
 
 defineSection({
@@ -865,20 +865,7 @@ function streamsPage(tab, other, prev, $main, $pageHeader) {
   streamsShell.appendChild(context_menu.ele);
   context_menu.fill = function(streamname,e){
     let settings = current_streams[streamname];
-    function formatStreamname(streamname) {
-      if (settings.source === null) {
-        //this stream does not exist in config
-        return "<span class=\"wildparent\">"+streamname+"</span><div class=\"description\">Unconfigured</div>";
-      }
-      if (streamname.indexOf("+") >= 0) {
-        //it's a wildcard stream: highlight the base
-        let split = streamname.split("+");
-        return "<span class=\"wildparent\">"+split[0]+"+</span>"+split.slice(1).join("+");
-      }
-      return streamname;
-    }
-    const headerEl = el("div", {class: "header"});
-    headerEl.innerHTML = formatStreamname(streamname);
+    const headerEl = el("div", {class: "header"}, streamNameNodes(streamname, settings.source !== null));
     const scenarioId = streamScenarios.detectScenario(settings.source);
     if (scenarioId && streamScenarios.SCENARIOS[scenarioId]) {
       const sc = streamScenarios.SCENARIOS[scenarioId];
