@@ -350,6 +350,16 @@ if ffmpeg_program.found() and ffprobe_program.found()
               exec_tgts.get('MistOutEBML'), exec_tgts.get('MistSession'),
               exec_tgts.get('MistUtilLog'), exec_tgts.get('MistUtilNuke')],
        suite: 'EBML', timeout: 90, is_parallel: false)
+  foreach parameter_set : ['pps', 'sps']
+    test('A TS recording of H264 repeating only its ' + parameter_set + ' on keyframes plays back with video',
+         find_program('python3'),
+         args: [files('ts_parameter_sets_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program,
+                parameter_set],
+         depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInFLV'), exec_tgts.get('MistInHLS'),
+                   exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistOutEBML'), exec_tgts.get('MistSession'),
+                   exec_tgts.get('MistUtilNuke')],
+         suite: 'TS', timeout: 180, is_parallel: false)
+  endforeach
   ebmlseekintegrationtest = find_program('ebml_seek_integration.sh')
   test('EBML audio ahead of video loads from its first packet', ebmlseekintegrationtest,
        args: [ffmpeg_program, inputebmlseektest], suite: 'EBML', timeout: 60)

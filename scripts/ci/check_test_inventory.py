@@ -63,6 +63,8 @@ required.update({
     'Inputs and libraries log source URLs without credentials or tokens',
     'Push targets are logged without keys',
     'A live HLS pull survives a stream that gets no track',
+    'A TS recording of H264 repeating only its pps on keyframes plays back with video',
+    'A TS recording of H264 repeating only its sps on keyframes plays back with video',
     'Header-only replies are complete after their headers',
     'A closed connection is noticed without reading from it',
     'Inputs advertise the index version they write and rebuild an outdated index',

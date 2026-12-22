@@ -131,23 +131,26 @@ namespace Mist{
       bool addEndNal = true;
       if (codec == "H264" || codec == "HEVC"){
         uint32_t extraSize = 0;
-        //Check if we need to skip sending some things
+        // A keyframe that carries both parameter sets itself needs no copy of the init data. One
+        // that carries only one of them still gets both: a reader of the TS cannot set up the
+        // track without the other, which is then only in the init data.
         if (codec == "H264"){
+          size_t lenSize = 4;
+          const std::string & init = M.getInit(thisIdx);
+          if (init.size() > 4) { lenSize = (init[4] & 3) + 1; }
+          bool hasSPS = false, hasPPS = false;
           size_t ctr = 0;
-          char * ptr = dataPointer;
-          while (ptr+4 < dataPointer+dataLen && ++ctr <= 5){
-            switch (ptr[4] & 0x1f){
-            case 0x07://init
-            case 0x08://init
-              addInit = false;
-              break;
-            case 0x09://new nal
-              addEndNal = false;
-              break;
-            default: break;
-            }
-            ptr += Bit::btohl(ptr) + 4;
+          size_t pos = 0;
+          while (pos + lenSize < dataLen && ++ctr <= 5) {
+            uint32_t nalSize = lenSize == 4 ? Bit::btohl(dataPointer + pos)
+                                            : (lenSize == 2 ? Bit::btohs(dataPointer + pos) : (uint8_t)dataPointer[pos]);
+            const uint8_t nalType = dataPointer[pos + lenSize] & 0x1f;
+            if (nalType == 0x07) { hasSPS = true; }
+            if (nalType == 0x08) { hasPPS = true; }
+            if (nalType == 0x09) { addEndNal = false; }
+            pos += nalSize + lenSize;
           }
+          if (hasSPS && hasPPS) { addInit = false; }
         }
 
         if (addEndNal && codec == "H264"){extraSize += 6;}
