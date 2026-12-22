@@ -3022,7 +3022,10 @@ namespace MP4{
     size_t count = 0;
     size_t offset = 78;
     while (offset <= payloadSize() - 8){
-      offset += getBoxLen(offset);
+      const uint64_t boxLen = getBoxLen(offset);
+      // A box that does not fit ends the list
+      if (boxLen < 8 || boxLen > payloadSize() - offset) { break; }
+      offset += boxLen;
       count++;
     }
     return count;
@@ -3187,7 +3190,10 @@ namespace MP4{
     size_t count = 0;
     size_t offset = getBoxOffset();
     while (offset <= payloadSize() - 8){
-      offset += getBoxLen(offset);
+      const uint64_t boxLen = getBoxLen(offset);
+      // A box that does not fit ends the list
+      if (boxLen < 8 || boxLen > payloadSize() - offset) { break; }
+      offset += boxLen;
       count++;
     }
     return count;

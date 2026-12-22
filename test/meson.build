@@ -1919,6 +1919,9 @@ test('An input leaves its processing buffer at the end of its source while the s
 binformstest = executable('binformstest', 'socket_binforms_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Numeric bandwidth exceptions work without configured address families', binformstest, suite: 'Sockets')
 
+mp4sampleentrytest = executable('mp4sampleentrytest', 'mp4_sample_entry_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('MP4 sample entries with a wrong box size are counted to an end', mp4sampleentrytest, suite: 'MP4')
+
 if get_option('WITH_AV') and python_program.found()
   test('FFmpeg codec mapping stays private and compiles once', python_program,
        args: [files('av_codec_build_contract.py'), meson.project_build_root()], suite: 'AV')
