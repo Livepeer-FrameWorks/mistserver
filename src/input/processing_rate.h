@@ -28,6 +28,15 @@ namespace Mist {
   /// holds or slows the ramp toward it.
   static const uint64_t PROCESSING_UNCONSTRAINED_SPEED = 32;
 
+  /// Whether the buffer sets the feed rate of its stream. It does while processes run, and for a
+  /// process-controlled stream whose resolved configuration has no process at all: nothing votes on
+  /// the rate then either, so the feed ramps toward the unconstrained speed. Without a rate the
+  /// input feeds at 1x, which turns remuxing a recording into a replay of it.
+  inline bool processingRateApplies(bool processesRunning, bool processControlled, bool processesResolved, size_t configuredProcesses) {
+    if (processesRunning) { return true; }
+    return processControlled && processesResolved && !configuredProcesses;
+  }
+
   /// Inputs to the generic feed-rate transition. Proc-specific knowledge stays
   /// on the ProcState page; this only combines normalized contract signals.
   struct ProcessingRateInput {

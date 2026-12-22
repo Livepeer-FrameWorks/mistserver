@@ -666,7 +666,9 @@ namespace Mist{
   }
 
   void InputBuffer::updateProcessingRate() {
-    if (runningProcs.empty()) { return; }
+    if (!processingRateApplies(!runningProcs.empty(), processControlledRealtime, processConfigResolved, configuredProcessCount)) {
+      return;
+    }
     uint64_t now = Util::bootMS();
     uint64_t interval = effectiveSpeed ? 1000 + rateJitterMs : 100;
     if (lastRateUpdateMs && now - lastRateUpdateMs < interval) { return; }
@@ -951,6 +953,8 @@ namespace Mist{
         } else {
           configuredProcesses = streamCfg.getMember("processes").asJSON();
         }
+        processConfigResolved = processOverrideResolved && !processingAdmissionPending(processOverride);
+        configuredProcessCount = configuredProcesses.isArray() ? configuredProcesses.size() : 0;
         /*LTS-END*/
         processControlledRealtime = streamCfg.getMember("process_controlled_realtime").asBool();
         checkProcesses(configuredProcesses);

@@ -181,6 +181,20 @@ int main() {
   decision = Mist::decideProcessingRate(rate);
   if (decision.speed != 6 || !decision.ramped) { return fail("a ramp should stop at the processor target"); }
 
+  if (!Mist::processingRateApplies(true, true, true, 1)) { return fail("running processes should set the feed rate"); }
+  if (!Mist::processingRateApplies(false, true, true, 0)) {
+    return fail("a processing stream configured without processes should still have its feed rate set");
+  }
+  if (Mist::processingRateApplies(false, true, false, 0)) {
+    return fail("a processing stream whose processes are not resolved yet should keep the 1x fallback");
+  }
+  if (Mist::processingRateApplies(false, true, true, 1)) {
+    return fail("a processing stream whose configured process has not started should keep the 1x fallback");
+  }
+  if (Mist::processingRateApplies(false, false, true, 0)) {
+    return fail("a stream that is not process-controlled should not have its feed rate set");
+  }
+
   ProcExitState exitState;
   exitState.log("CLEAN", 0, "clean exit");
   exitState.log("RETRY", 1, "retryable exit");

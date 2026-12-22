@@ -25,6 +25,9 @@ namespace Mist{
     JSON::Value processOverride; /*LTS*/
     bool processOverrideResolved; /*LTS*/
     uint64_t processOverrideRetryAt{0};
+    // The processes of the stream as last read from its resolved configuration, for the feed rate.
+    bool processConfigResolved{false};
+    size_t configuredProcessCount{0};
     // Every publisher left a live buffer; the next one re-resolves STREAM_PROCESS.
     bool publisherSessionEnded;
     uint64_t bufferTime;
