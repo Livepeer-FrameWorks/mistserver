@@ -6,6 +6,7 @@
 #include "procs.h"
 #include "stream.h"
 #include "timing.h"
+#include "triggers.h"
 
 #include <ctype.h>
 #include <fcntl.h>
@@ -1249,27 +1250,17 @@ namespace Comms{
     return result;
   }
 
-  static std::string payloadLine(const std::string & value) {
-    std::string line;
-    line.reserve(value.size());
-    for (char c : value) {
-      if (c != '\n' && c != '\r') { line += c; }
-    }
-    return line;
-  }
-
   std::string userNewPayload(const std::string & streamName, const std::string & host, const std::string & token,
                              const std::string & protocol, const std::string & reqUrl, const std::string & sessionId, bool validToken,
                              const std::string & origin, const std::string & referer, const std::string & userAgent) {
-    return streamName + "\n" + host + "\n" + token + "\n" + protocol + "\n" + reqUrl + "\n" + sessionId + "\n" +
-      (validToken ? "true" : "false") + "\n" + origin + "\n" + referer + "\n" + payloadLine(userAgent) + "\n";
+    return Triggers::payload({streamName, host, token, protocol, reqUrl, sessionId, validToken ? "true" : "false",
+                              origin, referer, userAgent, ""});
   }
 
   std::string playRewritePayload(const std::string & streamName, const std::string & host,
                                  const std::string & connector, const std::string & reqUrl, const std::string & origin,
                                  const std::string & referer, const std::string & token, const std::string & userAgent) {
-    return streamName + "\n" + host + "\n" + connector + "\n" + reqUrl + "\n" + payloadLine(origin) + "\n" +
-      payloadLine(referer) + "\n" + payloadLine(token) + "\n" + payloadLine(userAgent) + "\n";
+    return Triggers::payload({streamName, host, connector, reqUrl, origin, referer, token, userAgent, ""});
   }
 
   /// Returns the resolved stream of this viewer's live, admitted session on the statistics

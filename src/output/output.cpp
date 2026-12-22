@@ -340,7 +340,7 @@ namespace Mist{
     }
     sought = false;
     if (Triggers::shouldTrigger("CONN_PLAY", streamName)){
-      std::string payload = streamName + "\n" + getConnectedHost() + "\n" + capa["name"].asStringRef() + "\n" + reqUrl;
+      std::string payload = Triggers::payload({streamName, getConnectedHost(), capa["name"].asStringRef(), reqUrl});
       if (!Triggers::doTrigger("CONN_PLAY", payload, streamName)){
         onFail("Not allowed to play (CONN_PLAY)");
       }
@@ -584,8 +584,7 @@ namespace Mist{
         JSON::Value defStrmJson = Util::getGlobalConfig("defaultStream");
         std::string defStrm = defStrmJson.asString();
         if (Triggers::shouldTrigger("DEFAULT_STREAM", streamName)){
-          std::string payload = defStrm + "\n" + streamName + "\n" + getConnectedHost() + "\n" +
-                                capa["name"].asStringRef() + "\n" + reqUrl;
+          std::string payload = Triggers::payload({defStrm, streamName, getConnectedHost(), capa["name"].asStringRef(), reqUrl});
           // The return value is ignored, because the response (defStrm in this case) tells us what to do next, if anything.
           Triggers::doTrigger("DEFAULT_STREAM", payload, streamName, false, defStrm);
         }
@@ -2445,8 +2444,7 @@ namespace Mist{
     }
     // Handle CONN_OPEN trigger, if needed
     if (Triggers::shouldTrigger("CONN_OPEN", streamName)){
-      std::string payload =
-          streamName + "\n" + getConnectedHost() + "\n" + capa["name"].asStringRef() + "\n" + reqUrl;
+      std::string payload = Triggers::payload({streamName, getConnectedHost(), capa["name"].asStringRef(), reqUrl});
       if (!Triggers::doTrigger("CONN_OPEN", payload, streamName)){return 1;}
     }
     /*LTS-END*/
@@ -2678,8 +2676,7 @@ namespace Mist{
             parseData = false;
             // Run CONN_STOP
             if (Triggers::shouldTrigger("CONN_STOP", streamName)){
-              std::string payload =
-                  streamName + "\n" + getConnectedHost() + "\n" + capa["name"].asStringRef() + "\n";
+              std::string payload = Triggers::payload({streamName, getConnectedHost(), capa["name"].asStringRef(), ""});
               Triggers::doTrigger("CONN_STOP", payload, streamName);
             }
             // Potentially allow intercepting with onFinish
@@ -2801,9 +2798,8 @@ namespace Mist{
             }
 
             if (isRecordingToFile && Triggers::shouldTrigger("RECORDING_SEGMENT", streamName)) {
-              std::string payload = streamName + "\n" + currentTarget + "\n" +
-                JSON::Value(lastPacketTime - currentStartTime).asString() + "\n" +
-                JSON::Value(currentStartTime).asString() + "\n" + JSON::Value(lastPacketTime).asString();
+              std::string payload = Triggers::payload({streamName, currentTarget, std::to_string(lastPacketTime - currentStartTime),
+                                                       std::to_string(currentStartTime), std::to_string(lastPacketTime)});
               Triggers::doTrigger("RECORDING_SEGMENT", payload, streamName);
             }
 
@@ -2952,8 +2948,8 @@ namespace Mist{
     if (myConn && myConn.isChunkedMode()) { myConn.SendNow(0, 0); }
 
     if (isRecordingToFile && Triggers::shouldTrigger("RECORDING_SEGMENT", streamName)) {
-      std::string payload = streamName + "\n" + currentTarget + "\n" + JSON::Value(lastPacketTime - currentStartTime).asString() +
-        "\n" + JSON::Value(currentStartTime).asString() + "\n" + JSON::Value(lastPacketTime).asString();
+      std::string payload = Triggers::payload({streamName, currentTarget, std::to_string(lastPacketTime - currentStartTime),
+                                               std::to_string(currentStartTime), std::to_string(lastPacketTime)});
       Triggers::doTrigger("RECORDING_SEGMENT", payload, streamName);
     }
 
@@ -2972,14 +2968,15 @@ namespace Mist{
             T["type"] = M.getType(it.first);
           }
         }
-        std::string payload = streamName + "\n" + getConnectedHost() + "\n" + capa["name"].asStringRef() + "\n" +
-          std::to_string(getpid()) + "\n" + Util::mRExitReason + "\n" + Util::exitReason + "\n" + tracks.toString();
+        std::string payload =
+          Triggers::payload({streamName, getConnectedHost(), capa["name"].asStringRef(), std::to_string(getpid()),
+                             Util::mRExitReason, Util::exitReason, tracks.toString()});
         Triggers::doTrigger("PUSH_INPUT_CLOSE", payload, streamName);
       }
     }
 
     if (Triggers::shouldTrigger("CONN_CLOSE", streamName)){
-      std::string payload = streamName + "\n" + getConnectedHost() + "\n" + capa["name"].asStringRef() + "\n" + reqUrl;
+      std::string payload = Triggers::payload({streamName, getConnectedHost(), capa["name"].asStringRef(), reqUrl});
       Triggers::doTrigger("CONN_CLOSE", payload, streamName);
     }
     if (myConn && myConn.isChunkedMode()) {
@@ -3851,9 +3848,7 @@ namespace Mist{
   std::string Output::getExitTriggerPayload(bool includeTrackSummary) {
     uint64_t rightNow = Util::epoch();
     std::stringstream payl;
-    payl << streamName << '\n';
-    payl << config->getString("target") << '\n';
-    payl << capa["name"].asStringRef() << '\n';
+    payl << Triggers::payload({streamName, config->getString("target"), capa["name"].asStringRef(), ""});
     payl << myConn.dataUp() << '\n';
     payl << (Util::bootSecs() - myConn.connTime()) << '\n';
     payl << (rightNow - (Util::bootSecs() - myConn.connTime())) << '\n';
@@ -3866,7 +3861,7 @@ namespace Mist{
     payl << firstPacketTime << '\n';
     payl << lastPacketTime << '\n';
     payl << Util::mRExitReason << '\n';
-    payl << Util::exitReason << '\n';
+    payl << Triggers::payloadLine(Util::exitReason) << '\n';
     if (includeTrackSummary) {
       JSON::Value tracks;
       std::set<size_t> selectedTracks;
@@ -4079,7 +4074,7 @@ namespace Mist{
     }
 
     if (Triggers::shouldTrigger("STREAM_PUSH", streamName)){
-      std::string payload = streamName + "\n" + getConnectedHost() + "\n" + capa["name"].asStringRef() + "\n" + reqUrl;
+      std::string payload = Triggers::payload({streamName, getConnectedHost(), capa["name"].asStringRef(), reqUrl});
       if (!Triggers::doTrigger("STREAM_PUSH", payload, streamName)){
         WARN_MSG("Push from %s rejected by STREAM_PUSH trigger", getConnectedHost().c_str());
         pushing = false;

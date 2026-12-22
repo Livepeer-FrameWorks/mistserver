@@ -172,7 +172,8 @@ namespace Controller{
     }
 
     if (Triggers::shouldTrigger("PUSH_END", p[1].asStringRef())){
-      std::string payload = p[0u].asString() + "\n" + p[1u].asString() + "\n" + p[2u].asString() + "\n" + p[3u].asString() + "\n" + p[4u].toString() + "\n" + p[5u].toString();
+      std::string payload = Triggers::payload(
+        {p[0u].asString(), p[1u].asString(), p[2u].asString(), p[3u].asString(), p[4u].toString(), p[5u].toString()});
       Triggers::doTrigger("PUSH_END", payload, p[1].asStringRef());
     }
 

@@ -35,6 +35,24 @@
 
 namespace Triggers{
 
+  std::string payloadLine(const std::string & value) {
+    std::string line;
+    line.reserve(value.size());
+    for (const char c : value) {
+      if (c != '\n' && c != '\r' && c) { line += c; }
+    }
+    return line;
+  }
+
+  std::string payload(std::initializer_list<std::string> fields) {
+    std::string out;
+    for (const std::string & field : fields) {
+      if (&field != fields.begin()) { out += '\n'; }
+      out += payloadLine(field);
+    }
+    return out;
+  }
+
   Action actionFromString(const std::string & value) {
     std::string normalized = value;
     std::transform(normalized.begin(), normalized.end(), normalized.begin(), ::tolower);

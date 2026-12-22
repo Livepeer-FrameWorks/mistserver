@@ -31,5 +31,18 @@ int main() {
       "pb\nh\nHTTP\nu\no\nr\nabc\nagentX-Injected: 1\n") {
     return fail("line breaks inside a value must be dropped");
   }
+  // The request URL, the stream name and the zero byte that ends a payload early as well.
+  if (Comms::playRewritePayload("p\nb", "h", "HTTP", "u\nforged\r\n", "", "", std::string("a\0b", 3), "") !=
+      "pb\nh\nHTTP\nuforged\n\n\nab\n\n") {
+    return fail("no field may add a line or end the payload");
+  }
+  if (Comms::playRewritePayload("pb", "h", "HTTP", "u/\xC3\xA9\xE2\x9C\x93\xF0\x9F\x8E\xA5", "", "", "", "\xE2\x80\xA8") !=
+      "pb\nh\nHTTP\nu/\xC3\xA9\xE2\x9C\x93\xF0\x9F\x8E\xA5\n\n\n\n\xE2\x80\xA8\n") {
+    return fail("UTF-8 text must stay as it is");
+  }
+  if (Comms::userNewPayload("s\nx", "h", "t\no", "HTTP", "u\r\nforged", "id", false, "o\n", "r\nr", "a\nb") !=
+      "sx\nh\nto\nHTTP\nuforged\nid\nfalse\no\nrr\nab\n") {
+    return fail("a USER_NEW field added a line");
+  }
   return 0;
 }

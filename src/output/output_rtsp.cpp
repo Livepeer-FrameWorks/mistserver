@@ -411,7 +411,7 @@ namespace Mist{
             if (!qUrl.host.size()) { qUrl.host = myConn.getBoundAddress(); }
             if (!qUrl.port.size()) { qUrl.port = config->getOption("port").asString(); }
             std::string payload =
-              qUrl.getUrl() + "\n" + getConnectedHost() + "\n" + streamName + "\n" + capa["name"].asStringRef();
+              Triggers::payload({qUrl.getUrl(), getConnectedHost(), streamName, capa["name"].asStringRef()});
             std::string newStream = streamName;
             Triggers::doTrigger("PUSH_REWRITE", payload, "", false, newStream);
             if (!newStream.size()) {

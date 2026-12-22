@@ -1165,8 +1165,10 @@ void Util::sendUDPApi(JSON::Value & cmd){
 /// target gets variables replaced and may be altered by the PUSH_OUT_START trigger response.
 /// Attempts to match the altered target to an output that can push to it.
 pid_t Util::startPush(const std::string & streamname, std::string & target, int debugLvl, const JSON::Value & params) {
+  // The target that a handler approves is the one that is used.
+  target = Triggers::payloadLine(target);
   if (Triggers::shouldTrigger("PUSH_OUT_START", streamname)){
-    std::string payload = streamname + "\n" + target;
+    std::string payload = Triggers::payload({streamname, target});
     std::string filepath_response = target;
     Triggers::Result triggerResult;
     triggerResult.response = filepath_response;

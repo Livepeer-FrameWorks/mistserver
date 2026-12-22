@@ -368,7 +368,7 @@ namespace Mist {
             reqUrl.host = config->getString("interface");
             reqUrl.args = "streamid=" + Encodings::URL::encode(sName);
             std::string payload =
-              reqUrl.getUrl() + "\n" + getConnectedHost() + "\n" + streamName + "\n" + capa["name"].asStringRef();
+              Triggers::payload({reqUrl.getUrl(), getConnectedHost(), streamName, capa["name"].asStringRef()});
             std::string newStream = streamName;
             Triggers::doTrigger("PUSH_REWRITE", payload, "", false, newStream);
             if (!newStream.size()) {

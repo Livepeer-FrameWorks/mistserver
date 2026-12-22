@@ -501,20 +501,11 @@ int main(int argc, char **argv){
       streamTimes << (streamTimes.str().size() ? "," : "") << it->second;
     }
 
-    std::stringstream summary;
-    summary << thisToken << "\n"
-          << streamSummary.str() << "\n"
-          << connectorSummary.str() << "\n"
-          << hostSummary.str() << "\n"
-          << globalTime << "\n"
-          << globalUp << "\n"
-          << globalDown << "\n"
-          << sessions.getTags() << "\n"
-          << hostTimes.str() << "\n"
-          << connectorTimes.str() << "\n"
-          << streamTimes.str() << "\n"
-          << thisSessionId;
-    Triggers::doTrigger("USER_END", summary.str(), thisStreamName);
+    const std::string summary =
+      Triggers::payload({thisToken, streamSummary.str(), connectorSummary.str(), hostSummary.str(),
+                         std::to_string(globalTime), std::to_string(globalUp), std::to_string(globalDown),
+                         sessions.getTags(), hostTimes.str(), connectorTimes.str(), streamTimes.str(), thisSessionId});
+    Triggers::doTrigger("USER_END", summary, thisStreamName);
   }
 
   if (!thisType && shouldSleep){

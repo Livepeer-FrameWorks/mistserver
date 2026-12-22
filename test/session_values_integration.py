@@ -13,6 +13,7 @@ usage: session_values_integration.py MODE BUILD_DIR PROBE [OLD_BUILD_DIR OLD_PRO
 that every combination of versions lets in the same viewers with the same data as that version.
 """
 import base64
+import copy
 import hashlib
 import hmac
 import http.server
@@ -397,15 +398,21 @@ def run(caller_probe, caller_build, session_build, strict):
 
 
 def without_agent(payload):
-    """A USER_NEW payload of this version as versions before the User-Agent line write it. Other values
-    can hold line breaks, so the User-Agent is found from the end, where it is the last line."""
+    """A USER_NEW payload of this version as versions before the User-Agent line write it. The
+    User-Agent is the last line."""
     return payload[:-1].rpartition(b'\n')[0] + b'\n'
+
+
+def one_line(value):
+    """A value as a payload of this version has it: without what would end its line or the payload."""
+    return value.replace(b'\r', b'').replace(b'\n', b'').replace(b'\0', b'')
 
 
 def expected(outcome, agent=True):
     """Checks the outcome of one build against what was sent. Versions before the User-Agent line
-    pass agent=False."""
+    pass agent=False; they also write line breaks in the other values as they are."""
     problems = []
+    field = one_line if agent else (lambda value: value)
     for batch in cases():
         for case in batch:
             got = outcome[case.name]
@@ -419,10 +426,9 @@ def expected(outcome, agent=True):
             if bool(payloads) != decides:
                 problems.append((case.name, 'USER_NEW ran %d times' % len(payloads)))
             for payload in payloads:
-                # The User-Agent line drops line breaks, so a value cannot add or shift lines.
-                tail = b'\n'.join([case.token, case.protocol, case.url, got['id'].encode(), b'false', case.origin,
-                                   case.referer] + ([case.agent.replace(b'\r', b'').replace(b'\n', b'')] if agent else [])
-                                  + [b''])
+                # Every line drops line breaks, so a value cannot add or shift lines.
+                tail = b'\n'.join([field(case.token), field(case.protocol), field(case.url), got['id'].encode(), b'false',
+                                   field(case.origin), field(case.referer)] + ([field(case.agent)] if agent else []) + [b''])
                 if not payload.startswith(case.stream + b'\n') or not payload.endswith(b'\n' + tail):
                     problems.append((case.name, 'another USER_NEW payload'))
             if payloads and got['allowed'] != allowed(payloads[0]):
@@ -432,7 +438,7 @@ def expected(outcome, agent=True):
                 problems.append((case.name, 'allowed' if got['allowed'] else 'denied'))
             # Sessions with another answer, or that ended before this, do not say what they did yet.
             for payload in got.get('USER_END', []):
-                if not payload.startswith(case.token + b'\n') or not payload.endswith(b'\n' + got['id'].encode()):
+                if not payload.startswith(field(case.token) + b'\n') or not payload.endswith(b'\n' + got['id'].encode()):
                     problems.append((case.name, 'another USER_END payload'))
             if viewer and got['allowed'] and len(got.get('USER_END', [])) != 1:
                 problems.append((case.name, 'USER_END ran %d times' % len(got.get('USER_END', []))))
@@ -523,16 +529,22 @@ def main():
                                        ('new starts old', (probe, build, old_build), False),
                                        ('old starts new', (old_probe, old_build, build), False)):
             outcome, problems = run(*versions, strict=strict)
+            old = copy.deepcopy(reference)
             for case in outcome:
-                for which in (outcome[case], reference[case]):
+                for which in (outcome[case], old[case]):
                     # A refusal that nobody sees can differ in how long it took to be noticed.
                     which.setdefault('USER_NEW', [])
             if versions[2] == build:
                 # Sessions of the old version write no User-Agent line; the values mode checks it.
                 for case in outcome:
                     outcome[case]['USER_NEW'] = [without_agent(payload) for payload in outcome[case]['USER_NEW']]
-            different = [describe((case, outcome[case], reference[case])) for case in reference
-                         if outcome[case] != reference[case]]
+                # Those of the old version write line breaks in a value as they are; the values mode checks that too.
+                for case in outcome:
+                    if case.endswith('newline'):
+                        for which in (outcome[case], old[case]):
+                            which['USER_NEW'], which['USER_END'] = [], []
+            different = [describe((case, outcome[case], old[case])) for case in old
+                         if outcome[case] != old[case]]
             assert not different, (name, 'differs from the old version', different)
             kinds = sorted({problem[0] for problem in problems})
             print('%s: %d sessions have the same ID, decision and payloads as with the old version' % (name, len(outcome)))

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <string>
 
 namespace JSON {
@@ -20,6 +21,14 @@ namespace Triggers {
 
       Result() : action(ACT_VALUE), handlerFailed(false) {}
   };
+
+  /// A value as one line of a payload: without its line breaks and zero bytes, which would start
+  /// another line or end the payload. Every other byte stays, so UTF-8 text is unchanged.
+  std::string payloadLine(const std::string & value);
+
+  /// The payload of a trigger with one field per line. Its handlers find a field by its line
+  /// number, so no value can add a line. An empty last field ends the payload with a line break.
+  std::string payload(std::initializer_list<std::string> fields);
 
   Action actionFromString(const std::string & value);
   const char *actionName(Action action);

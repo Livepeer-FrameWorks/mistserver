@@ -937,11 +937,9 @@ namespace Mist{
   void Input::doInputAbortTrigger(pid_t pid, char *mRExitReason, char *exitReason){
     // Calculate variables required for the trigger
     if (Util::Config::binaryType == Util::INPUT && Triggers::shouldTrigger("INPUT_ABORT", streamName)){
-      std::ostringstream pidString;
-      pidString << pid;
-      std::string payload = streamName + "\n" + config->getString("input") + "\n" \
-        + "MistIn" + capa["name"].asString() + "\n" + pidString.str() + "\n" \
-        + mRExitReason + "\n" + exitReason;
+      std::string payload = Triggers::payload({streamName, config->getString("input"), "MistIn" + capa["name"].asString(),
+                                               std::to_string(pid), mRExitReason, ""}) +
+        exitReason;
       Triggers::doTrigger("INPUT_ABORT", payload, streamName);
     }
   }

@@ -362,8 +362,7 @@ namespace Mist{
         JSON::Value defStrmJson = Util::getGlobalConfig("defaultStream");
         std::string defStrm = defStrmJson.asString();
         if (Triggers::shouldTrigger("DEFAULT_STREAM", streamName)){
-          std::string payload = defStrm + "\n" + streamName + "\n" + getConnectedHost() + "\n" +
-                                capa["name"].asStringRef() + "\n" + reqUrl;
+          std::string payload = Triggers::payload({defStrm, streamName, getConnectedHost(), capa["name"].asStringRef(), reqUrl});
           // The return value is ignored, because the response (defStrm in this case) tells us what to do next, if anything.
           Triggers::doTrigger("DEFAULT_STREAM", payload, streamName, false, defStrm);
         }

@@ -176,7 +176,7 @@ namespace Socket{
       const Socket::Address & remoteAddr = ((UDPConnection *)((void **)ptrs)[1])->getRemoteAddr();
       std::string sid(streamid);
       Util::replace(sid, "\n", "\\n");
-      std::string payload = localAddr.toString() + "\n" + remoteAddr.toString() + "\n" + sid;
+      std::string payload = Triggers::payload({localAddr.toString(), remoteAddr.toString(), sid});
       std::string newArgs;
       Triggers::doTrigger("SRT_ACCEPT", payload, "", false, newArgs);
       if (!newArgs.size()) { return -1; }
