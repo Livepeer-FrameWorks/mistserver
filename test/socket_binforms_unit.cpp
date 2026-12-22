@@ -11,6 +11,26 @@ namespace {
 } // namespace
 
 int main() {
+  int failures = 0;
+  // Before the resolver is replaced, because an address in this form comes from the system's resolver
+  const struct {
+      const char *host;
+      const char *range;
+      bool match;
+  } ranges[] = {
+    {"192.0.2.7", "192.0.2.0/24", true},     {"203.0.113.9", "192.0.2.0/24", false},
+    {"192.0.2.7", "192.0.2.7", true},        {"192.0.2.8", "192.0.2.7", false},
+    {"192.0.2.7", "2001:db8::/32", false},   {"2001:db8::1", "2001:db8::/32", true},
+    {"2001:db9::1", "2001:db8::/32", false}, {"2001:db8::1", "192.0.2.0/24", false},
+  };
+  for (const auto & test : ranges) {
+    const std::string host = Socket::getBinForms(test.host).substr(0, 16);
+    if (Socket::isBinAddress(host, test.range) != test.match) {
+      std::cerr << test.host << (test.match ? " must" : " must not") << " match " << test.range << std::endl;
+      ++failures;
+    }
+  }
+
   Socket::setAddrInfoResolver(noAddressConfigured);
   const std::string zero(16, '\0');
   const struct {
@@ -24,7 +44,6 @@ int main() {
     {"192.0.2.7/24", std::string(10, '\0') + std::string("\xff\xff\xc0\x00\x02\x07", 6), 120},
     {"192.0.2.7", std::string(10, '\0') + std::string("\xff\xff\xc0\x00\x02\x07", 6), 128},
   };
-  int failures = 0;
   for (const auto & test : cases) {
     std::string got = Socket::getBinForms(test.text);
     if (got.size() != 17 || got.substr(0, 16) != test.bytes || (unsigned char)got[16] != test.prefix) {
