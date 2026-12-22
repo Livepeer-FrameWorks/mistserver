@@ -1392,6 +1392,7 @@ namespace Mist {
     if (isRecording() && !customAudioRead) {
       customAudioRead = true;
       const std::string sources = targetParams["replace_audio"];
+      const uint64_t deadline = Util::bootMS() + 10000;
       for (size_t start = 0; start < sources.size() && !customAudio.size();) {
         const size_t end = std::min(sources.find(',', start), sources.size());
         const std::string source = sources.substr(start, end - start);
@@ -1400,10 +1401,7 @@ namespace Mist {
           targetParams["audio"] = source;
           break;
         }
-        HTTP::URIReader inAAC;
-        if (inAAC.open(source)) { inAAC.readAll(customAudio); }
-        keepWholeADTSFrames(customAudio);
-        if (!customAudio.size()) { WARN_MSG("No AAC audio in a source for custom audio; skipping it"); }
+        if (!fetchReplaceAudio(source, customAudio, deadline)) { WARN_MSG("Skipping a source for custom audio"); }
       }
       hasCustomAudio = customAudio.size();
       customAudioIterator = 0;

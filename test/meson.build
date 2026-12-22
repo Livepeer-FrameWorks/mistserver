@@ -2080,6 +2080,9 @@ ebmlsubtitleinputtest = executable('ebmlsubtitleinputtest', 'ebml_subtitle_input
 test('Matroska UTF8 subtitles retain the upstream input mapping', ebmlsubtitleinputtest, suite: 'EBML')
 rtmpcodecpolicytest = executable('rtmpcodecpolicytest', 'rtmp_codec_policy_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('RTMP enhanced audio advertises only codecs with packet writers', rtmpcodecpolicytest, suite: 'RTMP')
+rtmpreplaceaudiotest = executable('rtmpreplaceaudiotest', 'rtmp_replace_audio_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('Custom audio of a push comes from HTTP servers it may reach, within limits', rtmpreplaceaudiotest, suite: 'RTMP',
+     timeout: 90)
 tsprivatereadinesstest = executable('tsprivatereadinesstest', 'ts_private_readiness_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Unknown private PIDs do not delay H264 AAC transport readiness', tsprivatereadinesstest, suite: 'TS')
 

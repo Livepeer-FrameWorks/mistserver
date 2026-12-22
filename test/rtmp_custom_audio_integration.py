@@ -115,6 +115,15 @@ def main():
                 print('%s %s %s%s' % ('PASS' if ok else 'FAIL', path, name, detail), flush=True)
                 if not ok:
                     failures.append(path + ' ' + name)
+        # A push's target may come from whoever owns the stream, so it cannot name files of this host.
+        local = f.root / 'local.aac'
+        local.write_bytes(VALID)
+        for source in (str(local), 'file://' + str(local)):
+            sizes, code = push(f, build, ffmpeg, source)
+            ok = code == 0 and bool(sizes['video']) and not sizes['audio']
+            print('%s a push does not send the file %s' % ('PASS' if ok else 'FAIL', source), flush=True)
+            if not ok:
+                failures.append(source)
         assert not failures, failures
         success = True
     finally:
