@@ -165,8 +165,10 @@ if ! wait_for_log 'Started process .*MistProcAV' 2 60; then
   echo "the audio processor was not restarted after its source track was removed" >&2
   exit 1
 fi
-restarted_at=$(log_count 'opus track index is')
-if ! wait_for_log 'opus track index is' $((restarted_at + 1)) 30; then
+# The restarted processor is the second one started; it can report its opus track before this
+# script reads the log again, so its own report is waited for, by its PID.
+restarted_pid=$(grep -E 'Started process [0-9]+: .*MistProcAV' "$work/controller.log" | sed -n '2s/.*Started process \([0-9]*\):.*/\1/p')
+if ! wait_for_log "\\($restarted_pid\\) INFO: opus track index is" 1 30; then
   echo "the restarted audio processor produced no opus output" >&2
   exit 1
 fi
