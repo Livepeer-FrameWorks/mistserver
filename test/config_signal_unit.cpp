@@ -9,6 +9,37 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+// glibc routes the allocations of the C library through these too. A sanitizer replaces malloc itself.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#define SANITIZED 1
+#endif
+#endif
+#if defined(__GLIBC__) && !defined(SANITIZED)
+#define COUNTS_ALLOCATIONS 1
+static volatile sig_atomic_t countAllocations = 0;
+static volatile sig_atomic_t allocations = 0;
+extern "C" {
+  void *__libc_malloc(size_t size);
+  void *__libc_calloc(size_t count, size_t size);
+  void *__libc_realloc(void *ptr, size_t size);
+  void *malloc(size_t size) __THROW {
+    if (countAllocations) { allocations = allocations + 1; }
+    return __libc_malloc(size);
+  }
+  void *calloc(size_t count, size_t size) __THROW {
+    if (countAllocations) { allocations = allocations + 1; }
+    return __libc_calloc(count, size);
+  }
+  void *realloc(void *ptr, size_t size) __THROW {
+    if (countAllocations) { allocations = allocations + 1; }
+    return __libc_realloc(ptr, size);
+  }
+}
+#endif
+
 namespace {
   volatile sig_atomic_t diagnosticCalls = 0;
   volatile sig_atomic_t unrelatedCalls = 0;
@@ -96,6 +127,27 @@ namespace {
     raise(SIGTERM);
     assert(!config.is_active);
   }
+
+#ifdef COUNTS_ALLOCATIONS
+  /// The handler may interrupt the heap allocator, so it allocates nothing: not for the first stop
+  /// signal, which logs the exit reason, not for repeated ones and not for an exited child.
+  void signalHandlerNeverAllocates() {
+    Util::Config config("config-signal-test");
+    config.activate();
+    config.installDefaultChildSignalHandler();
+    Util::printDebugLevel = 10;
+    const int signals[] = {SIGCHLD, SIGPIPE, SIGTERM, SIGINT, SIGHUP, SIGTERM, SIGTERM, SIGTERM, SIGTERM};
+    for (int signum : signals) {
+      allocations = 0;
+      countAllocations = 1;
+      raise(signum);
+      countAllocations = 0;
+      if (allocations) { fprintf(stderr, "the handler of signal %d allocated %d times\n", signum, (int)allocations); }
+      assert(!allocations);
+    }
+    assert(!config.is_active);
+  }
+#endif
 
   /// A process that is already stopping keeps receiving stop signals: MistUtilNuke repeats its stop
   /// every 10 ms, and a buffer's exit handler adds its own. Each one may interrupt the heap
@@ -194,6 +246,9 @@ int main() {
   runChild(explicitIgnoreIsPreserved);
   runChild(shutdownAndUnrelatedSignalsKeepTheirContracts);
   runChild(componentConstructionCannotOverwriteProcessType);
+#ifdef COUNTS_ALLOCATIONS
+  runChild(signalHandlerNeverAllocates);
+#endif
   repeatedStopSignalsDuringHeapUseAreHarmless();
   return 0;
 }

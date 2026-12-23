@@ -764,6 +764,22 @@ static int signalLogLevel(int signum) {
   return DLVL_DEVEL;
 }
 
+/// Name of a signal, for the signal handler. strsignal allocates in glibc, which deadlocks or
+/// corrupts the heap of a process the signal interrupted inside malloc.
+static const char *signalName(int signum) {
+  switch (signum) {
+    case SIGINT: return "Interrupt";
+    case SIGTERM: return "Terminated";
+    case SIGHUP: return "Hangup";
+    case SIGCHLD: return "Child exited";
+    case SIGPIPE: return "Broken pipe";
+    case SIGFPE: return "Floating point exception";
+    case SIGUSR1: return "User defined signal 1";
+    case SIGUSR2: return "User defined signal 2";
+    default: return "unnamed";
+  }
+}
+
 /// Basic signal handler. Sets is_active to false if it receives
 /// a SIGINT, SIGHUP or SIGTERM signal, reaps children for the SIGCHLD
 /// signal, and ignores all other signals.
@@ -792,9 +808,9 @@ void Util::Config::signal_handler(int signum, siginfo_t *sigInfo, void *ignore){
     case SI_TIMER:
     case SI_ASYNCIO:
     case SI_MESGQ:
-      logExitReason(ER_CLEAN_SIGNAL, "signal %s (%d) from process %d", strsignal(signum), signum, sigInfo->si_pid);
+      logExitReason(ER_CLEAN_SIGNAL, "signal %s (%d) from process %d", signalName(signum), signum, sigInfo->si_pid);
       break;
-    default: logExitReason(ER_CLEAN_SIGNAL, "signal %s (%d)", strsignal(signum), signum);
+    default: logExitReason(ER_CLEAN_SIGNAL, "signal %s (%d)", signalName(signum), signum);
     }
     stop_requested = true;
     is_active = false;
@@ -805,9 +821,9 @@ void Util::Config::signal_handler(int signum, siginfo_t *sigInfo, void *ignore){
     case SI_TIMER:
     case SI_ASYNCIO:
     case SI_MESGQ:
-      DEBUG_MSG(signalLogLevel(signum), "Received signal %s (%d) from process %d", strsignal(signum), signum, sigInfo->si_pid);
+      DEBUG_MSG(signalLogLevel(signum), "Received signal %s (%d) from process %d", signalName(signum), signum, sigInfo->si_pid);
       break;
-    default: DEBUG_MSG(signalLogLevel(signum), "Received signal %s (%d)", strsignal(signum), signum); break;
+    default: DEBUG_MSG(signalLogLevel(signum), "Received signal %s (%d)", signalName(signum), signum); break;
     }
     break;
   case SIGCHLD:{// when a child dies, reap it.
@@ -817,7 +833,7 @@ void Util::Config::signal_handler(int signum, siginfo_t *sigInfo, void *ignore){
       ret = waitpid(-1, &status, WNOHANG);
       if (ret < 0 && errno != EINTR){break;}
     }
-    HIGH_MSG("Received signal %s (%d) from process %d", strsignal(signum), signum, sigInfo->si_pid);
+    HIGH_MSG("Received signal %s (%d) from process %d", signalName(signum), signum, sigInfo->si_pid);
     break;
   }
   case SIGPIPE:
