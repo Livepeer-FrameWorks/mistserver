@@ -389,11 +389,20 @@ input_pid=$!
 wait_for 30 "the stream buffer to start its processes" "$work/input.log" 'Processing rate changed'
 
 # Samples the keep-away (measured jitter) of every track twice a second: "index type codec source ms".
+# A probe that opens the stream just after it ended waits for it to come back, so stopping the
+# sampler stops its running probe too.
 start_keepaway_sampler() {
-  while :; do
-    TMP="$ipc_root" "$keepaway_probe" "$stream" >>"$work/keepaway.txt" 2>/dev/null || true
-    sleep 0.5
-  done &
+  (
+    probe_pid=
+    trap 'if [ -n "$probe_pid" ]; then kill -KILL "$probe_pid" 2>/dev/null || true; fi; exit 0' TERM
+    while :; do
+      TMP="$ipc_root" "$keepaway_probe" "$stream" >>"$work/keepaway.txt" 2>/dev/null &
+      probe_pid=$!
+      wait "$probe_pid" || true
+      probe_pid=
+      sleep 0.5
+    done
+  ) &
   sampler_pid=$!
 }
 
