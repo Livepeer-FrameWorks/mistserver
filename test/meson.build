@@ -2248,7 +2248,7 @@ if host_machine.system() != 'windows' and get_option('WITH_AV') and ffmpeg_progr
   test('A configured process that keeps exiting does not hold the recordings of its stream', find_program('python3'),
        args: [files('crashing_process_recording_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInBuffer'), exec_tgts.get('MistOutHTTP'),
-                 exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistOutWebRTC'), exec_tgts.get('MistOutEBML'),
+                 exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistOutEBML'),
                  exec_tgts.get('MistOutHLS'), exec_tgts.get('MistOutMP4'), exec_tgts.get('MistOutRTMP'),
                  exec_tgts.get('MistProcThumbs'), exec_tgts.get('MistSession'), exec_tgts.get('MistUtilLog'),
                  exec_tgts.get('MistUtilNuke')],

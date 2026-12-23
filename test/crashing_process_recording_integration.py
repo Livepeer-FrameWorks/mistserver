@@ -44,7 +44,7 @@ try:
     private = Path(tempfile.mkdtemp(prefix='crash-proc-', dir=build))
     (private / "lib").symlink_to(build / "lib", target_is_directory=True)
     (private / "subprojects").symlink_to(build / "subprojects", target_is_directory=True)
-    for name in ('MistController', 'MistInBuffer', 'MistOutHTTP', 'MistOutHTTPTS', 'MistOutWebRTC', 'MistOutEBML',
+    for name in ('MistController', 'MistInBuffer', 'MistOutHTTP', 'MistOutHTTPTS', 'MistOutEBML',
                  'MistOutHLS', 'MistOutMP4', 'MistOutRTMP', 'MistSession', 'MistUtilLog', 'MistUtilNuke'):
         source = build / name
         if name == 'MistInBuffer' and os.environ.get('MIST_CRASH_PROC_BUFFER'):
