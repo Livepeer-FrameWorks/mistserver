@@ -1145,6 +1145,17 @@ namespace Mist{
     return drainConsumerUsers != 0;
   }
 
+  /// Whether any published (not process-derived) track has a producer: one that claims it, or one
+  /// this buffer keeps it for (see updateResumeHolds).
+  bool InputBuffer::publishedTracksHaveProducer() const {
+    const uint64_t now = Util::bootMS();
+    for (const size_t track : M.getValidTracks()) {
+      if (bufferTrackIsDerived(M.getSourceTrack(track))) { continue; }
+      if (M.isClaimed(track) || M.getResumeUntil(track) > now) { return true; }
+    }
+    return false;
+  }
+
   bool InputBuffer::hasActiveProcessProducers() const {
     // Keep treating a just-spawned or just-exited child as pending until
     // checkProcesses has collected it and applied its restart policy. A raw
@@ -1760,6 +1771,18 @@ namespace Mist{
         if (status == "stopped") {
           INFO_MSG("Process `%s` (PID %d) was stopped (%s); it starts again with a new publisher session",
                    procType.c_str(), deadPid, longReason.c_str());
+          procStopped.insert(config);
+          continue;
+        }
+        // A live process ends cleanly at the end of its source: the published tracks lost their
+        // producer and it played them out. That can be collected before this buffer handled the
+        // disconnect of the publisher, so the source does not look ended yet; restarting it would
+        // only wait for a publisher that is gone. It starts again with a new publisher session.
+        // A clean end while the publisher still writes (its reading session ended) restarts as usual.
+        if (!processControlledRealtime && status == "clean" && shortReason == ER_CLEAN_EOF && !publishedTracksHaveProducer()) {
+          INFO_MSG(
+            "Process `%s` (PID %d) reached the end of its source (%s); it starts again with a new publisher session",
+            procType.c_str(), deadPid, longReason.c_str());
           procStopped.insert(config);
           continue;
         }

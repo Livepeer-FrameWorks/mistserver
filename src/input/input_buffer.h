@@ -72,6 +72,7 @@ namespace Mist{
     void userLeadOut();
     bool hasProcessDrainConsumers() const;
     bool hasActiveProcessProducers() const;
+    bool publishedTracksHaveProducer() const;
     bool processingProcessRetired(const JSON::Value & proc) const;
     bool processWillProduce(const JSON::Value & proc) const;
     JSON::Value processDeclaration(const std::string & config, const JSON::Value & args);
