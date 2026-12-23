@@ -99,7 +99,7 @@ def cleanup_logs(directory, streams=(), sessions=(), env=None):
         if not re.fullmatch(r'[a-zA-Z0-9_+.-]+', stream):
             raise ValueError('expected one literal fixture stream name')
         names.update('/Mst' + prefix + stream for prefix in ('Meta', 'IPID', 'PPID', 'POut', 'PGrf', 'STATE', 'User'))
-        names.update('/MstSem' + prefix + stream for prefix in ('Inpt', 'TRKS', 'User'))
+        names.update('/MstSem' + prefix + stream for prefix in ('Inpt', 'Pull_', 'TRKS', 'User'))
     for folder in (Path('/dev/shm'), fallback_root(env)):
         if not folder.is_dir():
             continue
