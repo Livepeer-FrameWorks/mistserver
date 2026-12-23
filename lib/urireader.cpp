@@ -38,31 +38,15 @@ namespace HTTP{
         std::string toSign = method + "\n\n\n" + date + "\n" + requestPath;
         unsigned char signatureBytes[MBEDTLS_MD_MAX_SIZE];
         const int sha1Size = 20;
-        mbedtls_md_context_t md_ctx = {0};
-        // TODO: When we use MBEDTLS_MD_SHA512 ? Consult documentation/code
         const mbedtls_md_info_t *md_info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA1);
         if (!md_info) {
           FAIL_MSG("error s3 MBEDTLS_MD_SHA1 unavailable");
           return newUrl;
         }
-        int status = mbedtls_md_setup(&md_ctx, md_info, 1);
+        const int status = mbedtls_md_hmac(md_info, (const unsigned char *)secret.c_str(), secret.size(),
+                                           (const unsigned char *)toSign.c_str(), toSign.size(), signatureBytes);
         if (status) {
-          FAIL_MSG("error s3 mbedtls_md_setup error %d", status);
-          return newUrl;
-        }
-        status = mbedtls_md_hmac_starts(&md_ctx, (const unsigned char *)secret.c_str(), secret.size());
-        if (status) {
-          FAIL_MSG("error s3 mbedtls_md_hmac_starts error %d", status);
-          return newUrl;
-        }
-        status = mbedtls_md_hmac_update(&md_ctx, (const unsigned char *)toSign.c_str(), toSign.size());
-        if (status) {
-          FAIL_MSG("error s3 mbedtls_md_hmac_update error %d", status);
-          return newUrl;
-        }
-        status = mbedtls_md_hmac_finish(&md_ctx, signatureBytes);
-        if (status) {
-          FAIL_MSG("error s3 mbedtls_md_hmac_finish error %d", status);
+          FAIL_MSG("error s3 mbedtls_md_hmac error %d", status);
           return newUrl;
         }
         std::string base64encoded = Encodings::Base64::encode(std::string((const char *)signatureBytes, sha1Size));
