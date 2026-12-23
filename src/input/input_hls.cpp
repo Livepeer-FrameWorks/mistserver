@@ -543,8 +543,13 @@ namespace Mist{
   }
 
   /// Constructor of HLS Input
-  /// Version of the index this input writes; an older stored index is regenerated.
+  /// Version of the index this input writes for a source it indexes.
   static const int64_t HLS_INDEX_VERSION = 6;
+  /// Oldest stored index this input reads in place; an older one is regenerated.
+  static const int64_t HLS_INDEX_MIN_VERSION = 5;
+  /// First index version whose packet times keep each track in order where segments overlap.
+  /// A version 5 index keeps the times it was written with: playback then leaves them as they are.
+  static const int64_t HLS_INDEX_TRACK_ORDER = 6;
 
   InputHLS::InputHLS(Util::Config *cfg) : Input(cfg){
     zUTC = 0;
@@ -561,6 +566,7 @@ namespace Mist{
 
     previousSegmentIndex = -1;
     currentIndex = 0;
+    indexVersion = HLS_INDEX_VERSION;
 
     capa["name"] = "HLS";
     capa["index"]["field"] = "version";
@@ -700,7 +706,7 @@ namespace Mist{
       INFO_MSG("Could not read existing header, regenerating");
       return false;
     }
-    if (!M.inputLocalVars.isMember("version") || M.inputLocalVars["version"].asInt() < HLS_INDEX_VERSION) {
+    if (!M.inputLocalVars.isMember("version") || M.inputLocalVars["version"].asInt() < HLS_INDEX_MIN_VERSION) {
       INFO_MSG("Header needs update, regenerating");
       return false;
     }
@@ -795,6 +801,11 @@ namespace Mist{
       }
 
     }
+    // Playback and the live parser go on with the times and raised segments this header holds, and
+    // finish writes them back under its own version.
+    indexVersion = M.inputLocalVars["version"].asInt();
+    raisedSegments.null();
+    if (M.inputLocalVars.isMember("raisedSegments")) { raisedSegments = M.inputLocalVars["raisedSegments"]; }
     // Set bootMsOffset in order to display the program time correctly in the player
     zUTC = M.inputLocalVars["zUTC"].asInt();
     meta.setUTCOffset(zUTC, UTCSRC_PROTOCOL);
@@ -819,8 +830,12 @@ namespace Mist{
     std::lock_guard<std::mutex> guard(entryMutex);
 
     size_t totalSegments = 0, currentSegment = 0;
-    trackLastTime.clear();
+    indexVersion = HLS_INDEX_VERSION;
     raisedSegments.null();
+    liveLastTime.clear();
+    // Header times are kept in order by their own pass over the segments: the live parser reads the
+    // first segment of a growing playlist again, from its start.
+    std::map<uint64_t, uint64_t> headerLastTime;
     for (std::map<uint32_t, std::deque<playListEntries> >::iterator pListIt = listEntries.begin();
          pListIt != listEntries.end(); pListIt++){
       totalSegments += pListIt->second.size();
@@ -851,6 +866,7 @@ namespace Mist{
         allowRemap = true;
         bool segmentHasPackets = false;
         uint64_t segmentPackets = 0;
+        std::set<uint64_t> segmentTracks;
         entryIt->placed = !zUTC;
         entryIt->remapPacket = 0;
         DTSC::Packet headerPack;
@@ -864,14 +880,9 @@ namespace Mist{
           uint64_t packetTime = getPacketTime(headerPack.getTime(), tmpTrackId, pListIt->first, entryIt->mUTC);
           if (entryIt->placed) { notePlacement(*entryIt, segmentPackets++, headerPack.getTime(), packetTime); }
           const uint64_t mappedTime = packetTime;
-          packetTime = keepTrackOrder(packetId, packetTime);
-          if (packetTime != mappedTime) {
-            // A seek into this segment starts without the packets before it, so the header records
-            // the time it raised them to: the seek raises the same packets to the same time.
-            JSON::Value & raised =
-              raisedSegments[JSON::Value(pListIt->first).asString()][JSON::Value(entryIt->bytePos).asString()];
-            const std::string track = JSON::Value(packetId).asString();
-            if (!raised.isMember(track)) { raised[track] = packetTime; }
+          packetTime = keepTrackOrder(headerLastTime, packetId, packetTime);
+          if (segmentTracks.insert(packetId).second && packetTime != mappedTime) {
+            noteRaised(pListIt->first, entryIt->bytePos, packetId, packetTime);
           }
           size_t idx = M.trackIDToIndex(packetId, ownPid);
           if (idx == INVALID_TRACK_ID || !M.getCodec(idx).size()){
@@ -917,7 +928,7 @@ namespace Mist{
   /// Sets inputLocalVars based on data ingested
   void InputHLS::injectLocalVars(){
     meta.inputLocalVars.null();
-    meta.inputLocalVars["version"] = HLS_INDEX_VERSION;
+    meta.inputLocalVars["version"] = indexVersion;
     // Without program date times, playback places segments by the offsets listed here.
     if (!zUTC) { meta.inputLocalVars["segmentsPlaced"] = true; }
 
@@ -1013,6 +1024,7 @@ namespace Mist{
     }
 
     DTSC::Packet headerPack;
+    std::set<uint64_t> segmentTracks;
     while (config->is_active && readNext(segDowner, headerPack, curList.at(segmentIndex).bytePos)){
       if (!headerPack){
         continue;
@@ -1031,7 +1043,19 @@ namespace Mist{
         tsStream.getEarliestPacket(headerPack);
         continue;
       }
-      packetTime = keepTrackOrder(packetId, getPacketTime(packetTime, idx, currentPlaylist, ntry.mUTC));
+      packetTime = getPacketTime(packetTime, idx, currentPlaylist, ntry.mUTC);
+      if (ordersTracks()) {
+        // A header read from disk already holds the segments parsed before this run: the next
+        // segment keeps each track in order after the last packet that header holds for it.
+        if (!liveLastTime.count(packetId) && M.getKeys(idx).getValidCount()) {
+          liveLastTime[packetId] = M.getLastms(idx);
+        }
+        const uint64_t mappedTime = packetTime;
+        packetTime = keepTrackOrder(liveLastTime, packetId, packetTime);
+        if (segmentTracks.insert(packetId).second && packetTime != mappedTime) {
+          noteRaised(currentPlaylist, ntry.bytePos, packetId, packetTime);
+        }
+      }
       // Mark which tracks need to be checked for removing expired metadata
       playlistMapping[currentPlaylist]->tracks[idx] = true;
 
@@ -1100,6 +1124,10 @@ namespace Mist{
       // Remove segments from listEntries if they're no longer requestable
       while (listEntries[currentPlaylist].front().bytePos < playlistMapping[currentPlaylist]->firstIndex + 1){
         INFO_MSG("Playlist #%" PRIu64 ": Segment #%" PRIu64 " no longer in the input playlist", currentPlaylist, listEntries[currentPlaylist].front().bytePos);
+        const std::string plsKey = JSON::Value(currentPlaylist).asString();
+        if (raisedSegments.isMember(plsKey)) {
+          raisedSegments[plsKey].removeMember(JSON::Value(listEntries[currentPlaylist].front().bytePos).asString());
+        }
         listEntries[currentPlaylist].pop_front();
       }
 
@@ -1173,7 +1201,7 @@ namespace Mist{
         if (!placedTime(thisPacket.getTime(), packetTime)) {
           packetTime = getPacketTime(thisPacket.getTime(), tid, currentPlaylist, currentEntry.mUTC);
         }
-        packetTime = keepTrackOrder(tid, packetTime);
+        if (ordersTracks()) { packetTime = keepTrackOrder(trackLastTime, tid, packetTime); }
         // Is it one we want?
         if (idx == INVALID_TRACK_ID || getMappedTrackId(M.getID(idx)) == thisPacket.getTrackId()){
           INSANE_MSG("Packet %" PRIu32 "@%" PRIu64 "ms -> %" PRIu64 "ms", tid, thisPacket.getTime(), packetTime);
@@ -1277,14 +1305,7 @@ namespace Mist{
       playListEntries & e = curPlaylist.at(currentIndex);
       allowRemap = true;
       startPlacement(e);
-      const std::string plsKey = JSON::Value(currentPlaylist).asString();
-      const std::string segKey = JSON::Value(e.bytePos).asString();
-      if (M.inputLocalVars.isMember("raisedSegments") && M.inputLocalVars["raisedSegments"].isMember(plsKey) &&
-          M.inputLocalVars["raisedSegments"][plsKey].isMember(segKey)) {
-        jsonForEachConst (M.inputLocalVars["raisedSegments"][plsKey][segKey], it) {
-          trackLastTime[JSON::Value(it.key()).asInt()] = it->asInt();
-        }
-      }
+      startTrackOrder(currentPlaylist, e.bytePos);
       // A segment the header has no media for is not read; getNext moves on to the next one.
       if (e.skipped) {
         segDowner.close();
@@ -1378,10 +1399,12 @@ namespace Mist{
   /// placed by its own program date and time, and the audio of a segment can last past the start of
   /// the next one: the first audio frames of that next segment then share the time of the last
   /// frame before them, instead of going back in time and being dropped by every reader.
-  uint64_t InputHLS::keepTrackOrder(uint64_t trackId, uint64_t packetTime) {
-    std::map<uint64_t, uint64_t>::iterator last = trackLastTime.find(trackId);
-    if (last == trackLastTime.end()) {
-      trackLastTime[trackId] = packetTime;
+  /// The header pass, the live parser and playback each keep their own lastTime: they read different
+  /// segments at the same time, and playback starts at whichever segment a seek picks.
+  uint64_t InputHLS::keepTrackOrder(std::map<uint64_t, uint64_t> & lastTime, uint64_t trackId, uint64_t packetTime) {
+    std::map<uint64_t, uint64_t>::iterator last = lastTime.find(trackId);
+    if (last == lastTime.end()) {
+      lastTime[trackId] = packetTime;
       return packetTime;
     }
     if (packetTime < last->second) {
@@ -1391,6 +1414,30 @@ namespace Mist{
     }
     last->second = packetTime;
     return packetTime;
+  }
+
+  /// Whether the index this input uses holds packet times kept in order per track.
+  bool InputHLS::ordersTracks() const {
+    return indexVersion >= HLS_INDEX_TRACK_ORDER;
+  }
+
+  /// Records that the first packet of a track in a segment was raised to time. Only a segment's first
+  /// packet per track is recorded: a raise later in the segment follows from the packets before it,
+  /// which playback reads as well.
+  void InputHLS::noteRaised(uint64_t playlist, uint64_t segment, uint64_t trackId, uint64_t time) {
+    raisedSegments[JSON::Value(playlist).asString()][JSON::Value(segment).asString()][JSON::Value(trackId).asString()] = time;
+  }
+
+  /// Playback starts every segment with the times its first packets were raised to, whether it
+  /// reached the segment by a seek or from the segment before it: a packet is raised exactly when
+  /// the header raised it.
+  void InputHLS::startTrackOrder(uint64_t playlist, uint64_t segment) {
+    trackLastTime.clear();
+    const std::string plsKey = JSON::Value(playlist).asString();
+    const std::string segKey = JSON::Value(segment).asString();
+    const JSON::Value & raised = raisedSegments;
+    if (!raised.isMember(plsKey) || !raised[plsKey].isMember(segKey)) { return; }
+    jsonForEachConst (raised[plsKey][segKey], it) { trackLastTime[JSON::Value(it.key()).asInt()] = it->asInt(); }
   }
 
   /// \brief Returns the packet ID corresponding to this playlist and track
@@ -1692,6 +1739,7 @@ namespace Mist{
       }
       allowRemap = true;
       startPlacement(ntry);
+      startTrackOrder(currentPlaylist, ntry.bytePos);
       return true;
     }
     return false;
