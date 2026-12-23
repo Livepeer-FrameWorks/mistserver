@@ -54,6 +54,19 @@ namespace Mist{
     if (targetWaitStats && *targetWaitStats) { targetWaitStats->setNow(Util::bootSecs()); }
   }
 
+  /// Whether any published (not process-derived) track of a live stream has a producer: one that
+  /// claims it, or one the buffer keeps it for (resume, a restarting process). While one has, the
+  /// stream goes on with that publisher, and a track another publisher left is removed by the
+  /// buffer once a new publisher session replaces it.
+  static bool publishedTrackHasProducer(const DTSC::Meta & meta) {
+    const uint64_t now = Util::bootMS();
+    for (const size_t track : meta.getValidTracks()) {
+      if (bufferTrackIsDerived(meta.getSourceTrack(track))) { continue; }
+      if (meta.isClaimed(track) || meta.getResumeUntil(track) > now) { return true; }
+    }
+    return false;
+  }
+
   /// How long a live source may go without new media before a playback range stops waiting for it:
   /// a start past the available media is clamped, and a stop past it ends the range.
   static const uint64_t liveRangeStallMs = 5000;
@@ -3471,12 +3484,13 @@ namespace Mist{
             lastReceive = thisBootMs;
           }
           // A live track without a producer played out its last packet (see the read loop below).
-          // Unless the buffer keeps it for a returning producer (resume, or a restarting process),
-          // nothing writes to it again and it ends here; a process-controlled stream ends its
-          // tracks by its own source and producer state. A kept track waits for its producer for
-          // as long as a reader waits for the next packet of any track.
+          // Once no published track of the stream has a producer either, the source ended and
+          // the track ends here; a process-controlled stream ends its tracks by its own source and
+          // producer state. While another publisher goes on, the buffer removes the track it left
+          // when the next publisher session replaces it, and the reader waits for that, for as
+          // long as a reader waits for the next packet of any track.
           if (M.getLive() && !M.isClaimed(nxt.tid) && lastMs <= nxt.time) {
-            if (!processControlled && M.getResumeUntil(nxt.tid) <= Util::bootMS()) {
+            if (!processControlled && !publishedTrackHasProducer(M)) {
               dropTrack(nxt.tid, "played out a live track that no producer writes to any more", false);
               return 1;
             }
