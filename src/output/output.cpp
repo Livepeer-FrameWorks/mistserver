@@ -3470,6 +3470,24 @@ namespace Mist{
             // Pretend we received data, to prevent timeouts
             lastReceive = thisBootMs;
           }
+          // A live track without a producer played out its last packet (see the read loop below).
+          // Unless the buffer keeps it for a returning producer (resume, or a restarting process),
+          // nothing writes to it again and it ends here; a process-controlled stream ends its
+          // tracks by its own source and producer state. A kept track waits for its producer for
+          // as long as a reader waits for the next packet of any track.
+          if (M.getLive() && !M.isClaimed(nxt.tid) && lastMs <= nxt.time) {
+            if (!processControlled && M.getResumeUntil(nxt.tid) <= Util::bootMS()) {
+              dropTrack(nxt.tid, "played out a live track that no producer writes to any more", false);
+              return 1;
+            }
+            const bool feedPaused = processControlled && processingFeedPaused();
+            if (feedPaused || waitedOnFeedPause) { feedPauseWaitMs = thisBootMs; }
+            waitedOnFeedPause = feedPaused;
+            if (std::max(lastReceive, feedPauseWaitMs) + dataWaitTimeout < thisBootMs) {
+              dropTrack(nxt.tid, "EOP: data wait timeout");
+              return 1;
+            }
+          }
           // Only update nxt.time if we don't have any new packets after our current time
           if (lastMs <= nxt.time) { nxt.time = nowMs; }
           buffer.replaceFirst(nxt);

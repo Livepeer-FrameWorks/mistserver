@@ -97,7 +97,9 @@ try:
         if case == 'gap':
             # The recording starts at the oldest frame the stream holds, at 0 ms.
             mark(stream, 2000, 2400, 10)
-        status = output.wait(timeout=30)
+        # The recording ends once it played out the stream, which no producer writes to any more:
+        # sooner than a reader's 25 s wait for data that does not come.
+        status = output.wait(timeout=20)
         until(lambda: any(payload[0] == stream for payload in ended), 10, 'RECORDING_END was not sent')
         payload = next(payload for payload in ended if payload[0] == stream)
         assert status == 0 and any(line.startswith('CLEAN_') for line in payload), (
