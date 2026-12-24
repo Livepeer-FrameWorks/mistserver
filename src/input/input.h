@@ -174,6 +174,7 @@ namespace Mist {
     // header the page is blacklisted and served around.
     std::map<size_t, std::map<uint32_t, uint32_t>> pageLoadFails;
     bool headerFromDisk = false; ///< Whether meta came from a .dtsh / existing page rather than this boot's own parse.
+    bool regenerateCachedHeader = false; ///< Whether this input ends so the next one regenerates a cached header it cannot remove.
     DtshSourceFile headerSource; ///< The local source file, as it was when this boot checked its header file.
     int64_t headerFileMtime = 0; ///< Modification time of the source's header file when this boot checked it.
 

@@ -677,8 +677,14 @@ namespace Mist{
 #endif
 
     setenv("HOLY_CHILD", playerLock ? "1" : "0", 1);
+    bool ignoreCachedHeader = false;
     while (config->is_active){
+      if (ignoreCachedHeader) { setenv(DTSH_IGNORE_CACHED_HEADER_ENV, "1", 1); }
       pid_t pid = Util::Procs::StartPiped(argv);
+      if (ignoreCachedHeader) {
+        unsetenv(DTSH_IGNORE_CACHED_HEADER_ENV);
+        ignoreCachedHeader = false;
+      }
       if (!pid) {
         FAIL_MSG("Unable to spawn input process");
         // We failed. Release the kra... semaphores!
@@ -719,6 +725,13 @@ namespace Mist{
       HIGH_MSG("Done waiting for child for stream %s", streamName.c_str());
       // if the exit was clean, don't restart it
       int exitCode = WIFEXITED(status)?WEXITSTATUS(status):-1;
+      if (!wasClean && exitCode == INPUT_EXIT_REGENERATE_HEADER) {
+        WARN_MSG(
+          "Input for stream %s found its cached header does not describe its source; restarting to regenerate it",
+          streamName.c_str());
+        ignoreCachedHeader = true;
+        continue;
+      }
       if (wasClean || exitCode == 0 || exitCode == 1){
         HIGH_MSG("Input for stream %s shut down cleanly", streamName.c_str());
         break;
@@ -875,7 +888,9 @@ namespace Mist{
       INFO_MSG("Starting serve");
       serve();
     }
-    return exitAndLogReason();
+    int ret = exitAndLogReason();
+    if (regenerateCachedHeader) { return INPUT_EXIT_REGENERATE_HEADER; }
+    return ret;
   }
 
   void Input::convert(){
@@ -2232,6 +2247,17 @@ namespace Mist{
             config->is_active = false;
             return false;
           }
+          if (!headerURL.isLocalPath()) {
+            // A header read from a URL cannot be removed: the next input ignores it, generates the
+            // header from the source and writes it over the cached one.
+            FAIL_MSG("Cached header '%s' disagrees with file content for track %zu page %" PRIu32
+                     "; the next input will regenerate it",
+                     HTTP::logTarget(headerFile).c_str(), idx, pageNumber);
+            Util::logExitReason(ER_FORMAT_SPECIFIC, "cached header disagrees with file content; regenerating");
+            regenerateCachedHeader = true;
+            config->is_active = false;
+            return false;
+          }
         }
         FAIL_MSG("Track %zu page %" PRIu32 " failed %" PRIu32 " consecutive loads; blacklisting page", idx, pageNumber, fails);
       }
@@ -2259,6 +2285,11 @@ namespace Mist{
   }
 
   bool Input::readExistingHeader(){
+    if (getenv(DTSH_IGNORE_CACHED_HEADER_ENV)) {
+      INFO_MSG("Ignoring the cached header of %s: it does not describe the source",
+               HTTP::logTarget(config->getString("input")).c_str());
+      return false;
+    }
     if (!config->getBool("realtime")){
       char pageName[NAME_BUFFER_SIZE];
       snprintf(pageName, NAME_BUFFER_SIZE, SHM_STREAM_META, config->getString("streamname").c_str());

@@ -16,6 +16,13 @@ namespace Mist {
   /// only be trusted when it records the source it describes.
   static const int64_t DTSH_SOURCE_SETTLE_SECONDS = 15;
 
+  /// Exit code of an input whose cached header, which it cannot remove (read from a URL), does not
+  /// describe its source. The parent starts the next input with DTSH_IGNORE_CACHED_HEADER_ENV set.
+  static const int INPUT_EXIT_REGENERATE_HEADER = 3;
+  /// Set for an input that must not read a cached header: it generates the header from its source and
+  /// writes it over the cached one.
+  static const char DTSH_IGNORE_CACHED_HEADER_ENV[] = "MIST_IGNORE_CACHED_HEADER";
+
   /// The size and modification time of a local source file, as stat(2) reports them.
   struct DtshSourceFile {
       bool known = false;
