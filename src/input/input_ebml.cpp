@@ -198,7 +198,7 @@ namespace Mist{
   size_t InputEBML::getDataCallbackPos() const{return readPos + readBuffer.size();}
 
   bool InputEBML::readElement(){
-    uint32_t needed = EBML::Element::needBytes(readBuffer + readBufferOffset, readBuffer.size() - readBufferOffset, readingMinimal);
+    uint64_t needed = EBML::Element::needBytes(readBuffer + readBufferOffset, readBuffer.size() - readBufferOffset, readingMinimal);
     if (!firstRead && readBuffer.size() >= needed + readBufferOffset){
       readBufferOffset += needed;
       needed = EBML::Element::needBytes(readBuffer + readBufferOffset, readBuffer.size() - readBufferOffset, readingMinimal);
@@ -215,6 +215,12 @@ namespace Mist{
     }
 
     while (readBuffer.size() < needed + readBufferOffset && config->is_active){
+      // The read buffer holds at most 4 GiB; a larger element cannot be read whole.
+      if (needed + readBufferOffset > 0xFFFFFFFFull) {
+        WARN_MSG("EBML element of %" PRIu64 " bytes at byte %" PRIu64 " does not fit the read buffer; stopping", needed,
+                 readPos + readBufferOffset);
+        return false;
+      }
       if (!readBuffer.allocate(needed + readBufferOffset)){return false;}
       if (!inFile){return false;}
       int64_t toRead = needed - readBuffer.size() + readBufferOffset;
@@ -463,6 +469,8 @@ namespace Mist{
         size_t preSize = readBuffer.size();
         inFile.readSome(seekPos - (readPos + readBuffer.size()), *this);
         if (readBuffer.size() == preSize){
+          // A seek position past the end of the source is never reached.
+          if (!inFile) { break; }
           Util::sleep(5);
         }
       }

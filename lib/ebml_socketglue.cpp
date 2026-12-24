@@ -524,7 +524,7 @@ namespace EBML{
     }
     if (codec == "A_MS/ACM") {
       tmpElem = E.findChild(EBML::EID_CODECPRIVATE);
-      if (tmpElem) {
+      if (tmpElem && tmpElem.getPayloadLen() >= 2) {
         std::string WAVEFORMATEX = tmpElem.getValStringUntrimmed();
         unsigned int formatTag = Bit::btohs_le(WAVEFORMATEX.data());
         switch (formatTag) {
@@ -734,6 +734,7 @@ namespace EBML{
   }
 
   static void learnEAC3(const Block & block, DTSC::Meta & meta) {
+    if (!block.isValid()) { return; }
     const size_t idx = meta.trackIDToIndex(block.getTrackNum(), getpid());
     if (idx == INVALID_TRACK_ID || meta.getCodec(idx) != "EAC-3" || AC3::validDEC3(meta.getInit(idx))) { return; }
     for (size_t frame = 0; frame < block.getFrameCount(); ++frame) {
@@ -890,6 +891,11 @@ namespace EBML{
   }
 
   void toDTSC::parseBlock(const Block & B, const DTSC::Meta & M, uint64_t duration, int groupKeyframe) {
+    // Bytes read as a block after a seek into media can declare frames beyond the element.
+    if (!B.isValid()) {
+      WARN_MSG("Dropping malformed Matroska block of %" PRIu64 " bytes at byte %" PRIu64, B.getPayloadLen(), lastClusterBPos);
+      return;
+    }
     // BlockGroup has no SimpleBlock key bit: absence of ReferenceBlock declares a keyframe.
     const bool keyframe = groupKeyframe < 0 ? B.isKeyframe() : groupKeyframe != 0;
     uint64_t tNum = B.getTrackNum();

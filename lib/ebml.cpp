@@ -554,108 +554,119 @@ namespace EBML{
     return (getPayload()[UniInt::readSize(getPayload()) + 2] & 0x6) >> 1;
   }
 
+  /// Offset of the first byte after the track number, timecode and flags, or 0 when the payload
+  /// is shorter than that header.
+  static uint64_t blockHeaderLen(const char *pl, uint64_t payLen) {
+    if (!payLen) { return 0; }
+    const uint64_t len = UniInt::readSize(pl) + 3;
+    return len <= payLen ? len : 0;
+  }
+
+  /// Number of frames in the block, or 0 when the payload is too short to hold the block header
+  /// and lace count. A count of 256 is not representable and also reads as 0.
   uint8_t Block::getFrameCount() const{
+    const char *pl = getPayload();
+    const uint64_t payLen = getPayloadLen();
+    const uint64_t hdr = blockHeaderLen(pl, payLen);
+    if (!hdr) { return 0; }
     if (getLacing() == 0){return 1;}
-    return getPayload()[UniInt::readSize(getPayload()) + 3] + 1;
+    if (hdr >= payLen) { return 0; }
+    return (uint8_t)pl[hdr] + 1;
   }
 
-  uint32_t Block::getFrameSize(uint8_t no) const{
-    switch (getLacing()){
-    case 0: // No lacing
-      return getPayloadLen() - (UniInt::readSize(getPayload()) + 3);
-    case 1:{// Xiph lacing
-      uint64_t offset = (UniInt::readSize(getPayload()) + 3) + 1;
-      uint8_t frames = getFrameCount();
-      if (no > frames - 1){return 0;}// out of bounds
-      uint64_t laceNo = 0;
-      uint32_t currSize = 0;
-      uint32_t totSize = 0;
-      while (laceNo <= no && (laceNo < frames - 1) && offset < getPayloadLen()){
-        currSize += getPayload()[offset];
-        if (getPayload()[offset] != 255){
-          totSize += currSize;
-          if (laceNo == no){return currSize;}
-          currSize = 0;
-          ++laceNo;
+  /// Locates frame `no` as `size` bytes at offset `start` in the payload. Returns false when the
+  /// block header or its lacing describes bytes outside the payload, so a frame that is handed
+  /// out always lies inside the element.
+  bool Block::frameRange(uint8_t no, uint64_t & start, uint64_t & size) const {
+    const char *pl = getPayload();
+    const uint64_t payLen = getPayloadLen();
+    uint64_t offset = blockHeaderLen(pl, payLen);
+    if (!offset) { return false; }
+    const uint8_t lacing = getLacing();
+    if (lacing == 0) {
+      if (no) { return false; }
+      start = offset;
+      size = payLen - offset;
+      return size <= 0xFFFFFFFFull;
+    }
+    if (offset >= payLen) { return false; }
+    const uint64_t frames = (uint64_t)(uint8_t)pl[offset] + 1;
+    ++offset;
+    if (no >= frames) { return false; }
+    if (lacing == 2) {
+      size = (payLen - offset) / frames;
+      start = offset + no * size;
+      return size <= 0xFFFFFFFFull;
+    }
+    // Xiph (1) and EBML (3) lacing code the size of every frame but the last, which takes the rest.
+    uint64_t before = 0;
+    uint64_t laced = 0;
+    int64_t laceSize = 0;
+    for (uint64_t lace = 0; lace + 1 < frames; ++lace) {
+      if (lacing == 1) {
+        uint8_t b = 255;
+        laceSize = 0;
+        while (b == 255) {
+          if (offset >= payLen) { return false; }
+          b = (uint8_t)pl[offset++];
+          laceSize += b;
         }
-        ++offset;
-      }
-      return getPayloadLen() - offset - totSize; // last frame is rest of the data
-    }
-    case 3:{// EBML lacing
-      const char *pl = getPayload();
-      uint64_t offset = (UniInt::readSize(pl) + 3) + 1;
-      uint8_t frames = getFrameCount();
-      if (no > frames - 1){return 0;}// out of bounds
-      uint64_t laceNo = 0;
-      uint32_t currSize = 0;
-      uint32_t totSize = 0;
-      while (laceNo <= no && (laceNo < frames - 1) && offset < getPayloadLen()){
-        if (laceNo == 0){
-          currSize = UniInt::readInt(pl + offset);
-        }else{
-          currSize += UniInt::readSInt(pl + offset);
+      }else{
+        if (offset >= payLen) { return false; }
+        const uint64_t vintLen = UniInt::readSize(pl + offset);
+        if (vintLen > payLen - offset) { return false; }
+        if (!lace) {
+          const uint64_t first = UniInt::readInt(pl + offset);
+          if (first > payLen) { return false; }
+          laceSize = first;
+        } else {
+          laceSize += UniInt::readSInt(pl + offset);
         }
-        totSize += currSize;
-        if (laceNo == no){return currSize;}
-        ++laceNo;
-        offset += UniInt::readSize(pl + offset);
+        offset += vintLen;
       }
-      return getPayloadLen() - offset - totSize; // last frame is rest of the data
+      if (laceSize < 0 || (uint64_t)laceSize > payLen) { return false; }
+      if (lace < no) { before += laceSize; }
+      if (lace == no) { size = laceSize; }
+      laced += laceSize;
+      if (laced > payLen) { return false; }
     }
-    case 2: // Fixed lacing
-      return (getPayloadLen() - (UniInt::readSize(getPayload()) + 3)) / getFrameCount();
-    }
-    WARN_MSG("Lacing type not yet implemented!");
-    return 0;
+    if (laced > payLen - offset) { return false; }
+    if (no + 1 == frames) { size = payLen - offset - laced; }
+    start = offset + before;
+    return size <= 0xFFFFFFFFull;
   }
 
+  /// Size of frame `no`, or 0 when the block does not hold that frame inside its payload.
+  uint32_t Block::getFrameSize(uint8_t no) const {
+    uint64_t start, size;
+    if (!frameRange(no, start, size)) { return 0; }
+    return size;
+  }
+
+  /// Data of frame `no`, or 0 when the block does not hold that frame inside its payload.
   const char *Block::getFrameData(uint8_t no) const{
-    switch (getLacing()){
-    case 0: // No lacing
-      return getPayload() + (UniInt::readSize(getPayload()) + 3);
-    case 1:{// Xiph lacing
-      uint64_t offset = (UniInt::readSize(getPayload()) + 3) + 1;
-      uint8_t frames = getFrameCount();
-      if (no > frames - 1){return 0;}// out of bounds
-      uint64_t laceNo = 0;
-      uint32_t currSize = 0;
-      while ((laceNo < frames - 1) && offset < getPayloadLen()){
-        if (laceNo < no){currSize += getPayload()[offset];}
-        if (getPayload()[offset] != 255){++laceNo;}
-        ++offset;
-      }
-      return getPayload() + offset + currSize;
+    uint64_t start, size;
+    if (!frameRange(no, start, size)) { return 0; }
+    return getPayload() + start;
+  }
+
+  /// True when the block header and every laced frame lie inside the payload.
+  bool Block::isValid() const {
+    const uint8_t frames = getFrameCount();
+    if (!frames) { return false; }
+    uint64_t start, size;
+    for (uint16_t no = 0; no < frames; ++no) {
+      if (!frameRange(no, start, size)) { return false; }
     }
-    case 3:{// EBML lacing
-      const char *pl = getPayload();
-      uint64_t offset = (UniInt::readSize(pl) + 3) + 1;
-      uint8_t frames = getFrameCount();
-      if (no > frames - 1){return 0;}// out of bounds
-      uint64_t laceNo = 0;
-      uint32_t currSize = 0;
-      uint32_t totSize = 0;
-      while ((laceNo < frames - 1) && offset < getPayloadLen()){
-        if (laceNo == 0){
-          currSize = UniInt::readInt(pl + offset);
-        }else{
-          currSize += UniInt::readSInt(pl + offset);
-        }
-        if (laceNo < no){totSize += currSize;}
-        ++laceNo;
-        offset += UniInt::readSize(pl + offset);
-      }
-      return pl + offset + totSize;
-    }
-    case 2: // Fixed lacing
-      return getPayload() + (UniInt::readSize(getPayload()) + 3) + 1 + no * getFrameSize(no);
-    }
-    WARN_MSG("Lacing type not yet implemented!");
-    return 0;
+    return true;
   }
 
   std::string Block::toPrettyString(const uint8_t indent, const uint8_t detail) const{
     std::stringstream ret;
+    if (!isValid()) {
+      ret << std::string(indent, ' ') << getIDString(getID()) << " (malformed, " << getPayloadLen() << "b payload)" << std::endl;
+      return ret.str();
+    }
     ret << std::string(indent, ' ') << getIDString(getID()) << " with " << (unsigned int)getFrameCount()
         << " frame(s) for track " << getTrackNum() << " @ " << getTimecode();
     if (isKeyframe()){ret << " [KeyOnly]";}
