@@ -1933,6 +1933,11 @@ vodpagefilltest = executable('vodpagefilltest', ['output_vod_page_fill_unit.cpp'
 test('A file reader waits for the rest of a page being loaded instead of reading on at the next page', vodpagefilltest,
      suite: 'Processing', is_parallel: false)
 
+tracklosttest = executable('tracklosttest', ['output_track_lost_unit.cpp', '../src/output/output.cpp', io_cpp],
+                           header_tgts, dependencies: libmist_dep)
+test('A viewer waiting for a page survives the loss of its track when the input restarts', tracklosttest,
+     suite: 'Processing', is_parallel: false)
+
 confwithdrawntest = executable('confwithdrawntest', ['processing_config_withdrawn_unit.cpp', '../src/output/output.cpp', io_cpp],
                                header_tgts, dependencies: libmist_dep)
 test('A processing recording keeps its hold when the stream configuration page is removed', confwithdrawntest,
