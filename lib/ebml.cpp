@@ -563,21 +563,21 @@ namespace EBML{
   }
 
   /// Number of frames in the block, or 0 when the payload is too short to hold the block header
-  /// and lace count. A count of 256 is not representable and also reads as 0.
-  uint8_t Block::getFrameCount() const{
+  /// and lace count.
+  uint16_t Block::getFrameCount() const {
     const char *pl = getPayload();
     const uint64_t payLen = getPayloadLen();
     const uint64_t hdr = blockHeaderLen(pl, payLen);
     if (!hdr) { return 0; }
-    if (getLacing() == 0){return 1;}
+    if (getLacing() == 0) { return 1; }
     if (hdr >= payLen) { return 0; }
-    return (uint8_t)pl[hdr] + 1;
+    return (uint16_t)(uint8_t)pl[hdr] + 1;
   }
 
   /// Locates frame `no` as `size` bytes at offset `start` in the payload. Returns false when the
   /// block header or its lacing describes bytes outside the payload, so a frame that is handed
   /// out always lies inside the element.
-  bool Block::frameRange(uint8_t no, uint64_t & start, uint64_t & size) const {
+  bool Block::frameRange(uint16_t no, uint64_t & start, uint64_t & size) const {
     const char *pl = getPayload();
     const uint64_t payLen = getPayloadLen();
     uint64_t offset = blockHeaderLen(pl, payLen);
@@ -637,14 +637,14 @@ namespace EBML{
   }
 
   /// Size of frame `no`, or 0 when the block does not hold that frame inside its payload.
-  uint32_t Block::getFrameSize(uint8_t no) const {
+  uint32_t Block::getFrameSize(uint16_t no) const {
     uint64_t start, size;
     if (!frameRange(no, start, size)) { return 0; }
     return size;
   }
 
   /// Data of frame `no`, or 0 when the block does not hold that frame inside its payload.
-  const char *Block::getFrameData(uint8_t no) const{
+  const char *Block::getFrameData(uint16_t no) const {
     uint64_t start, size;
     if (!frameRange(no, start, size)) { return 0; }
     return getPayload() + start;
@@ -652,7 +652,7 @@ namespace EBML{
 
   /// True when the block header and every laced frame lie inside the payload.
   bool Block::isValid() const {
-    const uint8_t frames = getFrameCount();
+    const uint16_t frames = getFrameCount();
     if (!frames) { return false; }
     uint64_t start, size;
     for (uint16_t no = 0; no < frames; ++no) {

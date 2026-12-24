@@ -132,13 +132,13 @@ namespace EBML{
     bool isInvisible() const;
     bool isDiscardable() const;
     uint8_t getLacing() const;
-    uint8_t getFrameCount() const;
-    uint32_t getFrameSize(uint8_t no) const;
-    const char *getFrameData(uint8_t no) const;
+    uint16_t getFrameCount() const;
+    uint32_t getFrameSize(uint16_t no) const;
+    const char *getFrameData(uint16_t no) const;
     bool isValid() const;
     virtual std::string toPrettyString(const uint8_t indent = 0, const uint8_t detail = 3) const;
 
   private:
-    bool frameRange(uint8_t no, uint64_t & start, uint64_t & size) const;
+    bool frameRange(uint16_t no, uint64_t & start, uint64_t & size) const;
   };
 }// namespace EBML

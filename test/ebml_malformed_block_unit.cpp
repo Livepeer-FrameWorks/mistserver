@@ -105,6 +105,13 @@ namespace {
     framesAre("Xiph lacing", blockPayload(0x82, std::string("\x02\x02\x03", 3) + "aabbbcccc"), {"aa", "bbb", "cccc"});
     const std::string big(300, 'x');
     framesAre("Xiph lacing of a frame over 255 bytes", blockPayload(0x82, std::string("\x01\xFF\x2D", 3) + big + "yy"), {big, "yy"});
+    std::vector<std::string> most;
+    std::string mostData;
+    for (int i = 0; i < 256; ++i) {
+      most.push_back(std::string(1, (char)i));
+      mostData += (char)i;
+    }
+    framesAre("fixed lacing of 256 frames", blockPayload(0x84, std::string("\xFF", 1) + mostData), most);
   }
 
   /// The parser turns a malformed block into packets without copying bytes beyond the element.
