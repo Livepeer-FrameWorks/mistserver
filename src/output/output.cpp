@@ -953,7 +953,11 @@ namespace Mist{
     return keys.getTime(keyNum+1);
   }
   
+  // A reload of the metadata can take a track away: an input that died is started again without its
+  // tracks. The page lookups below answer for a missing track that it has no pages.
+
   uint64_t Output::pageNumForKey(size_t trackId, size_t keyNum){
+    if (!M.trackLoaded(trackId)) { return INVALID_KEY_NUM; }
     const Util::RelAccX &tPages = M.pages(trackId);
     for (uint64_t i = tPages.getDeleted(); i < tPages.getEndPos(); i++){
       uint64_t pageNum = tPages.getInt("firstkey", i);
@@ -968,6 +972,7 @@ namespace Mist{
 
   /// Gets the highest page number available for the given trackId.
   uint64_t Output::pageNumMax(size_t trackId){
+    if (!M.trackLoaded(trackId)) { return 0; }
     const Util::RelAccX &tPages = M.pages(trackId);
     uint64_t highest = 0;
     for (uint64_t i = tPages.getDeleted(); i < tPages.getEndPos(); i++){
@@ -982,9 +987,10 @@ namespace Mist{
   /// demand, so the page after the open one is the next to read even while it is not loaded: the
   /// reader waits for it instead of reading on at a later page that happens to be loaded.
   void Output::filePagesForTime(size_t trackId, uint64_t time, size_t & currPage, size_t & nextPage) {
-    const Util::RelAccX & tPages = M.pages(trackId);
     currPage = 0;
     nextPage = 0;
+    if (!M.trackLoaded(trackId)) { return; }
+    const Util::RelAccX & tPages = M.pages(trackId);
     bool found = false;
     for (uint64_t i = tPages.getDeleted(); i < tPages.getEndPos(); i++) {
       if (!tPages.getInt("keycount", i)) { continue; }
@@ -999,6 +1005,7 @@ namespace Mist{
 
   /// The page of a file stream that holds the given key, whether it is loaded or not.
   size_t Output::filePageForKey(size_t trackId, size_t keyNum) {
+    if (!M.trackLoaded(trackId)) { return INVALID_KEY_NUM; }
     const Util::RelAccX & tPages = M.pages(trackId);
     for (uint64_t i = tPages.getDeleted(); i < tPages.getEndPos(); i++) {
       const uint64_t firstKey = tPages.getInt("firstkey", i);
@@ -1017,6 +1024,7 @@ namespace Mist{
   bool Output::pageHoldsMoreParts(size_t trackId, uint64_t readEnd) {
     std::map<size_t, IPC::sharedPage>::iterator cPage = curPage.find(trackId);
     if (cPage == curPage.end() || !cPage->second.mapped) { return false; }
+    if (!M.trackLoaded(trackId)) { return false; }
     const Util::RelAccX & tPages = M.pages(trackId);
     uint64_t keyCount = 0;
     for (uint64_t i = tPages.getDeleted(); i < tPages.getEndPos(); i++) {
@@ -1224,6 +1232,13 @@ namespace Mist{
       }
       playbackSleep(50);
       meta.reloadReplacedPagesIfNeeded();
+      if (!waitForTrackLoaded(trackId)) {
+        WARN_MSG("Load for track %zu key %zu aborted - track is gone", trackId, keyNum);
+        invalidateDataPage(trackId);
+        curPage.erase(trackId);
+        currentPage.erase(trackId);
+        return;
+      }
       pageNum = pageNumForKey(trackId, keyNum);
     }
 
@@ -3586,6 +3601,7 @@ namespace Mist{
           //Re-try the read in ~50ms, hoping this is a race condition we missed somewhere.
           Util::sleep(50);
           meta.reloadReplacedPagesIfNeeded();
+          if (!M.trackLoaded(nxt.tid)) { return 1; }
           // Note: specifically does not apply limiter because these are page-related operations
           DTSC::Keys keys(M.getKeys(nxt.tid, false));
           nextTime = keys.getTime(thisKey + 1);
