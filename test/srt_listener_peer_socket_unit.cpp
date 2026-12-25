@@ -3,6 +3,7 @@
 // listener. On macOS this needs a libsrt that sends without naming the destination on a connected socket.
 #include <mist/socket_srt.h>
 
+#include <cerrno>
 #include <csignal>
 #include <iostream>
 #include <poll.h>
@@ -15,7 +16,9 @@ static int fail(const std::string & message) {
   return 1;
 }
 
-static int runCaller(uint16_t port) {
+// The caller stays connected until the accepting side has checked its socket and closes the pipe: a caller that
+// closes at once shuts the accepted socket down, which then reports itself broken however the handshake went.
+static int runCaller(uint16_t port, int release) {
   if (!Socket::SRT::libraryInit()) { return 2; }
   paramList parameters;
   parameters["streamid"] = "peer-socket";
@@ -24,6 +27,8 @@ static int runCaller(uint16_t port) {
     std::cerr << "caller: the handshake with the per-peer listener socket did not complete" << std::endl;
     return 1;
   }
+  char released;
+  while (read(release, &released, 1) < 0 && errno == EINTR) {}
   caller.close();
   return 0;
 }
@@ -36,12 +41,16 @@ int main() {
   if (!port) { return fail("the listening socket could not bind"); }
   listener.allocateDestination();
 
+  int release[2];
+  if (pipe(release)) { return fail("could not create the release pipe"); }
   const pid_t callerPid = fork();
   if (callerPid < 0) { return fail("could not fork the caller"); }
   if (!callerPid) {
     listener.close();
-    _exit(runCaller(port));
+    close(release[1]);
+    _exit(runCaller(port, release[0]));
   }
+  close(release[0]);
 
   // The first SRT handshake packet on the shared port names the caller, as in OutTSSRT::listener.
   bool handshake = false;
@@ -68,12 +77,24 @@ int main() {
   paramList parameters;
   Socket::SRTConnection accepted(peer, "output", parameters);
   const bool acceptedOk = accepted;
-  accepted.close();
+  const std::string acceptedState = accepted.getStateStr();
+  close(release[1]);
 
   int status = 0;
   if (waitpid(callerPid, &status, 0) != callerPid) { return fail("could not reap the caller"); }
-  if (!acceptedOk) { return fail("the per-peer socket did not accept the caller's SRT handshake"); }
+  if (!acceptedOk) {
+    return fail("the per-peer socket did not accept the caller's SRT handshake (state " + acceptedState + ")");
+  }
   if (!WIFEXITED(status) || WEXITSTATUS(status)) { return fail("the caller did not connect"); }
+
+  // The caller's close reaches the accepted socket, which then no longer reports itself connected.
+  bool shutDown = false;
+  for (int i = 0; i < 100 && !shutDown; ++i) {
+    shutDown = !accepted;
+    if (!shutDown) { usleep(100000); }
+  }
+  accepted.close();
+  if (!shutDown) { return fail("the accepted socket still reports itself connected after the caller closed"); }
   std::cout << "the per-peer socket on port " << port << " accepted the SRT caller" << std::endl;
   return 0;
 }
