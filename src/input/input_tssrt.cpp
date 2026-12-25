@@ -250,7 +250,7 @@ namespace Mist{
                            [&u](const sockaddr *addr) { return HTTP::sourceMayConnect(u, addr); });
           if (!*srtConn) { Util::sleep(1000); }
           ++connectCnt;
-        } while (!*srtConn && connectCnt < 10);
+        } while (!*srtConn && connectCnt < 10 && !Util::Config::stopRequested());
       }
       if (!*srtConn) { WARN_MSG("Connecting to %s timed out", HTTP::logTarget(u.getUrl()).c_str()); }
     }
