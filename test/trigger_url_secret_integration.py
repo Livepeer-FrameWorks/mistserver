@@ -5,6 +5,7 @@ A handler can tell its own server apart by a secret in that query. It has to sur
 load of the configuration, and be sent the same for blocking and asynchronous triggers."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import socket
 import sys
@@ -118,10 +119,17 @@ def main():
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
             udp.sendto(json.dumps({'config': {'triggers': handlers('FOURTHsecret')}}).encode(), (host, int(port)))
         until(lambda: 'UDP API: {"config"' in logs(), 10, 'the UDP request was not logged')
-        (f.root / 'config.json').chmod(0o444)
+        # A directory in place of the file cannot be written by any user; root ignores a read-only file. It is as
+        # old as the file, since the controller reloads a configuration that is newer than the one it has.
+        config, kept, blocker = f.root / 'config.json', f.root / 'config.kept', f.root / 'config.blocker'
+        blocker.mkdir()
+        os.utime(blocker, (config.stat().st_atime, config.stat().st_mtime))
+        config.rename(kept)
+        blocker.rename(config)
         f.request({'config': {'triggers': handlers('FIFTHsecret')}, 'save': True})
         until(lambda: '**End config' in logs(), 20, 'the configuration that could not be saved was not shown')
-        (f.root / 'config.json').chmod(0o644)
+        config.rmdir()
+        kept.rename(config)
 
         text = logs()
         expect('the triggers are logged', 'Executing PUSH_REWRITE trigger' in text)
