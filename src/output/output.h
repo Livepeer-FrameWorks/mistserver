@@ -44,7 +44,10 @@ namespace Mist{
     virtual int run();
     virtual void stats(bool force = false);
     bool seek(uint64_t pos, bool toKey = false);
-    bool seek(size_t tid, uint64_t pos, bool getNextKey);
+    /// With resumeAfterSent, pos follows the last packet this output sent of a live track: when the
+    /// track's data ends before pos, the reader waits at its end for the next packet instead of
+    /// taking the last one, which it already sent.
+    bool seek(size_t tid, uint64_t pos, bool getNextKey, bool resumeAfterSent = false);
     uint64_t recordingTrackStart(size_t tid, uint64_t pos);
     uint64_t gopStart(size_t tid, uint64_t pos) const;
     /// Whether the last seek of a track started at the first packet the track ever had, so the

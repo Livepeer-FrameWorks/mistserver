@@ -911,19 +911,34 @@ namespace Mist{
       }else{
         for (std::set<size_t>::iterator it = newSelects.begin(); it != newSelects.end(); it++){
           if (seekTargets.count(*it)){
-            seek(*it, seekTargets[*it], false);
+            uint64_t target = seekTargets[*it];
+            bool afterSent = false;
+            // A track that waits at its end stands at the time of the last packet it sent; it resumes
+            // after the packets it sent, also when its producer has written nothing new yet.
+            if (sentHeader && addsLiveTracksMidStream()) {
+              const auto sent = lastSentMs.find(*it);
+              if (sent != lastSentMs.end()) {
+                if (target <= sent->second && target >= M.getLastms(*it)) { target = sent->second + 1; }
+                afterSent = true;
+              }
+            }
+            seek(*it, target, false, afterSent);
           }else{
             if (buffer.getSyncMode()){
               uint64_t start = recordingTrackStart(*it, seekTargets.begin()->second);
+              bool afterSent = false;
               if (sentHeader && addsLiveTracksMidStream()) {
                 // A video track that joins after the header starts at the keyframe of its GOP: the
                 // frames before the next keyframe do not decode without it. A track that comes
-                // back resumes after the last packet it sent.
+                // back resumes after the last packet it sent, also when that was its last packet.
                 if (M.getType(*it) == "video") { start = gopStart(*it, start); }
                 const auto sent = lastSentMs.find(*it);
-                if (sent != lastSentMs.end() && start <= sent->second) { start = sent->second + 1; }
+                if (sent != lastSentMs.end() && start <= sent->second) {
+                  start = sent->second + 1;
+                  afterSent = true;
+                }
               }
-              seek(*it, start, false);
+              seek(*it, start, false, afterSent);
             }else{
               seek(*it, 0, false);
             }
@@ -1531,7 +1546,7 @@ namespace Mist{
     return pos;
   }
 
-  bool Output::seek(size_t tid, uint64_t pos, bool getNextKey) {
+  bool Output::seek(size_t tid, uint64_t pos, bool getNextKey, bool resumeAfterSent) {
     if (!M.trackValid(tid)){
       MEDIUM_MSG("Aborting seek to %" PRIu64 "ms in track %zu: Invalid track id.", pos, tid);
       userSelect.erase(tid);
@@ -1552,7 +1567,12 @@ namespace Mist{
     }
 
     HIGH_MSG("Seeking for pos %" PRIu64, pos);
-    if (seekWaitsForTrack(meta.getLive(), M.isClaimed(tid), M.getResumeUntil(tid) > Util::bootMS(), meta.getNowms(tid), pos)) {
+    // A live track resumed after the packets it sent waits for its next packet as a ghost entry at the
+    // end of its data, so it does not block the other tracks here while its producer writes no data yet.
+    const bool waitPastEnd = resumeAfterSent && meta.getLive();
+    const uint64_t wantedPos = pos;
+    if (!waitPastEnd &&
+        seekWaitsForTrack(meta.getLive(), M.isClaimed(tid), M.getResumeUntil(tid) > Util::bootMS(), meta.getNowms(tid), pos)) {
       unsigned int maxTime = 0;
       while (meta.getNowms(tid) < pos && myConn && ++maxTime <= 20 && keepGoing()){
         Util::wait(500);
@@ -1611,12 +1631,15 @@ namespace Mist{
     tmp.time = tmpPack.getTime();
     char *mpd = curPage[tid].mapped;
     uint64_t nowMs = M.getNowms(tid);
-    while (tmp.time < pos && tmpPack) {
+    // The snapped position finds the page; a resumed track reads on to its wanted position, past
+    // its last packet when the track ends before it.
+    const uint64_t scanPos = waitPastEnd ? std::max(pos, wantedPos) : pos;
+    while (tmp.time < scanPos && tmpPack) {
       tmp.offset += tmpPack.getDataLen();
       tmpPack.reInit(mpd + tmp.offset, 0, true);
       if (!tmpPack){
         nowMs = M.getNowms(tid);
-        if (M.getLastms(tid) <= tmp.time && nowMs > tmp.time){
+        if (M.getLastms(tid) <= tmp.time && (nowMs > tmp.time || waitPastEnd)) {
           // Okay, we're awaiting more data, let's insert a ghost packet instead.
           break;
         }
