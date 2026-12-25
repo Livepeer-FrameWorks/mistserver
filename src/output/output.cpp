@@ -535,6 +535,7 @@ namespace Mist{
   /// Will start input if not currently active, calls onFail() if this does not succeed.
   void Output::reconnect(){
     vodDrainedTracks.clear();
+    liveEndedTracks.clear();
     Comms::sessionConfigCache();
     thisPacket.null();
 
@@ -781,6 +782,15 @@ namespace Mist{
     // another track still plays. An explicit playback seek starts a new consumption pass.
     if (!M.getLive()) {
       for (const size_t track : vodDrainedTracks) { newSelects.erase(track); }
+    }
+    // A live track played out after its source ended stays out of the selection until a producer
+    // writes to the stream again: seeking it once more would play its last packet a second time.
+    if (M.getLive() && !liveEndedTracks.empty()) {
+      if (publishedTrackHasProducer(M)) {
+        liveEndedTracks.clear();
+      } else {
+        for (const size_t track : liveEndedTracks) { newSelects.erase(track); }
+      }
     }
     for (auto track = newSelects.begin(); track != newSelects.end();) {
       if (!trackReadyForOutput(*track)) {
@@ -1363,6 +1373,7 @@ namespace Mist{
   bool Output::seek(uint64_t pos, bool toKey){
     const bool restoreDrainedTracks = !vodDrainedTracks.empty();
     vodDrainedTracks.clear();
+    liveEndedTracks.clear();
     if (sought) { totalPlaytime += lastPacketTime - lastSeekPos; }
     if (!isInitialized){initialize();}
     buffer.clear();
@@ -3506,6 +3517,7 @@ namespace Mist{
           // long as a reader waits for the next packet of any track.
           if (M.getLive() && !M.isClaimed(nxt.tid) && lastMs <= nxt.time) {
             if (!processControlled && !publishedTrackHasProducer(M)) {
+              liveEndedTracks.insert(nxt.tid);
               dropTrack(nxt.tid, "played out a live track that no producer writes to any more", false);
               return 1;
             }

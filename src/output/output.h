@@ -215,6 +215,7 @@ namespace Mist{
     std::set<size_t> vodDrainedTracks; ///< non-live tracks consumed to EOF during the current playback
     std::set<size_t> fromFirstPacket; ///< tracks whose last seek started at their first packet ever
     std::set<size_t> processingDrainedTracks; ///< tracks fully consumed after their producer ended
+    std::set<size_t> liveEndedTracks; ///< live tracks played out after no producer wrote to the stream any more
     std::set<size_t> skippedLateOriginalTracks; ///< original tracks left out because they got data after the header
     // A recording's exit summary describes the tracks it wrote. Tracks leave
     // the selection before exit (drained, end of VoD track, producer ended)
