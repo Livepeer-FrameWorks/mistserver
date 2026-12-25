@@ -15,4 +15,18 @@ namespace Mist {
     if (!rules.isObject() || !rules.isMember("source")) { return true; }
     return rules.isMember("public_source_names") && rules["public_source_names"].asBool();
   }
+
+  /// The addresses and ranges that the source of this stream may not connect to, as text for
+  /// HTTP::restrictToSource, which refuses every address when it cannot read them. rules is what
+  /// Util::getStreamConfig returned.
+  inline std::string deniedSourceRanges(const std::string & stream, const JSON::Value & rules) {
+    // Only a stream that is configured has the option, and its page can be withdrawn. What it
+    // refused is not known then.
+    if (!rules.isObject() || !rules.isMember("source")) {
+      return stream.size() && Util::streamConfigWithdrawn(stream) ? "unknown" : "";
+    }
+    if (!rules.isMember("source_denied_cidrs")) { return ""; }
+    const JSON::Value & denied = rules["source_denied_cidrs"];
+    return denied.isString() ? denied.asString() : denied.toString();
+  }
 } // namespace Mist

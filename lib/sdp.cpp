@@ -238,7 +238,9 @@ namespace SDP{
   /// Generates a transport string suitable for in a SETUP request.
   /// By default generates a TCP mode string.
   /// Expects parseTransport to be called with the response from the server.
-  std::string Track::generateTransport(uint32_t trackNo, const std::string &dest, bool TCPmode){
+  /// UDP packets are only sent to addresses of dest that mayConnect, if set, accepts.
+  std::string Track::generateTransport(uint32_t trackNo, const std::string & dest, bool TCPmode,
+                                       const std::function<bool(const sockaddr *)> & mayConnect) {
     if (TCPmode){
       // We simply request interleaved delivery over a trackNo-based identifier.
       // No need to set any internal state, parseTransport will handle it all.
@@ -247,8 +249,8 @@ namespace SDP{
       return tStr.str();
     }else{
       // A little more tricky: we need to find free ports and remember them.
-      data.SetDestination(dest, 1337);
-      rtcp.SetDestination(dest, 1337);
+      data.SetDestination(dest, 1337, mayConnect);
+      rtcp.SetDestination(dest, 1337, mayConnect);
       portA = portB = 0;
       int retries = 0;
       while (portB != portA + 1 && retries < 10){
@@ -350,9 +352,10 @@ namespace SDP{
   /// Sets the transportString member to the current transport string on success.
   /// \param host The host connecting to us.
   /// \source The source identifier.
+  /// \param mayConnect If set, UDP packets are only sent to addresses of the host that it accepts.
   /// \return True if successful, false otherwise.
-  bool Track::parseTransport(const std::string &transport, const std::string &host,
-                             const std::string &source, const DTSC::Meta *M, size_t tid){
+  bool Track::parseTransport(const std::string & transport, const std::string & host, const std::string & source,
+                             const DTSC::Meta *M, size_t tid, const std::function<bool(const sockaddr *)> & mayConnect) {
     if (!setPackCodec(M, tid)){return false;}
     if (transport.find("TCP") != std::string::npos){
       std::string chanE = transport.substr(transport.find("interleaved=") + 12,
@@ -378,9 +381,9 @@ namespace SDP{
       int sendbuff = 4 * 1024 * 1024;
       if (!sPortA || !sPortB){
         // Server mode - find server ports
-        data.SetDestination(host, cPortA);
+        data.SetDestination(host, cPortA, mayConnect);
         setsockopt(data.getSock(), SOL_SOCKET, SO_SNDBUF, &sendbuff, sizeof(sendbuff));
-        rtcp.SetDestination(host, cPortB);
+        rtcp.SetDestination(host, cPortB, mayConnect);
         setsockopt(rtcp.getSock(), SOL_SOCKET, SO_SNDBUF, &sendbuff, sizeof(sendbuff));
         portA = data.bind(0);
         portB = rtcp.bind(0);
@@ -391,9 +394,9 @@ namespace SDP{
         transportString = tStr.str();
       }else{
         // Client mode - check ports and/or obey given ports if possible
-        data.SetDestination(host, sPortA);
+        data.SetDestination(host, sPortA, mayConnect);
         setsockopt(data.getSock(), SOL_SOCKET, SO_SNDBUF, &sendbuff, sizeof(sendbuff));
-        rtcp.SetDestination(host, sPortB);
+        rtcp.SetDestination(host, sPortB, mayConnect);
         setsockopt(rtcp.getSock(), SOL_SOCKET, SO_SNDBUF, &sendbuff, sizeof(sendbuff));
         if (portA != cPortA){
           portA = data.bind(cPortA);
@@ -826,12 +829,13 @@ namespace SDP{
     return INVALID_TRACK_ID;
   }
 
-  size_t State::parseSetup(HTTP::Parser &H, const std::string &cH, const std::string &src){
+  size_t State::parseSetup(HTTP::Parser & H, const std::string & cH, const std::string & src,
+                           const std::function<bool(const sockaddr *)> & mayConnect) {
     static uint32_t trackCounter = 0;
     if (H.url == "200"){
       ++trackCounter;
       if (!tracks.count(trackCounter)){return INVALID_TRACK_ID;}
-      if (!tracks[trackCounter].parseTransport(H.GetHeader("Transport"), cH, src, myMeta, trackCounter)){
+      if (!tracks[trackCounter].parseTransport(H.GetHeader("Transport"), cH, src, myMeta, trackCounter, mayConnect)) {
         return INVALID_TRACK_ID;
       }
       return trackCounter;
@@ -855,7 +859,7 @@ namespace SDP{
               (pw.size() >= it->second.control.size() &&
                pw.substr(pw.size() - it->second.control.size()) == it->second.control)){
             INFO_MSG("Parsing SETUP against track %" PRIu64, it->first);
-            if (!it->second.parseTransport(H.GetHeader("Transport"), cH, src, myMeta, it->first)){
+            if (!it->second.parseTransport(H.GetHeader("Transport"), cH, src, myMeta, it->first, mayConnect)) {
               return INVALID_TRACK_ID;
             }
             return it->first;
@@ -866,7 +870,7 @@ namespace SDP{
         uint32_t trackNo = atoi(H.url.c_str() + H.url.find("/track") + 6);
         // if (trackNo){
         INFO_MSG("Parsing SETUP against track %" PRIu32, trackNo);
-        if (!tracks[trackNo].parseTransport(H.GetHeader("Transport"), cH, src, myMeta, trackNo)){
+        if (!tracks[trackNo].parseTransport(H.GetHeader("Transport"), cH, src, myMeta, trackNo, mayConnect)) {
           return INVALID_TRACK_ID;
         }
         return trackNo;

@@ -550,7 +550,7 @@ namespace Mist{
     JSON::Value sourceRules;
     if (sourceStream.size()) { sourceRules = Util::getStreamConfig(sourceStream); }
     HTTP::restrictToSource(config->getString("input"), needsPublicSourceName(sourceStream, sourceRules),
-                           sourceRules["relay_token_prefix"].asString());
+                           sourceRules["relay_token_prefix"].asString(), deniedSourceRanges(sourceStream, sourceRules));
 
     char *isChild = getenv("HOLY_CHILD");
     if (isChild) { unsetenv("HOLY_CHILD"); }

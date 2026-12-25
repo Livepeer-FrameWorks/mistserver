@@ -43,7 +43,7 @@ test('A blocking send ends on a stop or a destination that accepts nothing for i
      socketsendstalltest, suite: 'Sockets', timeout: 90)
 
 sourceaddresstest = executable('sourceaddresstest', 'source_address_unit.cpp', header_tgts, dependencies: libmist_dep)
-test('Sources reach public hosts and their own host only', sourceaddresstest, suite: 'HTTP')
+test('Sources reach public hosts and their own host only', sourceaddresstest, suite: 'HTTP', is_parallel: false)
 if exec_tgts.has_key('MistInTS')
   test('An SRT source read through srt-live-transmit follows the source address rules', find_program('python3'),
        args: [files('input_srt_source_address_integration.py'), meson.project_build_root()],
@@ -2429,6 +2429,15 @@ if ffmpeg_program.found()
   test('An RTSP source is read over UDP when its server refuses TCP', find_program('python3'),
        args: [files('input_rtsp_transport_integration.py'), meson.project_build_root()],
        depends: media_test_deps + [exec_tgts['MistInRTSP']], suite: 'Inputs', timeout: 90, is_parallel: false)
+  source_denied_deps = []
+  foreach name : ['MistInHLS', 'MistInTS', 'MistInEBML', 'MistInRTSP', 'MistInDTSC', 'MistInTSSRT', 'MistInTSRIST', 'MistInAV']
+    if exec_tgts.has_key(name)
+      source_denied_deps += exec_tgts[name]
+    endif
+  endforeach
+  test('No input connects to an address that source_denied_cidrs lists', find_program('python3'),
+       args: [files('input_source_denied_integration.py'), meson.project_build_root(), ffmpeg_program],
+       depends: media_test_deps + source_denied_deps, suite: 'Processing', timeout: 240, is_parallel: false)
   port_sharing_deps = [exec_tgts['MistController'], exec_tgts['MistInTS']]
   foreach name : ['MistInTSSRT', 'MistInTSRIST']
     if exec_tgts.has_key(name)

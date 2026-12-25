@@ -1,5 +1,10 @@
 #include "../src/input/rist_address.h"
+#include "../src/input/source_rules.h"
 #include "../src/input/srt_address.h"
+
+#include <mist/defines.h>
+#include <mist/shared_memory.h>
+#include <mist/util.h>
 
 #include <arpa/inet.h>
 #include <cstdlib>
@@ -82,7 +87,132 @@ static void checkSrt(const std::string & source, const std::string & expected) {
   check(pinned == expected, "SRT source " + source + " becomes '" + pinned + "', not '" + expected + "'");
 }
 
+/// The addresses source_denied_cidrs refuses, for a source that names a public server.
+static void checkDenied() {
+  const std::string source = "https://origin.example.com/live/index.m3u8";
+  const std::string denied = "8.8.4.0/24, 1.0.0.1,2606:4700::1111,2620:fe::/48";
+  HTTP::restrictToSource(source, true, "", denied);
+  check(mayConnect(source, "1.1.1.1"), "a source reaches an address that is not denied");
+  check(mayConnect("https://cdn.example.net/seg.ts", "8.8.8.8"), "and so does what it leads to");
+  for (const char *link : {"https://origin.example.com/seg.ts", "https://8.8.4.4/seg.ts", "http://cdn.example.net:8080/key"}) {
+    for (const char *ip : {"8.8.4.4", "1.0.0.1", "2606:4700::1111", "2620:fe::9"}) {
+      check(!mayConnect(link, ip), std::string(link) + " does not lead to the denied " + ip);
+    }
+  }
+  // An IPv6 address that reaches a denied IPv4 address: mapped, NAT64, 6to4 and compatible.
+  for (const char *ip : {"::ffff:8.8.4.4", "64:ff9b::808:404", "2002:808:404::1", "::8.8.4.4"}) {
+    check(!mayConnect(source, ip), std::string(ip) + " embeds a denied IPv4 address");
+  }
+  check(mayConnect(source, "64:ff9b::808:808"), "an embedded IPv4 address that is not denied is reached");
+
+  // A source that names the denied address itself, whatever connects to it.
+  for (const char *own : {"http://8.8.4.4/a.ts", "http-hls://8.8.4.4/a", "rtsp://8.8.4.4/a", "dtsc://8.8.4.4/a",
+                          "srt://8.8.4.4:9000", "rist://8.8.4.4:8000", "srt-fh://8.8.4.4/a", "/media/local.m3u8"}) {
+    HTTP::restrictToSource(own, true, "", denied);
+    check(!mayConnect("http://8.8.4.4/a", "8.8.4.4"), std::string(own) + " does not reach a denied address");
+    check(mayConnect("http://1.1.1.1/a", "1.1.1.1"), std::string(own) + " reaches another public address");
+  }
+  // An approved private source, and one that may use private names.
+  for (bool publicNames : {true, false}) {
+    HTTP::restrictToSource("rtsp://192.168.1.20:554/a", publicNames, "", "192.168.1.0/24");
+    check(!mayConnect("rtsp://192.168.1.20:554/a", "192.168.1.20"), "a denied range includes approved private sources");
+  }
+
+  // An entry that cannot be read could be any address.
+  for (const char *unreadable : {"8.8.4.4,origin.example.com", "8.8.4.4/33", "8.8.4", "[\"8.8.4.4\"]", "null"}) {
+    HTTP::restrictToSource(source, false, "", unreadable);
+    check(!mayConnect(source, "1.1.1.1"), std::string(unreadable) + " refuses every address");
+    HTTP::restrictToSource("/media/local.m3u8", false, "", unreadable);
+    check(!mayConnect("http://1.1.1.1/a", "1.1.1.1"), std::string(unreadable) + " also does so for a local source");
+  }
+  for (const char *empty : {"", " ", ","}) {
+    HTTP::restrictToSource(source, true, "", empty);
+    check(mayConnect(source, "8.8.4.4"), "an empty list denies nothing");
+  }
+  // The list is that of the last source.
+  HTTP::restrictToSource(source, true, "", "unreadable");
+  HTTP::restrictToSource(source, true);
+  check(mayConnect(source, "8.8.4.4"), "a source without a list denies nothing");
+
+  // A relay between servers reaches the server it names, and only that one.
+  const std::string relay = "dtsc://edge-2.example.com:4200/live?token=relay.abc";
+  for (const std::string & list : {denied, std::string("unreadable")}) {
+    HTTP::restrictToSource(relay, true, "relay.", list);
+    check(mayConnect(relay, "8.8.4.4"), "a relay reaches a server with a denied address");
+    check(!mayConnect("dtsc://edge-3.example.com:4200", "8.8.4.4"), "but no other host");
+    check(!mayConnect("dtsc://edge-2.example.com:4201", "8.8.4.4"), "nor another port");
+    for (const char *other :
+         {"dtsc://edge-2.example.com:4200/live?token=other.abc", "dtsc://edge-2.example.com:4200/live?token=xrelay.abc",
+          "dtsc://edge-2.example.com:4200/live?token=%72elay.abc",
+          "http://edge-2.example.com:4200/a.m3u8?token=relay.abc", "rtsp://edge-2.example.com:4200/a?token=relay.abc"}) {
+      HTTP::restrictToSource(other, true, "relay.", list);
+      check(!mayConnect(other, "8.8.4.4"), std::string(other) + " is not a relay");
+    }
+    HTTP::restrictToSource(relay, true, "", list);
+    check(!mayConnect(relay, "8.8.4.4"), "without a configured prefix no source is a relay");
+  }
+  // A link that names a relay does not make its source one: only the configured source counts.
+  HTTP::restrictToSource(source, true, "relay.", denied);
+  check(!mayConnect(relay, "8.8.4.4"), "a redirect to a relay URL is no relay");
+
+  // librist and srt-live-transmit get no denied address, also when a name resolves to one.
+  Socket::setAddrInfoResolver(resolveToPublic);
+  for (const char *own : {"rist://origin.example.com:8000", "rist://1.2.3.4:8000"}) {
+    HTTP::restrictToSource(own, true, "", "1.2.3.0/24");
+    std::string address = own;
+    check(!Mist::pinRistAddress(address), std::string(own) + " is not given to librist");
+  }
+  for (const char *own : {"srt://origin.example.com:9000", "srt://1.2.3.4:9000"}) {
+    HTTP::restrictToSource(own, true, "", "1.2.3.0/24");
+    std::string pinned;
+    check(!Mist::pinSrtSource(own, pinned), std::string(own) + " is not given to srt-live-transmit");
+  }
+  Socket::setAddrInfoResolver(nullptr);
+  HTTP::restrictToSource("", false);
+}
+
+/// Checks what source_denied_cidrs of a stream's configuration comes to.
+static void checkDeniedRules() {
+  JSON::Value rules;
+  check(Mist::deniedSourceRanges("", rules) == "", "a conversion without a stream has no denied ranges");
+  rules["source"] = "https://origin.example.com/a.m3u8";
+  check(Mist::deniedSourceRanges("stream", rules) == "", "a stream without the option has no denied ranges");
+  rules["source_denied_cidrs"] = "8.8.4.4,1.0.0.1";
+  check(Mist::deniedSourceRanges("stream", rules) == "8.8.4.4,1.0.0.1", "a stream's denied ranges are used");
+  // A value that is no text may not read as an empty list.
+  rules["source_denied_cidrs"].null();
+  rules["source_denied_cidrs"].append("8.8.4.4");
+  const std::string source = "https://origin.example.com/a.m3u8";
+  HTTP::restrictToSource(source, true, "", Mist::deniedSourceRanges("stream", rules));
+  check(!mayConnect(source, "1.1.1.1"), "a list that is no text refuses every address");
+
+  // Without the configuration of a stream that has one, what it refused is not known.
+  const std::string stream = "srcdenied" + std::to_string(getpid());
+  const JSON::Value none;
+  check(Mist::deniedSourceRanges(stream, none) == "", "a stream that is not configured has no denied ranges");
+  IPC::sharedPage global(SHM_GLOBAL_CONF, 0, false, false);
+  if (global) {
+    std::cout << "SKIP a controller runs on this host: withdrawn configurations are not tested" << std::endl;
+  } else {
+    global.init(SHM_GLOBAL_CONF, 4096, true, false);
+    if (!global) { abort(); }
+    Util::RelAccX fields(global.mapped, false);
+    fields.addField(GLOBAL_CONF_WITHDRAWN, RAX_STRING, GLOBAL_CONF_WITHDRAWN_LEN);
+    fields.setRCount(1);
+    fields.setEndPos(1);
+    fields.setReady();
+    fields.setString(GLOBAL_CONF_WITHDRAWN, stream);
+    HTTP::restrictToSource(source, true, "", Mist::deniedSourceRanges(stream + "+one", none));
+    check(!mayConnect(source, "1.1.1.1"), "a stream whose configuration was withdrawn reaches no address");
+    check(Mist::deniedSourceRanges(stream + "2", none) == "", "but that does not go for another stream");
+  }
+  HTTP::restrictToSource("", false);
+}
+
 int main() {
+  checkDenied();
+  checkDeniedRules();
+
   // librist takes the first colon after the host, which brackets end, and any number as a port. An
   // address that could be read in another way is refused.
   checkRistListener("rist://@127.0.0.1:5000", "127.0.0.1", 5000);

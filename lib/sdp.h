@@ -3,6 +3,8 @@
 #include "http_parser.h"
 #include "rtp.h"
 #include "socket.h"
+
+#include <functional>
 #include <vector>
 
 namespace SDP{
@@ -13,13 +15,15 @@ namespace SDP{
   class Track{
   public:
     Track();
-    std::string generateTransport(uint32_t trackNo, const std::string &dest = "", bool TCPmode = true);
+    std::string generateTransport(uint32_t trackNo, const std::string & dest = "", bool TCPmode = true,
+                                  const std::function<bool(const sockaddr *)> & mayConnect = nullptr);
     /// Tries to bind a RTP/RTCP UDP port pair
     bool bindUDPPort(std::string portInfo, std::string hostInfo);
     std::string getParamString(const std::string &param) const;
     uint64_t getParamInt(const std::string &param) const;
     bool parseTransport(const std::string &transport, const std::string &host,
-                        const std::string &source, const DTSC::Meta *M, size_t tid);
+                        const std::string & source,
+                        const DTSC::Meta *M, size_t tid, const std::function<bool(const sockaddr *)> & mayConnect = nullptr);
     std::string rtpInfo(const DTSC::Meta &M, size_t tid, const std::string &source, uint64_t currentTime);
     bool prepareSockets(const std::string dest, uint32_t port);
     bool setPackCodec(const DTSC::Meta *M, size_t tid);
@@ -55,7 +59,8 @@ namespace SDP{
     void updateH265Init(uint64_t trackNo);
     void updateInit(const uint64_t trackNo, const std::string &initData);
     size_t getTrackNoForChannel(uint8_t chan);
-    size_t parseSetup(HTTP::Parser &H, const std::string &host, const std::string &source);
+    size_t parseSetup(HTTP::Parser & H, const std::string & host, const std::string & source,
+                      const std::function<bool(const sockaddr *)> & mayConnect = nullptr);
     void handleIncomingRTP(const uint64_t track, const RTP::Packet &pkt);
     // Sets up the transport from SDP data
     bool parseTransport(const std::string &sdpString);

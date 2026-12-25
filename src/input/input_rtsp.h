@@ -5,6 +5,8 @@
 #include <mist/rtp.h>
 #include <mist/sdp.h>
 #include <mist/url.h>
+
+#include <functional>
 #include <string>
 
 namespace Mist{
@@ -27,6 +29,7 @@ namespace Mist{
     bool checkArguments();
     bool needHeader(){return false;}
     bool openStreamSource();
+    std::function<bool(const sockaddr *)> udpCheck() const;
     void closeStreamSource();
     void parseStreamHeader();
     void sendCommand(const std::string &cmd, const std::string &cUrl, const std::string &body,

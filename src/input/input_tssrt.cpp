@@ -237,6 +237,10 @@ namespace Mist{
             FAIL_MSG("Could not resolve the punched SRT peer %s:%s", u.host.c_str(), u.port.c_str());
             return false;
           }
+          if (!HTTP::sourceMayConnect(u, peerAddresses.front())) {
+            FAIL_MSG("Not connecting to the punched SRT peer: address not allowed for this source");
+            return false;
+          }
           srtConn = new Socket::SRTConnection(*punchedSocket, peerAddresses.front(), "input", arguments);
           foghornRendezvous = true;
         }

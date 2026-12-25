@@ -14,7 +14,13 @@ namespace HTTP{
   /// A source with another protocol than HTTP, RTSP, DTSC, SRT or RIST lifts the restriction.
   /// With publicNames, the source's host name may not resolve to a non-public address either,
   /// unless it is a DTSC source with a token that starts with relayTokenPrefix (if not empty).
-  void restrictToSource(const std::string & source, bool publicNames, const std::string & relayTokenPrefix = "");
+  ///
+  /// deniedRanges (source_denied_cidrs) has comma separated addresses and CIDR ranges that no fetch
+  /// of this process may connect to, whatever the protocol of the source, also as the IPv4 address
+  /// embedded in an IPv6 one. If an entry cannot be read, no address may be connected to. The
+  /// server that such a DTSC source with a relay token names is excepted from both.
+  void restrictToSource(const std::string & source, bool publicNames, const std::string & relayTokenPrefix = "",
+                        const std::string & deniedRanges = "");
   /// Whether an input may open the URI: a network source may not lead to local files, the
   /// controlling terminal's input or this server's own storage credentials.
   bool sourceMayOpen(const HTTP::URL & uri);

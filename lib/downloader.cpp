@@ -22,74 +22,11 @@ static const std::string emptyString;
 
 namespace HTTP{
 
-  /// The source every fetch of this process has to follow from, see restrictToSource.
-  static bool sourceRestricted = false;
-  static bool sourcePublicNames = false;
-  static HTTP::URL restrictedSource;
-
-  void restrictToSource(const std::string & source, bool publicNames, const std::string & relayTokenPrefix) {
-    HTTP::URL url(source);
-    // "http-hls", "https-ts", "s3+https-hls" and such are HTTP sources with a forced container.
-    const size_t dash = url.protocol.find('-');
-    const std::string container = dash == std::string::npos ? "" : url.protocol.substr(dash + 1);
-    const bool forced = container == "hls" || container == "ts";
-    if (forced) { url = HTTP::URL(url.protocol.substr(0, dash) + source.substr(source.find("://"))); }
-    const std::string & p = url.protocol;
-    sourceRestricted = source.find("://") != std::string::npos && (dash == std::string::npos || forced) &&
-      (p == "http" || p == "https" || p == "s3+http" || p == "s3+https" || p == "rtsp" || p == "rtsps" || p == "dtsc" ||
-       p == "dtscs" || p == "srt" || p == "rist");
-    // The token is matched as written, so no decoding can turn another source into a relay.
-    const bool relay = p == "dtsc" && relayTokenPrefix.size() &&
-      (source.find("?token=" + relayTokenPrefix) != std::string::npos ||
-       source.find("&token=" + relayTokenPrefix) != std::string::npos);
-    sourcePublicNames = publicNames && !relay;
-    restrictedSource = url;
-  }
-
-  bool sourceMayOpen(const HTTP::URL & uri) {
-    if (!sourceRestricted || uri.protocol == "http" || uri.protocol == "https") { return true; }
-    return restrictedSource.protocol.compare(0, 3, "s3+") == 0 && uri.protocol.compare(0, 3, "s3+") == 0 &&
-      uri.host == restrictedSource.host;
-  }
-
-  /// Whether the host is the literal form of exactly this address. Comparing with the address that
-  /// is connected to keeps spellings that parsers read differently (such as octal) from counting.
-  static bool isLiteralFor(const std::string & host, const sockaddr *addr) {
-    struct in_addr v4;
-    struct in6_addr v6;
-    if (inet_pton(AF_INET, host.c_str(), &v4) == 1) {
-      if (addr->sa_family == AF_INET) { return ((const sockaddr_in *)addr)->sin_addr.s_addr == v4.s_addr; }
-      if (addr->sa_family != AF_INET6) { return false; }
-      const struct in6_addr & a = ((const sockaddr_in6 *)addr)->sin6_addr;
-      return IN6_IS_ADDR_V4MAPPED(&a) && !memcmp(a.s6_addr + 12, &v4, 4);
-    }
-    return inet_pton(AF_INET6, host.c_str(), &v6) == 1 && addr->sa_family == AF_INET6 &&
-      !memcmp(&((const sockaddr_in6 *)addr)->sin6_addr, &v6, sizeof(v6));
-  }
-
-  bool sourceMayConnect(const HTTP::URL & link, const sockaddr *addr) {
-    if (!sourceRestricted) { return true; }
-    // Such a source may come from a customer, and this host's own addresses reach its services.
-    // Loopback is left to the rules below, which keep it to a source that names it literally.
-    if (sourcePublicNames && Socket::isOwnAddress(addr) && !Socket::isHostOrLinkAddress(addr)) { return false; }
-    if (Socket::isPublicAddress(addr)) { return true; }
-    if (link.host != restrictedSource.host || link.getPort() != restrictedSource.getPort()) { return false; }
-    // A literal address or localhost was chosen as the source itself. A name was too, but where it
-    // points is decided by whoever runs its DNS, so it never reaches this host.
-    if (link.host == "localhost" || isLiteralFor(link.host, addr)) { return true; }
-    return !sourcePublicNames && !Socket::isHostOrLinkAddress(addr);
-  }
-
-  /// The destinations pushes of this process may reach, see restrictPushTargets. A range is the 16
-  /// bytes of an address, IPv4 as IPv4-mapped IPv6, and its prefix length.
+  /// A range of addresses: the 16 bytes of an address, IPv4 as IPv4-mapped IPv6, and its prefix length.
   struct AddressRange {
       uint8_t bytes[16];
       uint8_t bits;
   };
-  static bool pushRestricted = false;
-  static bool pushRefusesAll = false;
-  static bool pushAllowPrivate = false;
-  static std::deque<AddressRange> pushAllowed, pushDenied;
 
   static bool addressBytes(const sockaddr *addr, uint8_t out[16]) {
     if (addr->sa_family == AF_INET) {
@@ -167,6 +104,116 @@ namespace HTTP{
     return valid;
   }
 
+  /// The IPv4 address that a NAT64, 6to4 or IPv4-compatible address reaches, in network byte order.
+  static bool translatedIPv4(const uint8_t a[16], uint32_t & v4) {
+    static const uint8_t zero[12] = {0};
+    static const uint8_t nat64[12] = {0x00, 0x64, 0xff, 0x9b};
+    if (!memcmp(a, nat64, 12) || (!memcmp(a, zero, 12) && (a[12] || a[13] || a[14]))) {
+      memcpy(&v4, a + 12, 4);
+      return true;
+    }
+    if (a[0] == 0x20 && a[1] == 0x02) {
+      memcpy(&v4, a + 2, 4);
+      return true;
+    }
+    return false;
+  }
+
+  /// The source every fetch of this process has to follow from, see restrictToSource.
+  static bool sourceRestricted = false;
+  static bool sourcePublicNames = false;
+  static HTTP::URL restrictedSource;
+  static bool sourceIsRelay = false;
+  static bool sourceRefusesAll = false; ///< Whether the denied ranges could not be read.
+  static std::deque<AddressRange> sourceDenied;
+
+  void restrictToSource(const std::string & source, bool publicNames, const std::string & relayTokenPrefix,
+                        const std::string & deniedRanges) {
+    HTTP::URL url(source);
+    // "http-hls", "https-ts", "s3+https-hls" and such are HTTP sources with a forced container.
+    const size_t dash = url.protocol.find('-');
+    const std::string container = dash == std::string::npos ? "" : url.protocol.substr(dash + 1);
+    const bool forced = container == "hls" || container == "ts";
+    if (forced) { url = HTTP::URL(url.protocol.substr(0, dash) + source.substr(source.find("://"))); }
+    const std::string & p = url.protocol;
+    sourceRestricted = source.find("://") != std::string::npos && (dash == std::string::npos || forced) &&
+      (p == "http" || p == "https" || p == "s3+http" || p == "s3+https" || p == "rtsp" || p == "rtsps" || p == "dtsc" ||
+       p == "dtscs" || p == "srt" || p == "rist");
+    // The token is matched as written, so no decoding can turn another source into a relay.
+    const bool relay = p == "dtsc" && relayTokenPrefix.size() &&
+      (source.find("?token=" + relayTokenPrefix) != std::string::npos ||
+       source.find("&token=" + relayTokenPrefix) != std::string::npos);
+    sourcePublicNames = publicNames && !relay;
+    sourceIsRelay = relay;
+    restrictedSource = url;
+    sourceDenied.clear();
+    // A range that cannot be read could be one that was meant to be refused.
+    sourceRefusesAll = !parseRanges(deniedRanges, sourceDenied);
+    if (sourceRefusesAll) { FAIL_MSG("Refusing every source address: invalid denied ranges %s", deniedRanges.c_str()); }
+  }
+
+  /// Whether the rules set by restrictToSource limit the addresses of this process at all.
+  static bool sourceHasRules() {
+    return sourceRestricted || sourceRefusesAll || sourceDenied.size();
+  }
+
+  /// Whether the denied ranges refuse the address, or the IPv4 address that it embeds. A relay
+  /// between servers may reach the server that the source itself names, whatever its address is.
+  static bool sourceDenies(const HTTP::URL & link, const sockaddr *addr) {
+    if (!sourceRefusesAll && sourceDenied.empty()) { return false; }
+    if (sourceIsRelay && link.host == restrictedSource.host && link.getPort() == restrictedSource.getPort()) {
+      return false;
+    }
+    uint8_t a[16];
+    if (sourceRefusesAll || !addressBytes(addr, a) || inRanges(sourceDenied, a)) { return true; }
+    uint8_t embedded[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+    uint32_t v4;
+    if (!translatedIPv4(a, v4)) { return false; }
+    memcpy(embedded + 12, &v4, 4);
+    return inRanges(sourceDenied, embedded);
+  }
+
+  bool sourceMayOpen(const HTTP::URL & uri) {
+    if (!sourceRestricted || uri.protocol == "http" || uri.protocol == "https") { return true; }
+    return restrictedSource.protocol.compare(0, 3, "s3+") == 0 && uri.protocol.compare(0, 3, "s3+") == 0 &&
+      uri.host == restrictedSource.host;
+  }
+
+  /// Whether the host is the literal form of exactly this address. Comparing with the address that
+  /// is connected to keeps spellings that parsers read differently (such as octal) from counting.
+  static bool isLiteralFor(const std::string & host, const sockaddr *addr) {
+    struct in_addr v4;
+    struct in6_addr v6;
+    if (inet_pton(AF_INET, host.c_str(), &v4) == 1) {
+      if (addr->sa_family == AF_INET) { return ((const sockaddr_in *)addr)->sin_addr.s_addr == v4.s_addr; }
+      if (addr->sa_family != AF_INET6) { return false; }
+      const struct in6_addr & a = ((const sockaddr_in6 *)addr)->sin6_addr;
+      return IN6_IS_ADDR_V4MAPPED(&a) && !memcmp(a.s6_addr + 12, &v4, 4);
+    }
+    return inet_pton(AF_INET6, host.c_str(), &v6) == 1 && addr->sa_family == AF_INET6 &&
+      !memcmp(&((const sockaddr_in6 *)addr)->sin6_addr, &v6, sizeof(v6));
+  }
+
+  bool sourceMayConnect(const HTTP::URL & link, const sockaddr *addr) {
+    if (sourceDenies(link, addr)) { return false; }
+    if (!sourceRestricted) { return true; }
+    // Such a source may come from a customer, and this host's own addresses reach its services.
+    // Loopback is left to the rules below, which keep it to a source that names it literally.
+    if (sourcePublicNames && Socket::isOwnAddress(addr) && !Socket::isHostOrLinkAddress(addr)) { return false; }
+    if (Socket::isPublicAddress(addr)) { return true; }
+    if (link.host != restrictedSource.host || link.getPort() != restrictedSource.getPort()) { return false; }
+    // A literal address or localhost was chosen as the source itself. A name was too, but where it
+    // points is decided by whoever runs its DNS, so it never reaches this host.
+    if (link.host == "localhost" || isLiteralFor(link.host, addr)) { return true; }
+    return !sourcePublicNames && !Socket::isHostOrLinkAddress(addr);
+  }
+
+  /// The destinations pushes of this process may reach, see restrictPushTargets.
+  static bool pushRestricted = false;
+  static bool pushRefusesAll = false;
+  static bool pushAllowPrivate = false;
+  static std::deque<AddressRange> pushAllowed, pushDenied;
+
   void restrictPushTargets(const JSON::Value & rules) {
     pushAllowed.clear();
     pushDenied.clear();
@@ -184,21 +231,6 @@ namespace HTTP{
       FAIL_MSG("Refusing every push destination: invalid push_denied_cidrs %s", rules["push_denied_cidrs"].asString().c_str());
       pushRefusesAll = true;
     }
-  }
-
-  /// The IPv4 address that a NAT64, 6to4 or IPv4-compatible address reaches, in network byte order.
-  static bool translatedIPv4(const uint8_t a[16], uint32_t & v4) {
-    static const uint8_t zero[12] = {0};
-    static const uint8_t nat64[12] = {0x00, 0x64, 0xff, 0x9b};
-    if (!memcmp(a, nat64, 12) || (!memcmp(a, zero, 12) && (a[12] || a[13] || a[14]))) {
-      memcpy(&v4, a + 12, 4);
-      return true;
-    }
-    if (a[0] == 0x20 && a[1] == 0x02) {
-      memcpy(&v4, a + 2, 4);
-      return true;
-    }
-    return false;
   }
 
   static bool pushAddressAllowed(const sockaddr *addr) {
@@ -375,7 +407,7 @@ namespace HTTP{
       if (recv(conn.getSocket(), &probe, 1, MSG_PEEK | MSG_DONTWAIT) == 0) { conn.close(); }
     }
     std::function<bool(const sockaddr *)> mayConnect;
-    if (followSourceRules && sourceRestricted) {
+    if (followSourceRules && sourceHasRules()) {
       mayConnect = [link](const sockaddr *addr) { return sourceMayConnect(link, addr); };
     }
     if (destinationCheck) {

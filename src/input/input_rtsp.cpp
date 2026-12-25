@@ -163,6 +163,16 @@ namespace Mist{
     return true;
   }
 
+  /// The check of the addresses that the input sends UDP packets to. Their host is that of the base
+  /// URL, which the server can change. Where that is still the host of the source, its port is that
+  /// of the source as well: a server may leave it out, and the packets go to other ports anyway.
+  std::function<bool(const sockaddr *)> InputRTSP::udpCheck() const {
+    HTTP::URL target = url;
+    const HTTP::URL source(config->getString("input"));
+    if (target.host == source.host) { target.port = source.port; }
+    return [target](const sockaddr *addr) { return HTTP::sourceMayConnect(target, addr); };
+  }
+
   void InputRTSP::parseStreamHeader(){
     tcpCon.setBlocking(false);
     std::map<std::string, std::string> extraHeaders;
@@ -180,7 +190,7 @@ namespace Mist{
       for (std::map<uint64_t, SDP::Track>::iterator it = sdpState.tracks.begin(); it != sdpState.tracks.end();) {
         transportSet = false;
         extraHeaders.clear();
-        extraHeaders["Transport"] = it->second.generateTransport(it->first, url.host, TCPmode);
+        extraHeaders["Transport"] = it->second.generateTransport(it->first, url.host, TCPmode, udpCheck());
         lastRequestedSetup = HTTP::URL(baseUrl + "/").link(it->second.control).getUrl();
         sendCommand("SETUP", lastRequestedSetup, "", &extraHeaders);
         if (tcpCon && transportSet) {
@@ -313,7 +323,7 @@ namespace Mist{
           if (recH.hasHeader("Transport")){
             INFO_MSG("Received setup response");
             recH.url = lastRequestedSetup;
-            size_t trackNo = sdpState.parseSetup(recH, url.host, "");
+            size_t trackNo = sdpState.parseSetup(recH, url.host, "", udpCheck());
             if (trackNo != INVALID_TRACK_ID){
               INFO_MSG("Parsed transport for track: %zu", trackNo);
               transportSet = true;
@@ -400,7 +410,8 @@ namespace Mist{
         if (!it->second.theirSSRC){it->second.theirSSRC = pack.getSSRC();}
         it->second.sorter.addPacket(pack);
       }
-      if (Util::bootSecs() != it->second.rtcpSent){
+      // Without a destination that may be sent to, there is nobody to report to.
+      if (it->second.rtcp.getRemoteAddr().port() && Util::bootSecs() != it->second.rtcpSent) {
         it->second.rtcpSent = Util::bootSecs();
         it->second.pack.sendRTCP_RR(it->second, [&it](const char * data, size_t len){
           it->second.rtcp.SendNow(data, len);
