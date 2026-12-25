@@ -98,6 +98,9 @@ namespace Socket{
     uint64_t lastGood;
     bool timedOut;
     bool closedByRemote{false};
+    mutable uint64_t drainUntil{0};
+    bool draining() const;
+    bool waitReadable(int64_t timeoutMs);
     void *ptrs[3]; ///< For srt_listen_callback
 
     uint32_t chunkTransmitSize;

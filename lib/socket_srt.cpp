@@ -344,53 +344,49 @@ namespace Socket{
     return std::string(tmpBuffer, 16);
   }
 
+  /// Waits until a message arrives or the connection ends; returns the message size, or 0 when the connection ended.
+  /// A blocking libsrt receive that is waiting when the connection breaks takes the next message from the buffer and
+  /// then reports the break, losing that message, so this waits on srt_epoll and reads without blocking instead.
   size_t SRTConnection::RecvNow(){
-
-    bool blockState = blocking;
-    if (!blockState){setBlocking(true);}
-
-    SRT_MSGCTRL mc = srt_msgctrl_default;
-    int32_t receivedBytes = srt_recvmsg2(sock, recvbuf, 5000, &mc);
-
-    //if (prev_pktseq != 0 && (mc.pktseq - prev_pktseq > 1)){WARN_MSG("Packet lost");}
-    prev_pktseq = mc.pktseq;
-
-    if (!blockState){setBlocking(blockState);}
-    if (receivedBytes == -1){
-      int err = srt_getlasterror(0);
-      if (err == SRT_ECONNLOST){
-        close();
-        return 0;
+    const bool blockState = blocking;
+    if (blockState) { setBlocking(false); }
+    size_t receivedBytes = 0;
+    while (connected()) {
+      receivedBytes = Recv();
+      if (receivedBytes || !connected()) { break; }
+      if (srt_getsockstate(sock) == SRTS_BROKEN) {
+        // libsrt's TSBPD thread has stopped, so nothing signals when the next buffered message is due.
+        Util::sleep(5);
+        continue;
       }
-      if (err == SRT_ENOCONN){
-        if (Util::bootMS() > lastGood + 5000){
-          ERROR_MSG("SRT connection timed out");
-          timedOut = true;
-        }
-        return 0;
-      }
-      if (err == SRT_EASYNCRCV){return 0;}
-      ERROR_MSG("Unable to receive data over socket: %s", srt_getlasterror_str());
-      if (srt_getsockstate(sock) != SRTS_CONNECTED){close();}
-      return 0;
+      waitReadable(1000);
     }
-    if (receivedBytes == 0){
-      closedByRemote = true;
-      close();
-      return 0;
-    }else{
-      lastGood = Util::bootMS();
-    }
-
-    srt_bstats(sock, &performanceMonitor, false);
+    if (blockState && sock != INVALID_SRT_SOCKET) { setBlocking(true); }
     return receivedBytes;
+  }
+
+  /// A broken connection stays readable while libsrt still buffers messages the peer sent before it closed: libsrt
+  /// hands them out once their TSBPD delivery time passes, which is at most the receive latency after they arrived.
+  /// A message behind a gap never becomes due once the connection broke, so the drain ends a second after that.
+  bool SRTConnection::draining() const {
+    int buffered = 0;
+    int len = sizeof(buffered);
+    if (srt_getsockflag(sock, SRTO_RCVDATA, &buffered, &len) == SRT_ERROR || buffered <= 0) { return false; }
+    const uint64_t now = Util::bootMS();
+    if (!drainUntil) {
+      int latency = 0;
+      len = sizeof(latency);
+      if (srt_getsockflag(sock, SRTO_RCVLATENCY, &latency, &len) == SRT_ERROR || latency < 0) { latency = 0; }
+      drainUntil = now + latency + 1000;
+    }
+    return now < drainUntil;
   }
 
   bool SRTConnection::connected() const{
     if (sock == -1 || timedOut){return false;}
     int state = srt_getsockstate(sock);
     switch (state){
-    case SRTS_BROKEN:
+    case SRTS_BROKEN: return draining();
     case SRTS_CLOSING:
     case SRTS_CLOSED:
     case SRTS_NONEXIST:
@@ -402,6 +398,12 @@ namespace Socket{
   
   bool SRTConnection::readable(){
     if (!connected()){return false;}
+    // A draining connection gets no further read events, so it counts as readable until it is drained.
+    if (srt_getsockstate(sock) == SRTS_BROKEN) { return true; }
+    return waitReadable(0);
+  }
+
+  bool SRTConnection::waitReadable(int64_t timeoutMs) {
     if (eid == -1){
       eid = srt_epoll_create();
       if (eid == -1){return false;}
@@ -409,12 +411,13 @@ namespace Socket{
       if (srt_epoll_add_usock(eid, sock, &events)){
         FAIL_MSG("Could not add SRT socket to srt_epoll instance!");
         close();
+        return false;
       }
     }
     SRT_EPOLL_EVENT rEvents;
-    int ret = srt_epoll_uwait(eid, &rEvents, 1, 0);
+    int ret = srt_epoll_uwait(eid, &rEvents, 1, timeoutMs);
     if (ret > 0){return true;}
-    if (ret < 0){
+    if (ret < 0 && srt_getlasterror(0) != SRT_ETIMEOUT) {
       WARN_MSG("Failure waiting for SRT socket with srt_epoll: %s", srt_getlasterror_str());
       close();
     }
@@ -452,6 +455,7 @@ namespace Socket{
       int err = srt_getlasterror(0);
       if (err == SRT_EASYNCRCV){return 0;}
       if (err == SRT_ECONNLOST){
+        if (draining()) { return 0; }
         INFO_MSG("SRT connection %d lost", sock);
         close();
         return 0;
@@ -665,6 +669,7 @@ namespace Socket{
     blocking = false;
     timedOut = false;
     closedByRemote = false;
+    drainUntil = 0;
     timeout = 0;
   }
 
@@ -765,6 +770,7 @@ namespace Socket{
       srt_close(sock);
       sock = INVALID_SRT_SOCKET;
     }
+    drainUntil = 0;
     if (eid != -1) {
       srt_epoll_release(eid);
       eid = -1;

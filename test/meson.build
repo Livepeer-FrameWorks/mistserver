@@ -151,6 +151,12 @@ if have_srt
                                    dependencies: [libmist_srt_dep, libmist_dep, libsrt])
   test('An SRT listener\'s per-peer connected socket accepts a caller', srtlistenerpeertest, suite: 'SRT',
        timeout: 30)
+  srtclosetailtest = executable('srtclosetailtest', 'srt_close_tail_unit.cpp', header_tgts,
+                                dependencies: [libmist_srt_dep, libmist_dep, libsrt])
+  test('An SRT push that closes after its last payload delivers every payload to the input read loop',
+       srtclosetailtest, args: ['input'], suite: 'SRT', timeout: 30)
+  test('An SRT push that closes after its last payload delivers every payload to the output read loop',
+       srtclosetailtest, args: ['output'], suite: 'SRT', timeout: 30)
 endif
 
 tspackettest = executable('tspackettest', 'ts_packet_unit.cpp', header_tgts, dependencies: libmist_dep)
