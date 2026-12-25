@@ -247,6 +247,9 @@ test('Live HLS segment snapshots survive playlist rotation', inputhlstest, suite
 sdpanswertest = executable('sdpanswertest', 'sdp_answer_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('WebRTC SDP answer media and BUNDLE selection', sdpanswertest, suite: 'WebRTC')
 
+sdpudpportstest = executable('sdpudpportstest', 'sdp_udp_ports_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('The search for UDP ports ends, also without a destination', sdpudpportstest, suite: 'Sockets', timeout: 30)
+
 webrtcoutputpolicytest = executable('webrtcoutputpolicytest', 'webrtc_output_policy_unit.cpp', header_tgts,
                                     dependencies: libmist_dep)
 test('WebRTC output track and playhead policy', webrtcoutputpolicytest, suite: 'WebRTC')

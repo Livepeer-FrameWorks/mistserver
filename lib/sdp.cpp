@@ -253,7 +253,7 @@ namespace SDP{
       rtcp.SetDestination(dest, 1337, mayConnect);
       portA = portB = 0;
       int retries = 0;
-      while (portB != portA + 1 && retries < 10){
+      while (portB != portA + 1 && retries++ < 10) {
         portA = data.bind(0);
         portB = rtcp.bind(portA + 1);
       }
@@ -281,7 +281,7 @@ namespace SDP{
     // We only need to bind the RTCP UDP port, since we are not receiving data
     if (!port){
       int retries = 0;
-      while (!portB && retries < 10){
+      while (!portB && retries++ < 10) {
         portB = rtcp.bind(0);
       }
       portA = portB-1;

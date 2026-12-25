@@ -304,8 +304,7 @@ void Socket::Address::reserve() {
     FAIL_MSG("Out of memory allocating space for socket address!");
     return;
   }
-  addr.truncate(0);
-  addr.append(0, max);
+  if (addr.size() < max) { addr.appendNull(max - addr.size()); }
 }
 
 void Socket::Address::clear() {
