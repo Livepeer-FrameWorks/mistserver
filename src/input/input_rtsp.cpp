@@ -176,8 +176,8 @@ namespace Mist{
     if (sdpState.tracks.size()){
       bool atLeastOne = false;
       bool triedSwitch = false;
-      for (std::map<uint64_t, SDP::Track>::iterator it = sdpState.tracks.begin();
-           it != sdpState.tracks.end(); ++it){
+      // A track is set up again after switching transports, so only a finished one moves on.
+      for (std::map<uint64_t, SDP::Track>::iterator it = sdpState.tracks.begin(); it != sdpState.tracks.end();) {
         transportSet = false;
         extraHeaders.clear();
         extraHeaders["Transport"] = it->second.generateTransport(it->first, url.host, TCPmode);
@@ -185,6 +185,7 @@ namespace Mist{
         sendCommand("SETUP", lastRequestedSetup, "", &extraHeaders);
         if (tcpCon && transportSet) {
           atLeastOne = true;
+          ++it;
           continue;
         } else {
           std::string newUrl = baseUrl + it->second.control;
@@ -195,6 +196,7 @@ namespace Mist{
             sendCommand("SETUP", lastRequestedSetup, "", &extraHeaders);
             if (tcpCon && transportSet) {
               atLeastOne = true;
+              ++it;
               continue;
             }
           }
@@ -203,11 +205,6 @@ namespace Mist{
           INFO_MSG("Failed to set up transport for track %s, switching transports...", M.getTrackIdentifier(it->first).c_str());
           TCPmode = !TCPmode;
           triedSwitch = true;
-          --it; // Retry current entry on next iteration
-          continue;
-        }
-        if (tcpCon && transportSet){
-          atLeastOne = true;
           continue;
         }
         Util::logExitReason(ER_FORMAT_SPECIFIC, "Could not setup track %s!", M.getTrackIdentifier(it->first).c_str());

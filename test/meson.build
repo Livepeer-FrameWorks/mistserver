@@ -2426,6 +2426,9 @@ if ffmpeg_program.found()
   test('A source cannot lead its input to local services or files', find_program('python3'),
        args: [files('input_source_address_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: false)
+  test('An RTSP source is read over UDP when its server refuses TCP', find_program('python3'),
+       args: [files('input_rtsp_transport_integration.py'), meson.project_build_root()],
+       depends: media_test_deps + [exec_tgts['MistInRTSP']], suite: 'Inputs', timeout: 90, is_parallel: false)
   port_sharing_deps = [exec_tgts['MistController'], exec_tgts['MistInTS']]
   foreach name : ['MistInTSSRT', 'MistInTSRIST']
     if exec_tgts.has_key(name)
