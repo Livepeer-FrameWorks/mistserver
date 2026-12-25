@@ -196,7 +196,10 @@ namespace Mist{
     /// track between two packets, from the keyframe it is at, instead of in the middle of a GOP.
     virtual bool addsLiveTracksMidStream() const { return false; }
     uint64_t liveTracksCheckedMs = 0; ///< Boot ms of the last check for live tracks to add.
-    std::map<size_t, uint64_t> lastSentMs; ///< Per track, the time of its last packet such an output sent.
+    /// Per track, the time of the last packet prepareNext returned since the last explicit seek. A
+    /// reselection that seeks the tracks again resumes after it; an explicit seek starts a new pass,
+    /// which may play these packets again.
+    std::map<size_t, uint64_t> lastSentMs;
     void closeMyConn();
     bool pushing;
     std::map<std::string, std::string> targetParams; /*LTS*/

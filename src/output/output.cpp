@@ -536,6 +536,7 @@ namespace Mist{
   void Output::reconnect(){
     vodDrainedTracks.clear();
     liveEndedTracks.clear();
+    lastSentMs.clear();
     Comms::sessionConfigCache();
     thisPacket.null();
 
@@ -915,28 +916,27 @@ namespace Mist{
             bool afterSent = false;
             // A track that waits at its end stands at the time of the last packet it sent; it resumes
             // after the packets it sent, also when its producer has written nothing new yet.
-            if (sentHeader && addsLiveTracksMidStream()) {
-              const auto sent = lastSentMs.find(*it);
-              if (sent != lastSentMs.end()) {
-                if (target <= sent->second && target >= M.getLastms(*it)) { target = sent->second + 1; }
-                afterSent = true;
-              }
+            const auto sent = lastSentMs.find(*it);
+            if (sent != lastSentMs.end()) {
+              if (target <= sent->second && target >= M.getLastms(*it)) { target = sent->second + 1; }
+              afterSent = true;
             }
             seek(*it, target, false, afterSent);
           }else{
             if (buffer.getSyncMode()){
               uint64_t start = recordingTrackStart(*it, seekTargets.begin()->second);
               bool afterSent = false;
-              if (sentHeader && addsLiveTracksMidStream()) {
-                // A video track that joins after the header starts at the keyframe of its GOP: the
-                // frames before the next keyframe do not decode without it. A track that comes
-                // back resumes after the last packet it sent, also when that was its last packet.
-                if (M.getType(*it) == "video") { start = gopStart(*it, start); }
-                const auto sent = lastSentMs.find(*it);
-                if (sent != lastSentMs.end() && start <= sent->second) {
-                  start = sent->second + 1;
-                  afterSent = true;
-                }
+              // A video track that joins after the header starts at the keyframe of its GOP: the
+              // frames before the next keyframe do not decode without it.
+              if (sentHeader && addsLiveTracksMidStream() && M.getType(*it) == "video") {
+                start = gopStart(*it, start);
+              }
+              // A track that comes back resumes after the last packet it sent, also when that was
+              // its last packet.
+              const auto sent = lastSentMs.find(*it);
+              if (sent != lastSentMs.end() && start <= sent->second) {
+                start = sent->second + 1;
+                afterSent = true;
               }
               seek(*it, start, false, afterSent);
             }else{
@@ -1360,6 +1360,7 @@ namespace Mist{
   /// Prepares all tracks from selectedTracks for seeking to the specified ms position.
   void Output::seekKeyframesIn(unsigned long long pos, unsigned long long maxDelta){
     sought = true;
+    lastSentMs.clear();
     if (!isInitialized){initialize();}
     buffer.clear();
     thisPacket.null();
@@ -1389,6 +1390,7 @@ namespace Mist{
     const bool restoreDrainedTracks = !vodDrainedTracks.empty();
     vodDrainedTracks.clear();
     liveEndedTracks.clear();
+    lastSentMs.clear();
     if (sought) { totalPlaytime += lastPacketTime - lastSeekPos; }
     if (!isInitialized){initialize();}
     buffer.clear();
@@ -2970,7 +2972,6 @@ namespace Mist{
               noteWrittenSourceEnds();
             }
           }
-          if (addsLiveTracksMidStream() && thisPacket) { lastSentMs[thisIdx] = thisTime; }
           sendNext();
         }
         if (!meta){
@@ -3182,6 +3183,8 @@ namespace Mist{
     Util::packetSorter tmp_buffer = buffer;
     std::map<size_t, Comms::Users> tmp_userSelect = userSelect;
     std::map<size_t, uint32_t> tmp_currentPage = currentPage;
+    // The seek below starts no new pass: the playback resumes after the packets it already sent.
+    const std::map<size_t, uint64_t> tmp_lastSentMs = lastSentMs;
 
     // reset the current packet to null, assuming failure
     thisPacket.null();
@@ -3214,6 +3217,7 @@ namespace Mist{
     // restore state to before the seek/load
     // most of these can simply be copied back...
     buffer = tmp_buffer;
+    lastSentMs = tmp_lastSentMs;
     userSelect.clear();
     // but the currentPage map must also load keys as needed
     for (std::map<size_t, uint32_t>::iterator it = tmp_currentPage.begin(); it != tmp_currentPage.end(); ++it){
@@ -3426,6 +3430,7 @@ namespace Mist{
           }
         }
         buffer.replaceFirst(nxt);
+        lastSentMs[thisIdx] = thisTime;
         return 0;
       }
 
@@ -3815,6 +3820,7 @@ namespace Mist{
 
     // exchange the current packet in the buffer for the next one
     buffer.replaceFirst(nxt);
+    lastSentMs[thisIdx] = thisTime;
     return 0;
   }
 
