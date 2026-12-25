@@ -257,6 +257,7 @@ namespace DTSC{
         }
       }
       if (!src.spool()){
+        if (Util::Config::stopRequested()) { return; }
         if (sleepCount++ > 750){
           WARN_MSG("Waiting for packet on connection timed out");
           return;
