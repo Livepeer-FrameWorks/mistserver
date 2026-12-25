@@ -1948,6 +1948,11 @@ livetrackresumetest = executable('livetrackresumetest', ['output_live_track_resu
 test('A live reader whose producer comes back continues after the packets it sent without playing one again',
      livetrackresumetest, suite: 'Processing', is_parallel: false)
 
+livetrackreseektest = executable('livetrackreseektest', ['output_live_track_reseek_unit.cpp', '../src/output/output.cpp', io_cpp],
+                                 header_tgts, dependencies: libmist_dep)
+test('A live reader that seeks its tracks again while one waits at its end plays every packet once per pass',
+     livetrackreseektest, suite: 'Processing', is_parallel: false)
+
 confwithdrawntest = executable('confwithdrawntest', ['processing_config_withdrawn_unit.cpp', '../src/output/output.cpp', io_cpp],
                                header_tgts, dependencies: libmist_dep)
 test('A processing recording keeps its hold when the stream configuration page is removed', confwithdrawntest,
