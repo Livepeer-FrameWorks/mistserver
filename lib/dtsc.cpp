@@ -3502,7 +3502,7 @@ namespace DTSC{
       if (idx != INVALID_TRACK_ID && idx != *it){continue;}
       if (getType(*it) != "video"){continue;}
       if (hasEmbeddedFrames(*it)){continue;}
-      DTSC::Parts p(parts(*it));
+      DTSC::Parts p(*this, *it);
       size_t ctr = 0;
       int64_t prevOffset = 0;
       bool firstOffset = true;
@@ -4071,7 +4071,7 @@ namespace DTSC{
       if (t.frames.isReady()) {
         k.applyLimiter(limitShifted(limitMin, shift), limitShifted(limitMax, shift));
       } else {
-        k.applyLimiter(limitShifted(limitMin, shift), limitShifted(limitMax, shift), DTSC::Parts(t.parts));
+        k.applyLimiter(limitShifted(limitMin, shift), limitShifted(limitMax, shift), DTSC::Parts(t.parts, t.keys));
       }
     }
     return k;
@@ -4960,7 +4960,7 @@ namespace DTSC{
     uint32_t res = 0;
     uint32_t keyIdx = getKeyIndexForTime(idx, timestamp);
     DTSC::Keys Keys(getKeys(idx));
-    DTSC::Parts Parts(parts(idx));
+    DTSC::Parts Parts(*this, idx);
     if (keyIdx >= Keys.getEndValid()) { return Parts.getEndValid(); }
     // Past the final key's stored duration (which the final part's inferred duration may exceed),
     // keyIdx is the final valid key, whose parts resolve the remaining boundaries.
@@ -4983,7 +4983,7 @@ namespace DTSC{
   uint64_t Meta::getPartTime(uint32_t partIndex, size_t idx) const{
     if (idx == INVALID_TRACK_ID){return 0;}
     DTSC::Keys Keys(getKeys(idx));
-    DTSC::Parts Parts(parts(idx));
+    DTSC::Parts Parts(*this, idx);
     if (partIndex < Parts.getFirstValid() || partIndex >= Parts.getEndValid()) { return 0; }
     // The last key starting at or before the part; keys hold consecutive parts, so their first
     // parts increase and it is found by bisection.
@@ -5099,7 +5099,7 @@ namespace DTSC{
     // waiting for a part to show up that never will. Only the first key after the time can start
     // right after it: every later key starts after the whole key before it.
     if (lo < keys.getEndPos() && keys.getInt(trk.keyFirstPartField, lo) > parts.getStartPos()) {
-      uint64_t dur = parts.getInt(trk.partDurationField, keys.getInt(trk.keyFirstPartField, lo) - 1);
+      uint64_t dur = DTSC::Parts(parts, keys).getDuration(keys.getInt(trk.keyFirstPartField, lo) - 1);
       if (keys.getInt(trk.keyTimeField, lo) - dur < time) { res = lo; }
     }
     DONTEVEN_MSG("Key number for time %" PRIu64 " on track %" PRIu32 " is %zu", time, idx, res);
@@ -5312,18 +5312,77 @@ namespace DTSC{
     return true;
   }
 
-  Parts::Parts(const Util::RelAccX &_parts) : parts(_parts){
+  Parts::Parts(const Meta & M, size_t trackIdx) : Parts(M.parts(trackIdx), M.keys(trackIdx)) {}
+
+  Parts::Parts(const Util::RelAccX & _parts, const Util::RelAccX & _keys) : parts(_parts), keys(_keys) {
     sizeField = parts.getFieldData("size");
     durationField = parts.getFieldData("duration");
     offsetField = parts.getFieldData("offset");
+    hasKeys = keys.isReady() && keys.hasField("firstpart");
+    if (hasKeys) {
+      keyFirstPartField = keys.getFieldData("firstpart");
+      keyPartsField = keys.getFieldData("parts");
+      keyDurationField = keys.getFieldData("duration");
+    }
+    lastKey = 0;
   }
 
   size_t Parts::getFirstValid() const{return parts.getDeleted();}
   size_t Parts::getEndValid() const{return parts.getEndPos();}
   size_t Parts::getValidCount() const{return getEndValid() - getFirstValid();}
   size_t Parts::getSize(size_t idx) const{return parts.getInt(sizeField, idx);}
-  uint64_t Parts::getDuration(size_t idx) const{return parts.getInt(durationField, idx);}
   int64_t Parts::getOffset(size_t idx) const{return parts.getInt(offsetField, idx);}
+
+  /// The key holding part idx, or the key end position when no valid key holds it. Callers walk
+  /// parts in order, so the key of the previous lookup and its successor are tried first.
+  size_t Parts::keyForPart(size_t idx) const {
+    const size_t first = keys.getDeleted();
+    const size_t end = keys.getEndPos();
+    const auto holds = [&](size_t k) {
+      const uint64_t firstPart = keys.getInt(keyFirstPartField, k);
+      return firstPart <= idx && idx < firstPart + keys.getInt(keyPartsField, k);
+    };
+    for (size_t k = lastKey; k < lastKey + 2; ++k) {
+      if (k >= first && k < end && holds(k)) {
+        lastKey = k;
+        return k;
+      }
+    }
+    size_t lo = first;
+    size_t hi = end;
+    while (lo < hi) {
+      const size_t mid = lo + (hi - lo) / 2;
+      if (keys.getInt(keyFirstPartField, mid) > idx) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    if (lo == first || !holds(lo - 1)) { return end; }
+    lastKey = lo - 1;
+    return lastKey;
+  }
+
+  uint64_t Parts::getDuration(size_t idx) const {
+    const uint64_t stored = parts.getInt(durationField, idx);
+    if (!hasKeys) { return stored; }
+    const size_t key = keyForPart(idx);
+    // The final key's duration only grows with its parts, so its parts keep their stored durations.
+    if (key + 1 >= keys.getEndPos()) { return stored; }
+    const uint64_t firstPart = keys.getInt(keyFirstPartField, key);
+    if (idx + 1 != firstPart + keys.getInt(keyPartsField, key)) { return stored; }
+    // A key shorter than 65536 ms holds no wrapped part.
+    const uint64_t keyDuration = keys.getInt(keyDurationField, key);
+    if (keyDuration <= 0xFFFFull) { return stored; }
+    uint64_t before = 0;
+    for (size_t p = firstPart; p < idx; ++p) { before += parts.getInt(durationField, p); }
+    if (before > keyDuration) { return stored; }
+    const uint64_t full = keyDuration - before;
+    // Part durations sum to the key duration modulo 65536; data that does not keep that relation
+    // was not written by a wrapping part, so it keeps its stored duration.
+    if ((full & 0xFFFFull) != stored) { return stored; }
+    return full;
+  }
 
   Keys::Keys(Util::RelAccX &_keys) : isConst(false), keys(_keys), cKeys(_keys){
     if (cKeys.hasField("firstpart")){

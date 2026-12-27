@@ -1450,7 +1450,7 @@ namespace Mist{
     if (!requestedStart || mainTrack == INVALID_TRACK_ID || M.getType(mainTrack) != "video") { return; }
     DTSC::Keys keys(M.getKeys(mainTrack, false));
     const uint32_t key = M.getKeyNumForTime(mainTrack, start);
-    const int64_t offset = key == INVALID_KEY_NUM ? 0 : DTSC::Parts(M.parts(mainTrack)).getOffset(keys.getFirstPart(key));
+    const int64_t offset = key == INVALID_KEY_NUM ? 0 : DTSC::Parts(M, mainTrack).getOffset(keys.getFirstPart(key));
     for (const auto & track : userSelect) {
       if (M.getType(track.first) != "video") { meta.setLimiterShift(track.first, offset > 0 ? uint64_t(offset) : 0); }
     }
@@ -1515,7 +1515,7 @@ namespace Mist{
       if (start >= pos) { return pos; }
       // A live seek to 0 without sync mode means "the middle of the buffer".
       if (!start && M.getLive() && !buffer.getSyncMode()) { return pos; }
-      DTSC::Parts parts(M.parts(tid));
+      DTSC::Parts parts(M, tid);
       const size_t endPart = keys.getFirstPart(keyNum) + keys.getParts(keyNum);
       for (size_t part = keys.getFirstPart(keyNum); part + 1 < endPart; ++part) {
         const uint64_t next = start + parts.getDuration(part);
@@ -3795,7 +3795,7 @@ namespace Mist{
 
       uint64_t trackNowMs = M.getNowms(nxt.tid);
       uint32_t partIndex = M.getPartIndex(nxt.time, nxt.tid);
-      uint64_t dur = M.parts(nxt.tid).getInt("duration", partIndex);
+      uint64_t dur = DTSC::Parts(M, nxt.tid).getDuration(partIndex);
 
       if (!dur) {
         if (trackNowMs > nxt.time) {

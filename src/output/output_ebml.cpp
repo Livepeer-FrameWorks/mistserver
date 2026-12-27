@@ -204,7 +204,7 @@ namespace Mist{
           firstPart = keys.getFirstPart(i);
           curMS = keys.getTime(i);
         }
-        DTSC::Parts parts(M.parts(it.first));
+        DTSC::Parts parts(M, it.first);
         for (size_t i = firstPart; i < parts.getEndValid(); ++i) {
           if (curMS >= end) { break; }
           if (curMS >= start) {
@@ -237,7 +237,7 @@ namespace Mist{
         continue;
       }
       uint64_t curMS = keys.getTime(key);
-      DTSC::Parts parts(M.parts(it.first));
+      DTSC::Parts parts(M, it.first);
       for (size_t i = keys.getFirstPart(key); i < parts.getEndValid(); ++i) {
         if (curMS >= time) {
           first = std::min(first, curMS);
@@ -381,7 +381,7 @@ namespace Mist{
     uint64_t tailMs = 0;
     for (const auto & track : userSelect) {
       if (M.getType(track.first) != "video") { continue; }
-      DTSC::Parts parts(M.parts(track.first));
+      DTSC::Parts parts(M, track.first);
       auto & tail = decodeTails[track.first];
       if (tail.cursor < parts.getFirstValid() || tail.cursor > parts.getEndValid()) {
         tail.cursor = parts.getFirstValid();

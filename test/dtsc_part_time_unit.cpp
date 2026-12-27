@@ -30,7 +30,7 @@ int main() {
 
   meta.dropFirstKey(track);
 
-  DTSC::Parts parts(meta.parts(track));
+  DTSC::Parts parts(meta, track);
   uint64_t firstPartTime = meta.getPartTime(parts.getFirstValid(), track);
   if (firstPartTime != 2000) {
     std::cerr << "first valid part resolved to " << firstPartTime << ", expected 2000" << std::endl;

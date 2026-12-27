@@ -50,7 +50,7 @@ namespace Mist{
         while (sortSet.size() && sortSet.begin()->time < seekPoint){
           Util::sortedPageInfo temp = *sortSet.begin();
           temp.partIndex++;
-          DTSC::Parts parts(M.parts(temp.tid));
+          DTSC::Parts parts(M, temp.tid);
           if (temp.partIndex < parts.getEndValid()){// only insert when there are parts left
             temp.time += parts.getDuration(temp.partIndex - 1);             // timeplace of frame
             sortSet.replaceFirst(temp);
@@ -199,7 +199,7 @@ namespace Mist{
     if (syncMode && sortSet.size()){
       Util::sortedPageInfo temp = *sortSet.begin();
       temp.partIndex++;
-      DTSC::Parts parts(M.parts(temp.tid));
+      DTSC::Parts parts(M, temp.tid);
       if (temp.partIndex < parts.getEndValid()){// only insert when there are parts left
         temp.time += parts.getDuration(temp.partIndex-1);
         sortSet.replaceFirst(temp);

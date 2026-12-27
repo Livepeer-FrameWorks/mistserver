@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
     }
     const Util::RelAccX & tPages = h.liveMeta.pages(0);
     const size_t stored = tPages.getInt("avail", tPages.getEndPos() - 1) / frame.size();
-    const size_t listed = DTSC::Parts(h.liveMeta.parts(0)).getValidCount();
+    const size_t listed = DTSC::Parts(h.liveMeta, 0).getValidCount();
     if (!stored || stored >= frames || listed != stored || h.liveMeta.getLastms(0) != (stored - 1) * 40) {
       fprintf(stderr, "FAIL: sent %zu frames, the page holds %zu, the index lists %zu up to %" PRIu64 "ms\n", frames,
               stored, listed, h.liveMeta.getLastms(0));
@@ -171,7 +171,7 @@ int main(int argc, char **argv) {
       }
       r.bufferLivePacket(0, 0, 1, frame.data(), 16, 0, false, r.liveMeta);
       const uint64_t video = r.liveMeta.pages(0).getInt("size", 0), audio = r.liveMeta.pages(1).getInt("size", 0);
-      const size_t listed = DTSC::Parts(r.liveMeta.parts(0)).getValidCount();
+      const size_t listed = DTSC::Parts(r.liveMeta, 0).getValidCount();
       if (video != wanted[i] || audio != DEFAULT_DATA_PAGE_SIZE || (reserves[i] ? listed != frames : listed >= frames)) {
         fprintf(stderr, "FAIL: reserving %" PRIu64 " gave a %" PRIu64 " byte video page with %zu of %zu frames and a %" PRIu64 " byte audio page\n",
                 reserves[i], video, listed, frames, audio);

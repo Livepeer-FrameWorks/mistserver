@@ -1412,7 +1412,7 @@ namespace {
         Util::RelAccX & pages = input.meta.pages(track);
         pages.setInt("firstkey", 0, 0);
         pages.setInt("keycount", keys.getEndValid(), 0);
-        pages.setInt("parts", DTSC::Parts(input.M.parts(track)).getEndValid(), 0);
+        pages.setInt("parts", DTSC::Parts(input.M, track).getEndValid(), 0);
         pages.setInt("avail", 0, 0);
         pages.addRecords(1);
         const uint64_t readerKey = input.M.getKeyNumForTime(track, 54000);

@@ -131,11 +131,12 @@ int main(int argc, char **argv) {
   if (!CMAF::muxedFragment(fragment, meta, selected, 1000, 1120, 7)) {
     std::cerr << "muxed fragment builder rejected aligned two-track range; video parts "
               << meta.getPartIndex(1000, video) << "-" << meta.getPartIndex(1120, video)
-              << " valid " << DTSC::Parts(meta.parts(video)).getFirstValid() << "-"
-              << DTSC::Parts(meta.parts(video)).getEndValid() << ", audio parts "
+              << " valid "
+              << DTSC::Parts(meta, video).getFirstValid() << "-" << DTSC::Parts(meta, video).getEndValid()
+              << ", audio parts "
               << meta.getPartIndex(1000, audio) << "-" << meta.getPartIndex(1120, audio)
-              << " valid " << DTSC::Parts(meta.parts(audio)).getFirstValid() << "-"
-              << DTSC::Parts(meta.parts(audio)).getEndValid() << std::endl;
+              << " valid "
+              << DTSC::Parts(meta, audio).getFirstValid() << "-" << DTSC::Parts(meta, audio).getEndValid() << std::endl;
     return 1;
   }
   if (fragment.header.size() < 16 || fragment.payloadSize != 420 || fragment.samples.size() != 9) {

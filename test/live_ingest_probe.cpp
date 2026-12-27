@@ -16,7 +16,7 @@ int main(int argc, char **argv) {
     row["first_ms"] = meta.getFirstms(track);
     row["last_ms"] = meta.getLastms(track);
     row["claimed"] = meta.isClaimed(track);
-    const DTSC::Parts parts(meta.parts(track));
+    const DTSC::Parts parts(meta, track);
     row["parts_first"] = uint64_t(parts.getFirstValid());
     row["parts_end"] = uint64_t(parts.getEndValid());
   }

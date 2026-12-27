@@ -30,7 +30,7 @@ namespace Mist{
         DTSC::Keys keys = meta.getKeys(track);
         const size_t count = keys.getTotalPartCount();
         if (meta.getType(track) != "video" || count < 2) { return; }
-        const DTSC::Parts parts(meta.parts(track));
+        const DTSC::Parts parts(meta, track);
         first = keys.getFirstPart(keys.getFirstValid());
         if (parts.getDuration(first) > 1) { return; }
         std::vector<int64_t> presentation, sorted, decode;
@@ -72,7 +72,7 @@ namespace Mist{
     if (fragmented || M.getLive()) { return first; }
     DTSC::Keys keys = M.getKeys(track);
     if (!keys.getTotalPartCount()) { return first + priming; }
-    const int64_t offset = DTSC::Parts(M.parts(track)).getOffset(keys.getFirstPart(keys.getFirstValid()));
+    const int64_t offset = DTSC::Parts(M, track).getOffset(keys.getFirstPart(keys.getFirstValid()));
     // The edit list's media start is this sample's positive composition offset, or its decode time.
     return first + uint64_t(std::max<int64_t>(offset, 0)) + priming;
   }
@@ -324,7 +324,7 @@ namespace Mist{
       tmpRes += 8 + 20 + 20; // TRAF + TFHD + TFDT Box
 
       DTSC::Keys & keys = *keysCache.at(subIt->first);
-      DTSC::Parts parts(M.parts(subIt->first));
+      DTSC::Parts parts(M, subIt->first);
 
       uint32_t startKey = keys.getIndexForTime(startFragmentTime);
       uint32_t endKey = keys.getIndexForTime(endFragmentTime) + 1;
@@ -379,7 +379,7 @@ namespace Mist{
       const std::string codec = M.getCodec(it->first);
       uint64_t tmpRes = 0;
       DTSC::Keys keys = M.getKeys(it->first);
-      DTSC::Parts parts(M.parts(it->first));
+      DTSC::Parts parts(M, it->first);
       uint64_t partCount = keys.getTotalPartCount();
 
       tmpRes += 8 + 92                                        // TRAK + TKHD Boxes
@@ -510,12 +510,12 @@ namespace Mist{
       ~trackLookup(){
         if (parts){delete parts;}
       }
-      void init(const Util::RelAccX & relParts, MP4::STCO box){
-        parts = new DTSC::Parts(relParts);
+      void init(const DTSC::Meta & M, size_t track, MP4::STCO box) {
+        parts = new DTSC::Parts(M, track);
         stcoBox = box;
       }
-      void init(const Util::RelAccX & relParts, MP4::CO64 box){
-        parts = new DTSC::Parts(relParts);
+      void init(const DTSC::Meta & M, size_t track, MP4::CO64 box) {
+        parts = new DTSC::Parts(M, track);
         co64Box = box;
       }
       DTSC::Parts * parts;
@@ -571,7 +571,7 @@ namespace Mist{
       if (!fragmented && !targetParams.count("stop") && !targetParams.count("recstop")) {
         DTSC::Keys keys = M.getKeys(idx);
         if (keys.getTotalPartCount()) {
-          const DTSC::Parts parts(M.parts(idx));
+          const DTSC::Parts parts(M, idx);
           const size_t begin = keys.getFirstPart(keys.getFirstValid());
           duration += parts.getDuration(begin + keys.getTotalPartCount() - 1);
         }
@@ -583,7 +583,7 @@ namespace Mist{
       DTSC::Keys keys = M.getKeys(idx);
       const size_t count = keys.getTotalPartCount();
       if (!count) { return trackDuration(idx); }
-      const DTSC::Parts parts(M.parts(idx));
+      const DTSC::Parts parts(M, idx);
       const size_t first = keys.getFirstPart(keys.getFirstValid());
       const int64_t firstOffset = timings.at(idx).offset(parts, first);
       uint64_t decodeTime = 0;
@@ -619,7 +619,7 @@ namespace Mist{
 
     for (std::map<size_t, Comms::Users>::const_iterator it = userSelect.begin(); it != userSelect.end(); it++){
       if (prevVidTrack != INVALID_TRACK_ID && it->first == prevVidTrack){continue;}
-      DTSC::Parts parts(M.parts(it->first));
+      DTSC::Parts parts(M, it->first);
       DTSC::Keys keys = M.getKeys(it->first);
       size_t partCount = keys.getTotalPartCount();
       uint64_t mediaStart = 0;
@@ -956,9 +956,9 @@ namespace Mist{
         MP4::STBL stblBox = trakIt->getChild<MP4::MDIA>().getChild<MP4::MINF>().getChild<MP4::STBL>();
         trackMap.insert(idx, trackLookup());
         if (useLargeBoxes){
-          trackMap.get(idx).init(M.parts(idx), stblBox.getChild<MP4::CO64>());
+          trackMap.get(idx).init(M, idx, stblBox.getChild<MP4::CO64>());
         }else{
-          trackMap.get(idx).init(M.parts(idx), stblBox.getChild<MP4::STCO>());
+          trackMap.get(idx).init(M, idx, stblBox.getChild<MP4::STCO>());
         }
       }
 
@@ -1033,7 +1033,7 @@ namespace Mist{
       // find the next part and erase it
       keyPart temp = *sortSet.begin();
 
-      DTSC::Parts parts(M.parts(temp.trackID));
+      DTSC::Parts parts(M, temp.trackID);
       uint64_t partSize = parts.getSize(temp.index);
 
       // add 2 bytes in front of the subtitle that contains the length of the subtitle.
@@ -1146,7 +1146,7 @@ namespace Mist{
     MP4::trunSampleInformation sampleInfo;
 
     size_t part_idx = M.getPartIndex(thisPacket.getTime(), thisIdx);
-    DTSC::Parts parts(M.parts(thisIdx));
+    DTSC::Parts parts(M, thisIdx);
     sampleInfo.sampleDuration = scaledSpan(timescale, thisPacket.getTime(), parts.getDuration(part_idx));
 
     sampleInfo.sampleOffset = 0;
@@ -1192,7 +1192,7 @@ namespace Mist{
       if (!M.trackLoaded(subIt->first)){continue;}
       keysCache[subIt->first] = new DTSC::Keys(M.getKeys(subIt->first));
       DTSC::Keys & keys = *keysCache[subIt->first];
-      DTSC::Parts parts(M.parts(subIt->first));
+      DTSC::Parts parts(M, subIt->first);
 
       uint32_t startKey = keys.getIndexForTime(startFragmentTime);
       uint32_t endKey = keys.getIndexForTime(endFragmentTime) + 1;
@@ -1244,7 +1244,7 @@ namespace Mist{
     // We need to loop over each part and fill a new set, because editing byteOffest might edit
     // relative order, and invalidates the iterator.
     for (std::set<keyPart>::iterator it = trunOrder.begin(); it != trunOrder.end(); it++){
-      DTSC::Parts parts(M.parts(it->trackID));
+      DTSC::Parts parts(M, it->trackID);
       uint64_t partSize = parts.getSize(it->index);
       // We have to make a copy, because altering the element inside the set would invalidate the
       // iterators
@@ -1262,7 +1262,7 @@ namespace Mist{
       keysCache.erase(*it);
 
       size_t tid = *it;
-      DTSC::Parts parts(M.parts(*it));
+      DTSC::Parts parts(M, *it);
 
       MP4::TRAF trafBox;
       MP4::TFHD tfhdBox;
@@ -1295,7 +1295,7 @@ namespace Mist{
 
       for (std::set<keyPart>::iterator trunIt = sortSet.begin(); trunIt != sortSet.end(); trunIt++){
         if (trunIt->trackID == tid){
-          DTSC::Parts parts(M.parts(trunIt->trackID));
+          DTSC::Parts parts(M, trunIt->trackID);
           int64_t partOffset = parts.getOffset(trunIt->index);
           uint64_t partSize = parts.getSize(trunIt->index);
           uint64_t partDur = scaledSpan(timescale, trunIt->time - timeOffset, parts.getDuration(trunIt->index));
@@ -1542,7 +1542,7 @@ namespace Mist{
       onFail("Stream shutting down mid-playback");
       return;
     }
-    DTSC::Parts parts(M.parts(firstKeyPart.trackID));
+    DTSC::Parts parts(M, firstKeyPart.trackID);
     if (!M.getLive() &&
         (thisIdx != firstKeyPart.trackID || thisPacket.getTime() != firstKeyPart.time ||
          len != parts.getSize(firstKeyPart.index))) {
@@ -1731,7 +1731,7 @@ namespace Mist{
     if (M.getLive()){
       bool reSeek = false;
       if (vidTrack != INVALID_TRACK_ID){
-        DTSC::Parts parts(M.parts(vidTrack));
+        DTSC::Parts parts(M, vidTrack);
         uint64_t firstPart = parts.getFirstValid();
         uint64_t endPart = parts.getEndValid();
         for (size_t i = firstPart; i < endPart; i++){

@@ -348,7 +348,7 @@ namespace Mist{
     stopProcessing = false;
     stopFilling = false;
     DTSC::Keys keys(M.keys(mainTrack));
-    DTSC::Parts parts(M.parts(mainTrack));
+    DTSC::Parts parts(M, mainTrack);
     uint64_t seekPos = keys.getBpos(0);
     uint64_t seekKeyTime = keys.getTime(0);
     // Replay the parts of the previous keyframe, so the timestaps match up

@@ -210,9 +210,18 @@ namespace DTSC{
     uint64_t timeOverride;
   };
 
+  class Meta;
+
+  /// The parts (samples) of a track. A part stores its duration in 16 bits, so a gap of 65536 ms
+  /// or more to the next packet wraps. Such a gap almost always ends a key: the next packet is a
+  /// keyframe, or for audio a new key starts after AUDIO_KEY_INTERVAL. The key table stores each
+  /// key's time and duration in full, so getDuration() takes the final part of every key that has
+  /// a successor from the key's duration minus its other parts; every other part keeps its stored
+  /// duration.
   class Parts{
   public:
-    Parts(const Util::RelAccX &_parts);
+    Parts(const Meta & M, size_t trackIdx);
+    Parts(const Util::RelAccX & _parts, const Util::RelAccX & _keys);
     size_t getFirstValid() const;
     size_t getEndValid() const;
     size_t getValidCount() const;
@@ -221,10 +230,17 @@ namespace DTSC{
     int64_t getOffset(size_t idx) const;
 
   private:
+    size_t keyForPart(size_t idx) const;
     const Util::RelAccX &parts;
+    const Util::RelAccX & keys;
     Util::RelAccXFieldData sizeField;
     Util::RelAccXFieldData durationField;
     Util::RelAccXFieldData offsetField;
+    bool hasKeys;
+    Util::RelAccXFieldData keyFirstPartField;
+    Util::RelAccXFieldData keyPartsField;
+    Util::RelAccXFieldData keyDurationField;
+    mutable size_t lastKey;
   };
 
   class Fragments{

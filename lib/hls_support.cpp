@@ -68,7 +68,7 @@ namespace HLS {
       range = PartRange();
       if (endTime <= startTime || !M.getValidTracks().count(track)) { return false; }
 
-      DTSC::Parts parts(M.parts(track));
+      DTSC::Parts parts(M, track);
       DTSC::Keys keys(M.getKeys(track));
       if (!parts.getValidCount() || !keys.getValidCount()) { return false; }
 
@@ -672,7 +672,7 @@ namespace HLS {
     uint64_t maxSampleDuration = 0;
     for (std::map<size_t, Comms::Users>::const_iterator selected = userSelect.begin(); selected != userSelect.end(); ++selected) {
       if (!M.getValidTracks().count(selected->first)) { continue; }
-      DTSC::Parts parts(M.parts(selected->first));
+      DTSC::Parts parts(M, selected->first);
       for (size_t part = parts.getFirstValid(); part < parts.getEndValid(); ++part) {
         maxSampleDuration = std::max<uint64_t>(maxSampleDuration, parts.getDuration(part));
       }

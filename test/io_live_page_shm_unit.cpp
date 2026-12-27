@@ -27,7 +27,7 @@ class Writer : public Mist::InOutBase {
       }
     }
 
-    size_t stored(size_t track) { return DTSC::Parts(live.parts(track)).getEndValid(); }
+    size_t stored(size_t track) { return DTSC::Parts(live, track).getEndValid(); }
 
     /// Writes one frame. A keyframe announces the size its whole key takes on a page.
     bool write(size_t track, uint64_t time, const std::string & frame, uint64_t keySize) {

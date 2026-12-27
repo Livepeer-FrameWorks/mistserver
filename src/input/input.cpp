@@ -1852,7 +1852,7 @@ namespace Mist{
     if (!hasKeySizes){
       for (std::set<size_t>::iterator it = validTracks.begin(); it != validTracks.end(); ++it){
         DTSC::Keys keys(M.keys(*it));
-        DTSC::Parts parts(M.parts(*it));
+        DTSC::Parts parts(M, *it);
         size_t partIndex = 0;
         size_t keyCount = keys.getEndValid();
         for (size_t i = 0; i < keyCount; ++i){
@@ -2130,7 +2130,7 @@ namespace Mist{
     }else{
       size_t prevPos = 0;
       size_t partNo = keys.getFirstPart(keyNum);
-      DTSC::Parts parts(M.parts(idx));
+      DTSC::Parts parts(M, idx);
       while (thisPacket && thisTime < stopTime){
         if (connectedUsers || isAlwaysOn()){activityCounter = Util::bootSecs();}
         if (thisTime >= lastBuffered){

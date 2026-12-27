@@ -1640,6 +1640,8 @@ test('Processing graph candidates are sized once instead of growing on every che
 
 dtsc_part_time_test = executable('dtsc_part_time_test', 'dtsc_part_time_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('DTSC part time skips deleted keys', dtsc_part_time_test)
+dtsc_long_gap_test = executable('dtsc_long_gap_test', 'dtsc_long_gap_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('DTSC part durations span packet gaps of 65.536 s or more', dtsc_long_gap_test, suite: 'DTSC')
 dtsc_key_index_test = executable('dtsc_key_index_test', 'dtsc_key_index_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('DTSC key lookup past a live track end resolves to the newest key', dtsc_key_index_test, suite: 'DTSC')
 dtsc_key_lookup_scale_test = executable('dtsc_key_lookup_scale_test', 'dtsc_key_lookup_scale_unit.cpp', header_tgts,
@@ -2262,6 +2264,13 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('B-frame ' + container + ' input keeps A/V alignment in ' + target + ' output', find_program('python3'),
            args: [files('av_sync_matrix_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, container, target],
            depends: media_test_deps + [exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: false)
+    endforeach
+  endforeach
+  foreach container : ['mkv', 'ts']
+    foreach target : ['mp4', 'mkv', 'hls']
+      test('A ' + container + ' VOD with long outages keeps every sample at its source time in ' + target + ' output', find_program('python3'),
+           args: [files('vod_long_gap_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, container, target],
+           depends: media_test_deps + [exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 120, is_parallel: false)
     endforeach
   endforeach
   test('MP4 input B-frame remux preserves pixels and A/V alignment', find_program('python3'),

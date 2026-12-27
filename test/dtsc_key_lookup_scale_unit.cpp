@@ -14,7 +14,7 @@ namespace {
   // The linear lookups these must agree with.
   size_t scanKeyNumForTime(const DTSC::Meta & meta, size_t track, uint64_t time) {
     DTSC::Keys keys(meta.getKeys(track, false));
-    DTSC::Parts parts(meta.parts(track));
+    DTSC::Parts parts(meta, track);
     size_t res = keys.getFirstValid();
     for (size_t i = res; i < keys.getEndValid(); i++) {
       if (keys.getTime(i) > time) {
@@ -53,7 +53,7 @@ namespace {
 
   uint64_t scanPartTime(const DTSC::Meta & meta, size_t track, size_t partIndex) {
     DTSC::Keys keys(meta.getKeys(track));
-    DTSC::Parts parts(meta.parts(track));
+    DTSC::Parts parts(meta, track);
     if (partIndex < parts.getFirstValid() || partIndex >= parts.getEndValid()) { return 0; }
     for (size_t k = keys.getFirstValid(); k < keys.getEndValid(); ++k) {
       size_t part = keys.getFirstPart(k);
@@ -173,7 +173,7 @@ int main() {
         }
       }
     }
-    const size_t partCount = DTSC::Parts(meta.parts(track)).getEndValid();
+    const size_t partCount = DTSC::Parts(meta, track).getEndValid();
     for (uint64_t probe = 0, part = 0; probe <= lastms + 5000; probe += 7919, part += 7919 * 30 / 1000) {
       if (!lookupsAgree(meta, track, probe, part, "")) { return 1; }
     }

@@ -1074,7 +1074,7 @@ namespace Mist{
     // Fragments may outlive their packet metadata. Start at the first fragment whose payload is
     // still retained; jitter and keep-away are playback hints and do not affect this window.
     if (M.getLive()) {
-      DTSC::Parts parts(M.parts(idx));
+      DTSC::Parts parts(M, idx);
       const size_t firstValidPart = parts.getFirstValid();
       const size_t endValidPart = parts.getEndValid();
       if (firstValidPart < endValidPart) {
@@ -1249,7 +1249,7 @@ namespace Mist{
       return checked >= 3 ? maximum : 0;
     }
 
-    DTSC::Parts parts(M.parts(track));
+    DTSC::Parts parts(M, track);
     uint64_t maxSampleDuration = 0;
     for (size_t i = parts.getFirstValid(); i < parts.getEndValid(); ++i) {
       maxSampleDuration = std::max<uint64_t>(maxSampleDuration, parts.getDuration(i));

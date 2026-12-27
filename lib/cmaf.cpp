@@ -33,7 +33,7 @@ namespace CMAF{
   /// Function to determine the payload size of a CMAF fragment.
   size_t payloadSize(const DTSC::Meta &M, size_t track, uint64_t startTime, uint64_t endTime){
     if (!codecReady(M, track)) { return 0; }
-    DTSC::Parts parts(M.parts(track));
+    DTSC::Parts parts(M, track);
     size_t firstValidPart = parts.getFirstValid();
     size_t endValidPart = parts.getEndValid();
     if (firstValidPart >= endValidPart) { return 0; }
@@ -166,7 +166,7 @@ namespace CMAF{
     if (M.getVod()){
       DTSC::Fragments fragments(M.fragments(track));
       DTSC::Keys keys(M.keys(track));
-      DTSC::Parts parts(M.parts(track));
+      DTSC::Parts parts(M, track);
 
       MP4::SIDX sidxBox;
       sidxBox.setReferenceID(track + 1);
@@ -226,7 +226,7 @@ namespace CMAF{
 
     for (std::map<size_t, Comms::Users>::const_iterator it = userSelect.begin(); it != userSelect.end(); it++) {
       if (unready.count(it->first)) { continue; }
-      DTSC::Parts parts(M.parts(it->first));
+      DTSC::Parts parts(M, it->first);
       DTSC::Keys keys = M.getKeys(it->first);
       std::string tType = M.getType(it->first);
 
@@ -355,7 +355,7 @@ namespace CMAF{
 
     DTSC::Fragments fragments(M.fragments(track));
     DTSC::Keys keys(M.keys(track));
-    DTSC::Parts parts(M.parts(track));
+    DTSC::Parts parts(M, track);
 
     size_t firstKey = fragments.getFirstKey(fragment);
     size_t firstPart = keys.getFirstPart(firstKey);
@@ -392,7 +392,7 @@ namespace CMAF{
     moofBox.setContent(mfhdBox, 0);
 
     std::set<sortPart> trunOrder;
-    DTSC::Parts parts(M.parts(track));
+    DTSC::Parts parts(M, track);
     DTSC::Keys keys(M.keys(track));
     uint64_t firstSampleTime = startTime;
     if (firstPart < parts.getEndValid()) { firstSampleTime = M.getPartTime(firstPart, track); }
@@ -498,7 +498,7 @@ namespace CMAF{
       const size_t track = selected->first;
       if (!M.trackValid(track)) { return false; }
       if (!codecReady(M, track)) { continue; }
-      DTSC::Parts parts(M.parts(track));
+      DTSC::Parts parts(M, track);
       DTSC::Keys keys(M.getKeys(track));
       const size_t firstPart = M.getPartIndex(startTime, track);
       const size_t endPart = M.getPartIndex(endTime, track);

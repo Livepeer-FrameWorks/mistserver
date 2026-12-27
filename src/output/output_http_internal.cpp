@@ -579,7 +579,7 @@ namespace Mist{
 
               for (const size_t T : defaultTracks) {
                 DTSC::Keys keys = M.getKeys(T);
-                DTSC::Parts parts(M.parts(T));
+                DTSC::Parts parts(M, T);
                 size_t partCount = parts.getValidCount();
                 overhead += overheadPerPart * partCount;
                 size_t firstPart = keys.getFirstPart(keys.getFirstValid());
