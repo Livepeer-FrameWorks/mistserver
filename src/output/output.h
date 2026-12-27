@@ -178,6 +178,7 @@ namespace Mist{
     bool newUA;
     size_t maxWait; /// Maximum wait in milliseconds (scheduled next packet timing)
     bool lastReadAttemptWasAtLivePoint;
+    bool waitedForSource = false; ///< whether the last prepareNext() found no packet because its source has none yet
 
   protected:              // these are to be messed with by child classes
     /// Milliseconds since this output started (unrelated to media time).

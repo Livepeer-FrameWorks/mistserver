@@ -33,6 +33,11 @@ namespace Mist{
   /// In a process: what each of its readers reads, see publishProcessSource().
   static std::mutex processSourcesMutex;
   static std::map<const InOutBase *, InOutBase::ReadTracks> processSources;
+  /// For each track a writer of the process writes: the lowest value that the source time read, less
+  /// the boot time, had while a reader waited for its source since the last packet of the track.
+  /// NOT_WAITED if none waited. Also guarded by processSourcesMutex.
+  static const int64_t NOT_WAITED = INT64_MAX;
+  static std::map<std::pair<const InOutBase *, uint32_t>, int64_t> processWriters;
 
   InOutBase::InOutBase() : M(meta){
     mainSelTrackCache = INVALID_TRACK_ID;
@@ -743,13 +748,14 @@ namespace Mist{
   }
 
   /// In a process: called by a reader of the process to record which tracks of which stream it
-  /// reads, for measureJitterAgainstSource().
-  void InOutBase::publishProcessSource(uint64_t readMs) {
+  /// reads and how far, for measureJitterAgainstSource(). `waited` tells that the reader had read all
+  /// its source had since the previous call, and waited for more until now.
+  void InOutBase::publishProcessSource(uint64_t readMs, bool waited) {
     std::set<size_t> tracks;
     for (const auto & it : userSelect) {
       if (it.first != INVALID_TRACK_ID) { tracks.insert(it.first); }
     }
-    if (tracks == publishedSource.tracks && streamName == publishedSource.stream && readMs == publishedSource.readMs) {
+    if (!waited && tracks == publishedSource.tracks && streamName == publishedSource.stream && readMs == publishedSource.readMs) {
       return;
     }
     publishedSource.stream = streamName;
@@ -757,6 +763,13 @@ namespace Mist{
     publishedSource.readMs = readMs;
     std::lock_guard<std::mutex> guard(processSourcesMutex);
     processSources[this] = publishedSource;
+    if (!waited || !readMs) { return; }
+    // Writers go by the reader that is furthest; one that waits behind it holds nothing up.
+    for (const auto & source : processSources) {
+      if (source.second.readMs > readMs) { return; }
+    }
+    const int64_t lead = (int64_t)readMs - (int64_t)Util::bootMS();
+    for (auto & writer : processWriters) { writer.second = std::min(writer.second, lead); }
   }
 
   /// A process writes what it makes from the tracks it reads, so its tracks can only be as late as
@@ -766,14 +779,21 @@ namespace Mist{
   /// Their jitter is therefore measured against the source time the process has read up to
   /// instead of the wall clock. A source that resumes after a feed pause can hand over seconds at
   /// once; the newest time it made available then runs ahead of what the process could work on
-  /// yet, so the newest available time only counts for readers that have read nothing. A live
-  /// source advances at real time, so the delay of the processing itself and its variation still
-  /// count.
+  /// yet, so the newest available time only counts for readers that have read nothing. The reader
+  /// can be seconds into such a burst by the time the first packet made of it is written. That packet
+  /// is late by the time since the source came back, so the clock goes on from where the reader
+  /// waited, from the moment that wait ended. A live source advances at real time, so the delay of
+  /// the processing itself and its variation still count.
   void InOutBase::measureJitterAgainstSource(uint32_t packTrack, DTSC::Meta & aMeta) {
     std::map<const InOutBase *, ReadTracks> sources;
+    uint64_t reachableMs = UINT64_MAX;
     {
       std::lock_guard<std::mutex> guard(processSourcesMutex);
       sources = processSources;
+      followsProcessSource = true;
+      int64_t & lead = processWriters.insert(std::make_pair(std::make_pair(this, packTrack), NOT_WAITED)).first->second;
+      if (lead != NOT_WAITED) { reachableMs = lead + (int64_t)Util::bootMS(); }
+      lead = NOT_WAITED;
     }
     bool known = false;
     uint64_t newestMs = 0;
@@ -783,7 +803,7 @@ namespace Mist{
       newestMs = std::max(newestMs, source.second.readMs);
     }
     if (known) {
-      aMeta.setJitterSourceClock(packTrack, newestMs);
+      aMeta.setJitterSourceClock(packTrack, newestMs, reachableMs);
       return;
     }
     for (const auto & source : sources) {
@@ -810,9 +830,11 @@ namespace Mist{
   }
 
   InOutBase::~InOutBase() {
-    if (publishedSource.stream.empty()) { return; }
+    if (publishedSource.stream.empty() && !followsProcessSource) { return; }
     std::lock_guard<std::mutex> guard(processSourcesMutex);
     processSources.erase(this);
+    auto writer = processWriters.lower_bound(std::make_pair(this, 0));
+    while (writer != processWriters.end() && writer->first.first == this) { writer = processWriters.erase(writer); }
   }
 
   ///Handles updating track metadata from a new keyframe, if applicable

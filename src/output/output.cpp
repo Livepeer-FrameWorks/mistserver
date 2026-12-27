@@ -3258,8 +3258,9 @@ namespace Mist{
   size_t Output::prepareNext(){
     lastReadAttemptWasAtLivePoint = false;
     if (Util::Config::binaryType.load(std::memory_order_relaxed) == Util::PROCESS) {
-      publishProcessSource(currentTime());
+      publishProcessSource(currentTime(), waitedForSource);
     }
+    waitedForSource = false;
     size_t bufSize = buffer.size();
     if (!bufSize){
       thisPacket.null();
@@ -3380,6 +3381,7 @@ namespace Mist{
         }
         int64_t waitTime = (nxt.time + needsLookAhead) - M.getNowms(nxt.tid);
         if (meta.reloadReplacedPagesIfNeeded()) { return 1; }
+        waitedForSource = true;
         return waitTime > 0 ? waitTime : 1;
       }
       lookaheadWait.clear();
@@ -3405,6 +3407,7 @@ namespace Mist{
               playbackSleep(5);
             }
             lastReadAttemptWasAtLivePoint = true;
+            waitedForSource = true;
             return 5;
           }
         }
@@ -3567,6 +3570,7 @@ namespace Mist{
           // In non-sync mode, retry (replaceFirst already shuffled the packet order for us)
           if (!buffer.getSyncMode()) { continue; }
 
+          waitedForSource = true;
           return 2000;
         }
         if (nxt.offset >= curPage[nxt.tid].len){
@@ -3748,11 +3752,13 @@ namespace Mist{
       }
 
       //Fine! We didn't want a packet, anyway. Let's try again later.
+      waitedForSource = true;
       return 2000;
     }
 
     if (trackTries == buffer.size()){
       //Fine! We didn't want a packet, anyway. Let's try again later.
+      waitedForSource = true;
       return 2000;
     }
 

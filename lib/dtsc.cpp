@@ -3727,7 +3727,10 @@ namespace DTSC{
   /// ahead of real time, such as a file read faster or a source catching up after a feed pause,
   /// gives the writer more than it can work through at once: the time that takes is a backlog of
   /// that burst, not lateness of its tracks.
-  void jitterTimer::setSourceClock(uint64_t _sourceMs) {
+  /// It does not move past `_reachableMs` either: the source time where the writer last had to wait
+  /// for its source, plus the time since that wait ended. The wall time of the wait itself is no time
+  /// the writer could have spent on source it got only afterwards.
+  void jitterTimer::setSourceClock(uint64_t _sourceMs, uint64_t _reachableMs) {
     const uint64_t now = Util::bootMS();
     if (!fromSource) {
       *this = jitterTimer();
@@ -3737,7 +3740,7 @@ namespace DTSC{
       // A replaced source starts over; addPack restarts the measurement on a clock that goes back.
       sourceMs = _sourceMs;
     } else {
-      sourceMs = std::max(sourceMs, std::min(_sourceMs, sourceMs + (now - sourceSeenAt)));
+      sourceMs = std::max(sourceMs, std::min(std::min(_sourceMs, _reachableMs), sourceMs + (now - sourceSeenAt)));
     }
     sourceSeenMs = _sourceMs;
     sourceSeenAt = now;
@@ -4211,9 +4214,10 @@ namespace DTSC{
   }
 
   /// Measures the jitter of a track from its next packet on against `sourceMs`, the newest time of
-  /// the source its writer had available, instead of the wall clock.
-  void Meta::setJitterSourceClock(size_t trackIdx, uint64_t sourceMs) {
-    theJitters[trackIdx].setSourceClock(sourceMs);
+  /// the source its writer had available, instead of the wall clock. `reachableMs` limits how far
+  /// that clock moves, see jitterTimer::setSourceClock().
+  void Meta::setJitterSourceClock(size_t trackIdx, uint64_t sourceMs, uint64_t reachableMs) {
+    theJitters[trackIdx].setSourceClock(sourceMs, reachableMs);
   }
 
   /// Wipes internal structures, also marking as outdated and deleting memory structures if in

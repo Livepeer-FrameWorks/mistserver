@@ -55,9 +55,10 @@ namespace Mist{
     void markFrameRefused(uint8_t reason, uint64_t packTime, uint64_t prevMs);
     void noteLostFrame(uint64_t packTime, uint64_t prevMs);
     IPC::sharedPage lostFrameState; ///< the stream state page noteLostFrame() writes to
-    void publishProcessSource(uint64_t readMs);
+    void publishProcessSource(uint64_t readMs, bool waited);
     void measureJitterAgainstSource(uint32_t packTrack, DTSC::Meta & aMeta);
     ReadTracks publishedSource; ///< what this reader in a process last published as its source
+    bool followsProcessSource = false; ///< whether this writer in a process has tracks in processWriters
     std::set<std::string> pagesWithoutRoom; ///< data pages whose last load found no shared memory for them
     bool pageLoadHadNoRoom = false; ///< whether the last bufferStart failed for want of shared memory
     /// The streams other than its own that the readers of this process read, for its writer.

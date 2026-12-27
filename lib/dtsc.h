@@ -424,7 +424,7 @@ namespace DTSC{
     uint64_t sourceSeenMs; ///< Newest source time the writer of the track had available
     uint64_t sourceSeenAt; ///< When, in bootMS, sourceSeenMs was set
     jitterTimer();
-    void setSourceClock(uint64_t sourceMs);
+    void setSourceClock(uint64_t sourceMs, uint64_t reachableMs = UINT64_MAX);
     uint64_t addPack(uint64_t t);
   };
 
@@ -453,7 +453,7 @@ namespace DTSC{
     void clear();
     void restartJitter();
     void restartJitter(size_t trackIdx);
-    void setJitterSourceClock(size_t trackIdx, uint64_t sourceMs);
+    void setJitterSourceClock(size_t trackIdx, uint64_t sourceMs, uint64_t reachableMs = UINT64_MAX);
 
     void minimalFrom(const Meta &src);
 
