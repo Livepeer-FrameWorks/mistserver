@@ -101,6 +101,10 @@ wait_for "$metrics" 50 'mist_sessions_total{sessType="viewers"}1' || fail "the c
 # A rolling restart: the next controller finds both segments through the index.
 kill -USR1 "$angel_pid"
 wait_for "grep -c 'Controller started' '$work/controller.log'" 300 "2" || fail "the controller did not restart"
+# Its first answer already counts the sessions that kept running, so no caller sees them as gone.
+curl -s "http://127.0.0.1:$port/metrics" >"$work/first_metrics.out" || fail "the restarted controller did not answer"
+grep -qF 'mist_sessions_total{sessType="incoming"}1' "$work/first_metrics.out" || fail "the restarted controller's first answer lacks the previous release's session"
+grep -qF 'mist_sessions_total{sessType="viewers"}1' "$work/first_metrics.out" || fail "the restarted controller's first answer lacks the new session"
 TMP="$ipc_root" "$fixture" check-started >"$work/restarted.out" || { cat "$work/restarted.out"; fail "the restarted controller lost a statistics page"; }
 [ "$(sed -n 's/^current //p' "$work/restarted.out")" = "$current" ] || fail "the restarted controller replaced the current segment"
 wait_for "$metrics" 50 'mist_sessions_total{sessType="incoming"}1' || fail "the restarted controller lost the previous release's session"

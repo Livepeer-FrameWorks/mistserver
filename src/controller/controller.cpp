@@ -917,6 +917,10 @@ int main_loop(int argc, char **argv){
   }
 #endif
 
+  // Read the running sessions before answering any API request. After a rolling restart the streams kept
+  // running; an answer given before the first statistics pass would list none of them.
+  Controller::runStats();
+
   // start main event loop
   LOG_MSG("CONF", "Controller started");
   while (Controller::conf.is_active) {
