@@ -98,13 +98,27 @@ metrics="curl -s http://127.0.0.1:$port/metrics"
 wait_for "$metrics" 50 'mist_sessions_total{sessType="incoming"}1' || fail "the controller does not count the previous release's session"
 wait_for "$metrics" 50 'mist_sessions_total{sessType="viewers"}1' || fail "the controller does not count the new session"
 
-# A rolling restart: the next controller finds both segments through the index.
+stream='mist_sessions{stream="segments"'
+wait_for "$metrics" 50 "$stream" || fail "the controller does not list the sessions' stream"
+
+# A rolling restart: the next controller finds both segments through the index. The sessions keep
+# running, so no answer given around the restart may lack their stream: a caller would take it for gone.
 kill -USR1 "$angel_pid"
-wait_for "grep -c 'Controller started' '$work/controller.log'" 300 "2" || fail "the controller did not restart"
-# Its first answer already counts the sessions that kept running, so no caller sees them as gone.
-curl -s "http://127.0.0.1:$port/metrics" >"$work/first_metrics.out" || fail "the restarted controller did not answer"
-grep -qF 'mist_sessions_total{sessType="incoming"}1' "$work/first_metrics.out" || fail "the restarted controller's first answer lacks the previous release's session"
-grep -qF 'mist_sessions_total{sessType="viewers"}1' "$work/first_metrics.out" || fail "the restarted controller's first answer lacks the new session"
+answers=0
+restarted_answers=0
+attempt=0
+while [ "$attempt" -lt 1500 ] && [ "$restarted_answers" -lt 20 ]; do
+  started=$(started_count)
+  if curl -s -m 5 "http://127.0.0.1:$port/metrics" >"$work/answer.out" 2>/dev/null && [ -s "$work/answer.out" ]; then
+    answers=$((answers + 1))
+    if [ "$started" = 2 ]; then restarted_answers=$((restarted_answers + 1)); fi
+    grep -qF "$stream" "$work/answer.out" || fail "answer $answers around the restart does not list the running stream"
+  fi
+  sleep 0.02
+  attempt=$((attempt + 1))
+done
+[ "$(started_count)" = 2 ] || fail "the controller did not restart"
+[ "$restarted_answers" -eq 20 ] || fail "the restarted controller answered only $restarted_answers requests"
 TMP="$ipc_root" "$fixture" check-started >"$work/restarted.out" || { cat "$work/restarted.out"; fail "the restarted controller lost a statistics page"; }
 [ "$(sed -n 's/^current //p' "$work/restarted.out")" = "$current" ] || fail "the restarted controller replaced the current segment"
 wait_for "$metrics" 50 'mist_sessions_total{sessType="incoming"}1' || fail "the restarted controller lost the previous release's session"
