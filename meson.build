@@ -21,11 +21,11 @@ if release.contains('DEFAULT')
 endif
 release = release.strip()
 
-# Grab version number from git, if available
+# Grab version number from git, if available; --tags also counts tags without a message
 # Falls back to a file called "VERSION" or the string "Unknown" otherwise
 git = find_program('git', required: false)
 if git.found()
-  rv = run_command(git, 'describe', check: false)
+  rv = run_command(git, 'describe', '--tags', check: false)
   version = rv.stdout().strip()
   if rv.returncode() != 0
     if fs.is_file('VERSION')
