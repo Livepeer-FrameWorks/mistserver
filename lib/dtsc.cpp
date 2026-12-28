@@ -4782,7 +4782,7 @@ namespace DTSC{
         if (reported.insert(uri).second) {
           ERROR_MSG("Not writing header file %s of stream %s: in track %zu, %s, which a DTSH file cannot hold; the "
                     "input reads its source again on every boot",
-                    HTTP::localURIResolver().link(uri).getUrl().c_str(), streamName.c_str(), idx, reason.c_str());
+                    HTTP::logTarget(uri).c_str(), streamName.c_str(), idx, reason.c_str());
         }
         return;
       }
