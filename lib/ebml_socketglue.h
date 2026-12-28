@@ -123,7 +123,7 @@ namespace EBML{
       uint64_t lastClusterTime{0};
       uint64_t bufferedPacks{0};
       std::map<uint64_t, EBML::trackPredictor> packBuf;
-      std::set<uint64_t> swapEndianness;
+      std::set<uint64_t> swapEndianness; ///< Matroska track numbers of the little-endian PCM tracks
       /// Timeline shift shared by all tracks; see trackPredictor::lead.
       uint64_t lead{0};
       bool leadKnown{false};

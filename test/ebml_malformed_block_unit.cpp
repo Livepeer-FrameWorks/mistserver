@@ -193,7 +193,7 @@ namespace {
   struct ParserRun {
       DTSC::Meta meta;
       EBML::toDTSC parser;
-      ParserRun() { meta.reInit("", true); }
+      explicit ParserRun(const std::string & streamName = "") { meta.reInit(streamName, true); }
       void feed(const std::string & elem) {
         GuardedBytes bytes(elem);
         parser.parseElement(EBML::Element(bytes.data()), 0, meta);
@@ -294,12 +294,12 @@ namespace {
   /// Swapping the bytes of little-endian samples leaves an incomplete last sample alone.
   void incompleteSampleCase() {
     for (uint8_t bits : {16, 24, 32}) {
-      ParserRun run;
+      // Only a stream has tracks that belong to a process, which are the ones converted.
+      ParserRun run("ebmlsamples" + std::to_string(getpid()));
       run.feed(element(EBML::EID_TIMECODESCALE, std::string("\x0F\x42\x40", 3)));
       run.feed(audioTrack(1, "A_PCM/INT/LIT", number(EBML::EID_BITDEPTH, bits) + number(EBML::EID_CHANNELS, 1)));
       run.parser.postHeader(run.meta);
       const std::string sample = std::string("abcd", bits / 8);
-      run.parser.swapEndianness.insert(1);
       run.feed(element(EBML::EID_SIMPLEBLOCK, blockPayload(0x80, sample + "z")));
       run.parser.finish();
       size_t idx = 0;
@@ -311,6 +311,8 @@ namespace {
       packet.getString("data", data, len);
       check(len == sample.size() + 1 && data[len - 1] == 'z',
             std::to_string(bits) + " bit samples: the incomplete last sample was swapped with bytes after the packet");
+      check(len > sample.size() && std::string(data, sample.size()) == std::string(sample.rbegin(), sample.rend()),
+            std::to_string(bits) + " bit little-endian samples were not turned into big-endian ones");
     }
   }
 

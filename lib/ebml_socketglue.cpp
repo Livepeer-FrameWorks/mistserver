@@ -1062,7 +1062,7 @@ namespace EBML{
     for (std::set<size_t>::iterator it = validTracks.begin(); it != validTracks.end(); it++) {
       if (meta.getCodec(*it) == "PCMLE") {
         meta.setCodec(*it, "PCM");
-        swapEndianness.insert(*it);
+        swapEndianness.insert(meta.getID(*it));
       }
     }
   }
