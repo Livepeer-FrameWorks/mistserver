@@ -24,6 +24,12 @@ class DeniedPush : public Mist::OutEBML {
       ++failures;
       Mist::HTTPOutput::onFail(reason, critical);
     }
+    /// Receives pushed bytes; returns whether the push goes on after them.
+    bool receive(const std::string & bytes) {
+      pushing = true;
+      dataCallback(bytes.data(), bytes.size());
+      return myConn && pushing;
+    }
 };
 
 static std::string deniedPushTmp;
@@ -91,6 +97,30 @@ int main(int argc, char **argv) {
       failures = output.failures;
     }
     close(pair[1]);
+  }
+  // A pushed element larger than the read buffer can hold ends the push; a smaller one is waited for.
+  const std::string sizes[] = {std::string("\xA3\x01\x00\x00\x00\x40\x00\x00\x00", 9), // SimpleBlock of 1 GiB
+                               std::string("\xA3\x01\x00\x00\x01\x40\x00\x00\x00", 9)}; // SimpleBlock of 5 GiB
+  for (size_t i = 0; i < 2; ++i) {
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) { return 3; }
+    {
+      Socket::Connection connection(pair[0]);
+      Util::Config config("ebml-oversized-push");
+      JSON::Value capability;
+      Mist::OutEBML::init(&config, capability);
+      DeniedPush output(connection, config, capability);
+      if (output.receive(sizes[i]) != !i) {
+        fprintf(stderr, "A push with an element of %s\n", i ? "5 GiB was kept open" : "1 GiB was ended");
+        return 1;
+      }
+    }
+    close(pair[1]);
+  }
+  Util::ResizeablePointer buffer;
+  if (buffer.allocate(0x100000001ull)) {
+    fprintf(stderr, "A buffer claims to have room for more bytes than it can hold\n");
+    return 1;
   }
   if (failures != 1) {
     fprintf(stderr, "Denied MKV push continued into source admission: %u failures, expected one\n", failures);
