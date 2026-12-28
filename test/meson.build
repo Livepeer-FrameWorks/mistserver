@@ -57,7 +57,7 @@ test('A blocking send ends on a stop or a destination that accepts nothing for i
 
 sourceaddresstest = executable('sourceaddresstest', 'source_address_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Sources reach public hosts and their own host only', sourceaddresstest, env: host_network, suite: 'HTTP',
-     is_parallel: test_isolation, priority: after_parallel)
+     is_parallel: false, priority: after_parallel)
 if exec_tgts.has_key('MistInTS')
   test('An SRT source read through srt-live-transmit follows the source address rules', find_program('python3'),
        args: [files('input_srt_source_address_integration.py'), meson.project_build_root()],
@@ -431,7 +431,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
          find_program('mp4_page_seek_integration.sh'),
          args: [ffmpeg_program, exec_tgts.get('MistController'), exec_tgts.get('MistInMP4'),
                 exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistUtilNuke'), timeout_program],
-         suite: 'MP4', timeout: 900, is_parallel: test_isolation, priority: after_parallel)
+         suite: 'MP4', timeout: 900, is_parallel: false, priority: after_parallel)
     test('VOD HLS pages carry the header times of segments after a timestamp discontinuity',
          find_program('hls_vod_discontinuity_integration.sh'),
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'), exec_tgts.get('MistInHLS'),
@@ -588,10 +588,10 @@ if ffmpeg_program.found() and ffprobe_program.found()
          suite: 'Processing', timeout: 180, is_parallel: test_isolation)
     test('A stopped Livepeer process exits without waiting for stalled uploads', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'stop-stall'},
-         suite: 'Processing', timeout: 120, is_parallel: test_isolation, priority: after_parallel)
+         suite: 'Processing', timeout: 120, is_parallel: false, priority: after_parallel)
     test('A killed live Livepeer process is restarted on the next buffer tick', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'restart'},
-         suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
+         suite: 'Processing', timeout: 150, is_parallel: false, priority: after_parallel)
     test('A killed live Livepeer process continues its rendition track', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'kill-resume'},
          suite: 'Processing', timeout: 180, is_parallel: test_isolation)
@@ -615,19 +615,19 @@ if ffmpeg_program.found() and ffprobe_program.found()
          suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('A live Livepeer segment with a slow upload is re-posted within the budget that starts after it', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'slow-upload'},
-         suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
+         suite: 'Processing', timeout: 150, is_parallel: false, priority: after_parallel)
     test('A live Livepeer process falls back after consecutive segments miss their budget', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'gateway-down'},
          suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('A live Livepeer session warm-up lets the first segment absorb a slow session setup', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'session-setup'},
-         suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
+         suite: 'Processing', timeout: 150, is_parallel: false, priority: after_parallel)
     test('Without a session warm-up the first live Livepeer segment absorbs a slow session setup in its setup allowance', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'session-setup-no-warmup'},
-         suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
+         suite: 'Processing', timeout: 150, is_parallel: false, priority: after_parallel)
     test('A live Livepeer process whose sessions are stopped exits without being killed', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'stop-sessions'},
-         suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
+         suite: 'Processing', timeout: 150, is_parallel: false, priority: after_parallel)
     if have_srt and exec_tgts.has_key('MistOutTSSRT')
       test('A live Livepeer process sends an SRT stream from segment 0', livepeerlivetest,
            args: livepeerliveargs,
@@ -896,7 +896,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInRawGenerator'), exec_tgts.get('MistOutEBML'),
                 exec_tgts.get('MistSession'), exec_tgts.get('MistUtilLog'), exec_tgts.get('MistUtilNuke')],
-         suite: 'RawGenerator', timeout: 45, is_parallel: test_isolation, priority: after_parallel)
+         suite: 'RawGenerator', timeout: 45, is_parallel: false, priority: after_parallel)
     if have_onnx
       procstateprobe = executable('procstateprobe', 'proc_state_probe.cpp', header_tgts,
                                   dependencies: libmist_dep)
@@ -1765,7 +1765,7 @@ if have_onnx
                                     dependencies: [libmist_dep, onnx_libs],
                                     override_options: onnx_cpp_std)
   test('OpenVINO cache hits avoid compiler locks and stale unbounded blobs', onnxcompilecachetest,
-       suite: 'ONNX', timeout: 60, is_parallel: test_isolation, priority: after_parallel)
+       suite: 'ONNX', timeout: 60, is_parallel: false, priority: after_parallel)
   onnxfbanktest = executable('onnxfbanktest', 'onnx_fbank.cpp', header_tgts,
                              dependencies: [libmist_dep, onnx_dep, onnx_libs],
                              override_options: onnx_cpp_std)
@@ -1965,7 +1965,7 @@ test('A processing reader waits a full data wait after a feed pause ends', feedp
 processjitterwaittest = executable('processjitterwaittest', ['process_jitter_source_wait_unit.cpp', '../src/output/output.cpp', io_cpp],
                                    header_tgts, dependencies: libmist_dep)
 test('Process tracks do not count the wait for their source as jitter', processjitterwaittest, suite: 'Processing',
-     timeout: 90, is_parallel: test_isolation, priority: after_parallel)
+     timeout: 90, is_parallel: false, priority: after_parallel)
 
 vodpagefilltest = executable('vodpagefilltest', ['output_vod_page_fill_unit.cpp', '../src/output/output.cpp', io_cpp],
                              header_tgts, dependencies: libmist_dep)
@@ -2072,7 +2072,7 @@ endif
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('Admitted 4K software encode retains threads lookahead and mbtree', find_program('python3'),
        args: [files('process_av_budget_quality.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
+       depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: false, priority: after_parallel)
 endif
 
 if exec_tgts.has_key('MistProcLivepeer') and exec_tgts.has_key('MistProcAV')
@@ -2117,7 +2117,7 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('Live zerolatency ignores admitted VOD lookahead', find_program('python3'),
        args: [files('process_av_budget_quality.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
        env: {'MIST_ENCODER_ZERO_LATENCY': '1'},
-       depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
+       depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: false, priority: after_parallel)
 endif
 
 test('Premature MP4 sample order exhaustion fails loudly', mp4unreadyaudiotest, args: ['missing-order'], suite: 'MP4')
@@ -2468,7 +2468,7 @@ if ffmpeg_program.found()
   endif
   test('A push with public_push_targets does not reach this host', find_program('python3'),
        args: [files('push_target_address_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + push_address_deps, env: host_network, suite: 'Processing', timeout: 300, is_parallel: test_isolation, priority: after_parallel)
+       depends: media_test_deps + push_address_deps, env: host_network, suite: 'Processing', timeout: 300, is_parallel: false, priority: after_parallel)
   test('A source cannot lead its input to local services or files', find_program('python3'),
        args: [files('input_source_address_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: test_isolation)
@@ -2607,7 +2607,7 @@ test('MP4 B-frame offsets do not inflate sample durations', mp4unreadyaudiotest,
 if get_option('WITH_AV') and ffmpeg_program.found()
   test('Stable live AV runs reset their restart backoff', find_program('python3'),
        args: [files('live_av_backoff_integration.py'), meson.project_build_root(), ffmpeg_program],
-       env: {'MIST_AV_BACKOFF_STABLE': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
+       env: {'MIST_AV_BACKOFF_STABLE': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: false, priority: after_parallel)
 endif
 
 # Fixtures use the API of their own controller without a login, and run their own scripts. Tests
@@ -2660,7 +2660,7 @@ sdpsignedclocktest = executable('sdpsignedclocktest', ['sdp_signed_timestamps_un
 test('SDP sendNext retains negative presentation time in RTP', sdpsignedclocktest, suite: 'SDP')
 
 test('MP4 edits retain presentation after a shorter decode preroll', mp4unreadyaudiotest, args: ['bframe-preroll-duration'], suite: 'MP4')
-test('Limited MP4 header time grows linearly with its length', mp4unreadyaudiotest, args: ['long-header'], suite: 'MP4', is_parallel: test_isolation, priority: after_parallel)
+test('Limited MP4 header time grows linearly with its length', mp4unreadyaudiotest, args: ['long-header'], suite: 'MP4', is_parallel: false, priority: after_parallel)
 
 if ffmpeg_program.found() and ffprobe_program.found()
   foreach stripped : ['0', '1']
@@ -2830,7 +2830,7 @@ endif
 if host_machine.system() != 'windows'
   procreplacedeadlinetest = executable('procreplacedeadlinetest', 'process_replacement_deadline_unit.cpp', header_tgts, dependencies: libmist_dep)
   test('PROCESS_REPLACE bounds all handlers and blocked EXEC input together', procreplacedeadlinetest,
-       args: [exec_tgts.get('MistUtilTrigger')], suite: 'Processing', timeout: 15, is_parallel: test_isolation, priority: after_parallel)
+       args: [exec_tgts.get('MistUtilTrigger')], suite: 'Processing', timeout: 15, is_parallel: false, priority: after_parallel)
 endif
 
 if host_machine.system() != 'windows' and ffmpeg_program.found()
