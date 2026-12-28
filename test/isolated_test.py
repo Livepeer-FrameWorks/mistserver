@@ -120,7 +120,10 @@ def used_paths(command):
     paths = set()
     for value in values:
         for piece in [value] + re.split(r'[:=,\s]', value):
-            if piece.startswith('/') and os.path.lexists(piece):
+            if piece.startswith('/'):
+                # A file that the command is to make needs the folder it goes in.
+                while not os.path.lexists(piece):
+                    piece = os.path.dirname(piece)
                 paths.update((os.path.normpath(piece), os.path.realpath(piece)))
     return paths
 
