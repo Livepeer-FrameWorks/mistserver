@@ -9,6 +9,7 @@ namespace Mist{
     static void init(Util::Config *cfg, JSON::Value & capa);
     void sendTS(const char *tsData, size_t len = 188);
     void sendNext();
+    bool onFinish();
     virtual void respondHTTP(const HTTP::Parser & req, bool headersOnly);
     void preHTTP();
     bool isReadyForPlay();
@@ -18,6 +19,7 @@ namespace Mist{
     bool addsLiveTracksMidStream() const override { return false; }
 
   protected:
+    void endSegment();
     std::string h264init(const std::string &initData);
     std::string h265init(const std::string &initData);
     std::string liveIndex();

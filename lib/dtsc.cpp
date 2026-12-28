@@ -3458,6 +3458,26 @@ namespace DTSC{
     return t->second.track.getInt(t->second.trackNowmsField);
   }
 
+  /// Returns the end of the media of a track: the time just past its last packet, which is that
+  /// packet's time plus its duration (at least 1 ms). getLastms is the time the last packet starts
+  /// at, so an interval that ends there leaves that packet out. A track limited to a range ends at
+  /// the end of that range.
+  uint64_t Meta::getMediaEnd(size_t trackIdx) const {
+    const uint64_t lastms = getLastms(trackIdx);
+    const DTSC::Track & t = tracks.at(trackIdx);
+    if (lastms < t.track.getInt(t.trackLastmsField)) { return lastms; }
+    DTSC::Keys keys(t);
+    DTSC::Parts parts(*this, trackIdx);
+    if (!keys.getValidCount()) { return lastms + 1; }
+    const size_t key = keys.getEndValid() - 1;
+    uint64_t end = keys.getTime(key);
+    const size_t endPart = std::min<size_t>(keys.getFirstPart(key) + keys.getParts(key), parts.getEndValid());
+    for (size_t part = std::max<size_t>(keys.getFirstPart(key), parts.getFirstValid()); part < endPart; ++part) {
+      end += parts.getDuration(part);
+    }
+    return end > lastms ? end : lastms + 1;
+  }
+
   uint64_t Meta::getDuration(size_t trackIdx) const{
     if (isLimited){return getLastms(trackIdx) - getFirstms(trackIdx);}
     const DTSC::Track &t = tracks.at(trackIdx);

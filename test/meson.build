@@ -2842,6 +2842,13 @@ if host_machine.system() != 'windows' and ffmpeg_program.found()
                    exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
          suite: 'HTTP', timeout: 180, is_parallel: false)
   endif
+  if ffprobe_program.found()
+    test('A VOD stream over HLS in TS and in fMP4 plays every frame of every track to its end',
+         find_program('python3'),
+         args: [files('hls_vod_every_frame_integration.py'), meson.project_build_root(), ffmpeg_program,
+                'h264aac', 'aac'],
+         depends: exec_tgts.values(), suite: 'HTTP', timeout: 600, is_parallel: false)
+  endif
 endif
 
 if exec_tgts.has_key('MistOutHLS')

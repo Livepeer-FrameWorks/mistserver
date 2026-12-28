@@ -559,6 +559,7 @@ namespace DTSC{
     void setNowms(size_t trackIdx, uint64_t nowms);
     void upNowms(size_t trackIdx, uint64_t nowms);
     uint64_t getNowms(size_t trackIdx) const;
+    uint64_t getMediaEnd(size_t trackIdx) const;
 
     uint64_t getDuration(size_t trackIdx) const;
 

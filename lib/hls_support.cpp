@@ -7,6 +7,7 @@
 
 #include <cstdlib>
 #include <iomanip>
+#include <set>
 #include <sstream>
 
 namespace HLS {
@@ -759,8 +760,25 @@ namespace HLS {
       if (!isLive) { startTime -= M.getFirstms(timingTrack); }
 
       uint64_t duration = fragments.getDuration(fragment);
-      if (!duration) {
+      if (!duration && isLive) {
         duration = liveEdge > startTime ? liveEdge - startTime : 0;
+      }
+      if (!duration && !isLive) {
+        // The final VOD segment runs past the last packet of each track it carries. Its start is
+        // counted from the first packet of the timing track; its media from the requested one's.
+        const uint64_t timingEnd = M.getMediaEnd(timingTrack) - M.getFirstms(timingTrack);
+        duration = timingEnd > startTime ? timingEnd - startTime : 0;
+        std::set<size_t> carried;
+        carried.insert(requestTrack);
+        if (muxed) {
+          for (const auto & selected : userSelect) { carried.insert(selected.first); }
+        }
+        const uint64_t mediaStart = startTime + M.getFirstms(requestTrack);
+        for (const size_t track : carried) {
+          if (!M.getValidTracks().count(track)) { continue; }
+          const uint64_t trackEnd = M.getMediaEnd(track);
+          if (trackEnd > mediaStart) { duration = std::max(duration, trackEnd - mediaStart); }
+        }
       }
       lastFragmentStart = startTime;
       lastPartCount =

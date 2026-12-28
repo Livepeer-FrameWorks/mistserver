@@ -131,14 +131,17 @@ namespace Mist{
     DTSC::Fragments fragments(M.fragments(timingTid));
     uint32_t firstFragment = fragments.getFirstValid();
     uint32_t endFragment = fragments.getEndValid();
+    // A live stream is listed up to its newest packet. A VOD stream ends past its last packet,
+    // so that its final segment holds it.
+    const uint64_t mediaEnd = M.getLive() ? M.getLastms(timingTid) : M.getMediaEnd(timingTid);
     for (int i = firstFragment; i < endFragment; i++){
       uint64_t duration = fragments.getDuration(i);
       size_t keyNumber = fragments.getFirstKey(i);
       uint64_t startTime = keys.getTime(keyNumber);
-      if (!duration){duration = M.getLastms(timingTid) - startTime;}
+      if (!duration) { duration = mediaEnd - startTime; }
       if (startTime + duration < M.getFirstms(timingTid)){continue;}
-      if (startTime >= M.getLastms(timingTid)){continue;}
-      if (startTime + duration > M.getLastms(timingTid)){duration = M.getLastms(timingTid) - startTime;}
+      if (startTime >= mediaEnd) { continue; }
+      if (startTime + duration > mediaEnd) { duration = mediaEnd - startTime; }
       double floatDur = (double)duration / 1000;
       char lineBuf[512];
       std::string dateTimeLine;
@@ -477,6 +480,14 @@ namespace Mist{
         return;
       }
 
+      // A segment ends where the next one starts, at a key of its track. A VOD stream's final
+      // segment ends past the last key: it holds the rest of every selected track to the end of
+      // the stream, also packets of other tracks that come after the last one of this track.
+      if (!M.getLive()) {
+        DTSC::Keys keys(M.keys(vidTrack));
+        if (keys.getValidCount() && until > keys.getTime(keys.getEndValid() - 1)) { until = UINT64_MAX; }
+      }
+
       H.SetHeader("Content-Type", "video/mp2t");
       if (!(Comms::tknMode & 0x04) || config->getOption("chunkpath")){
         H.SetHeader("Cache-Control",
@@ -562,34 +573,46 @@ namespace Mist{
     }
   }
 
-  void OutHLS::sendNext(){
-    // First check if we need to stop.
-    if (thisPacket.getTime() >= until){
-      stop();
-      wantRequest = true;
-      parseData = false;
+  /// Ends the segment being sent and waits for the next request.
+  void OutHLS::endSegment() {
+    stop();
+    wantRequest = true;
+    parseData = false;
 
-      // Ensure alignment of contCounters, to prevent discontinuities.
-      for (std::map<size_t, uint16_t>::iterator it = contCounters.begin(); it != contCounters.end(); it++){
-        if (it->second % 16 != 0){
-          packData.clear();
-          packData.setPID(it->first);
-          packData.addStuffing();
-          while (it->second % 16 != 0){
-            packData.setContinuityCounter(++it->second);
-            sendTS(packData.checkAndGetBuffer());
-          }
-          packData.clear();
+    // Ensure alignment of contCounters, to prevent discontinuities.
+    for (std::map<size_t, uint16_t>::iterator it = contCounters.begin(); it != contCounters.end(); it++) {
+      if (it->second % 16 != 0) {
+        packData.clear();
+        packData.setPID(it->first);
+        packData.addStuffing();
+        while (it->second % 16 != 0) {
+          packData.setContinuityCounter(++it->second);
+          sendTS(packData.checkAndGetBuffer());
         }
+        packData.clear();
       }
+    }
 
-      // Signal end of data
-      H.Chunkify("", 0, myConn);
-      H.Clean();
+    // Signal end of data
+    H.Chunkify("", 0, myConn);
+    H.Clean();
+  }
+
+  void OutHLS::sendNext() {
+    // First check if we need to stop.
+    if (thisPacket.getTime() >= until) {
+      endSegment();
       return;
     }
     // Invoke the generic TS output sendNext handler
     TSOutput::sendNext();
+  }
+
+  /// The final segment of a VOD stream ends with the stream.
+  bool OutHLS::onFinish() {
+    if (wantRequest) { return TSOutput::onFinish(); }
+    endSegment();
+    return true;
   }
 
   void OutHLS::sendTS(const char *tsData, size_t len){H.Chunkify(tsData, len, myConn);}
