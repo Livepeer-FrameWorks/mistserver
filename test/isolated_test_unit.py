@@ -92,6 +92,13 @@ sender.sendto(b'stun', receiver.getsockname())
 assert receiver.recv(16) == b'stun'
 """)
 
+    def test_ipv4_names_resolve_as_on_a_host_with_a_network(self):
+        self.python("""
+import socket
+for host in ('127.0.0.1', '224.0.0.224'):
+    assert socket.getaddrinfo(host, 5000, socket.AF_UNSPEC, socket.SOCK_DGRAM, 0, socket.AI_ADDRCONFIG)
+""")
+
     def test_the_user_folder_and_environment_stay(self):
         text = self.python('import os; print(os.getuid(), os.getgid(), os.getcwd(), os.environ["KEPT"])',
                            cwd=self.folder, env=dict(os.environ, KEPT='yes'))

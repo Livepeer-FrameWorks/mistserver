@@ -9,8 +9,9 @@ pkill. In namespaces of its own (Linux only) a test shares none of those with a 
 the same time. The command keeps its user, its working directory and the rest of the file system,
 and gets:
 
-- a network with only a loopback interface, which has 127.0.0.0/8 and ::1 and carries IPv4
-  multicast, as WebRTC sessions use between processes. A test that needs the addresses of the host sets MIST_TEST_HOST_NETWORK=1 and keeps the network of the host;
+- a network with only a loopback interface, which has 127.0.0.0/8, ::1 and 10.255.255.1, and carries
+  IPv4 multicast, as WebRTC sessions use between processes. A test that needs the addresses of the
+  host sets MIST_TEST_HOST_NETWORK=1 and keeps the network of the host;
 - an empty /dev/shm of the usual size, and its own System V and POSIX IPC;
 - its own process IDs. Whatever the command leaves running ends with it;
 - an empty /tmp and TMPDIR. What its arguments, environment and working directory use below those
@@ -41,8 +42,9 @@ PREFIX = 'mist-isolated-'
 CLONE_NEWNS, CLONE_NEWIPC, CLONE_NEWUSER, CLONE_NEWPID, CLONE_NEWNET = (
     0x00020000, 0x08000000, 0x10000000, 0x20000000, 0x40000000)
 MS_NOSUID, MS_NODEV, MS_NOEXEC, MS_BIND, MS_REC, MS_PRIVATE = 2, 4, 8, 4096, 16384, 1 << 18
-SIOCADDRT, SIOCGIFFLAGS, SIOCSIFFLAGS = 0x890B, 0x8913, 0x8914
+SIOCADDRT, SIOCGIFFLAGS, SIOCSIFFLAGS, SIOCSIFADDR, SIOCSIFNETMASK = 0x890B, 0x8913, 0x8914, 0x8916, 0x891C
 IFF_UP, IFF_MULTICAST, RTF_UP = 1, 0x1000, 1
+OWN_ADDRESS = '10.255.255.1'
 
 
 class Unavailable(Exception):
@@ -93,9 +95,14 @@ def start_loopback(expect_ipv6):
         struct.pack_into('H', request, 16, flags | IFF_UP | IFF_MULTICAST)
         fcntl.ioctl(control, SIOCSIFFLAGS, request)
 
-        # Joining a multicast group picks the interface from the routes: struct rtentry for 224.0.0.0/4.
         def address(text):
             return struct.pack('HH4s8x', socket.AF_INET, 0, socket.inet_aton(text))
+
+        # A lookup with AI_ADDRCONFIG finds no IPv4 address, not even 127.0.0.1, on a host whose only one is 127.0.0.1.
+        fcntl.ioctl(control, SIOCSIFADDR, struct.pack('16s16s8x', b'lo:1', address(OWN_ADDRESS)))
+        fcntl.ioctl(control, SIOCSIFNETMASK, struct.pack('16s16s8x', b'lo:1', address('255.255.255.255')))
+
+        # Joining a multicast group picks the interface from the routes: struct rtentry for 224.0.0.0/4.
         name = ctypes.create_string_buffer(b'lo')
         fcntl.ioctl(control, SIOCADDRT, struct.pack(
             '@L16s16s16sHhLPhPLLH', 0, address('224.0.0.0'), bytes(16), address('240.0.0.0'), RTF_UP, 0, 0, 0, 0,
