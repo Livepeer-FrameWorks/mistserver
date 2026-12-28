@@ -2506,6 +2506,14 @@ if ffmpeg_program.found()
   test('An idle pooled HLS connection does not add billable viewing time', find_program('python3'),
        args: [files('hls_idle_accounting_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'HTTP', timeout: 120, is_parallel: false)
+  test('Each json_<stream>.js request on a kept-alive connection reports the live stream\'s current lastms, also after the stream restarted',
+       find_program('python3'),
+       args: [files('json_keepalive_lastms_integration.py'), meson.project_build_root(), ffmpeg_program],
+       depends: exec_tgts.values(), suite: 'HTTP', timeout: 120, is_parallel: false)
+  test('HLS and DASH playlists on kept-alive connections answer completely while a live stream restarts, and as a new connection does after it',
+       find_program('python3'),
+       args: [files('playlist_keepalive_restart_integration.py'), meson.project_build_root(), ffmpeg_program],
+       depends: exec_tgts.values(), suite: 'HTTP', timeout: 150, is_parallel: false)
 endif
 
 if ffmpeg_program.found() and ffprobe_program.found()

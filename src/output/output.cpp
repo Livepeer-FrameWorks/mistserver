@@ -530,6 +530,18 @@ namespace Mist{
     }
   }
 
+  bool Output::reattachMeta() {
+    if (M) { meta.reloadReplacedPagesIfNeeded(); }
+    if (!M && streamName.size() && Util::streamAlive(streamName)) {
+      // The selected tracks are readers of the ended buffer's pages.
+      userSelect.clear();
+      vodInputLease.reset();
+      trackSelectionChanged();
+      meta.reInit(streamName, false, false);
+    }
+    return M;
+  }
+
   /// Connects or reconnects to the stream.
   /// Assumes streamName class member has been set already.
   /// Will start input if not currently active, calls onFail() if this does not succeed.

@@ -386,7 +386,14 @@ namespace Mist{
       return json_resp;
     }
     initialize();
-    if (!myConn || !M){return json_resp;}
+    if (!myConn) { return json_resp; }
+    // A connection kept alive since an earlier request reads the stream as it is now: tracks
+    // added since are loaded, and a stream whose buffer ended since (the metadata this connection
+    // read is the ended buffer's) is read from the buffer that runs it now.
+    if (!reattachMeta()) {
+      json_resp["error"] = Util::streamStatusDescription(STRMSTAT_BOOT);
+      return json_resp;
+    }
 
     json_resp["selver"] = 2;
 

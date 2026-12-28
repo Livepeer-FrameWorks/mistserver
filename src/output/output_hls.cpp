@@ -540,7 +540,7 @@ namespace Mist{
       std::string request = req.url.substr(req.url.find("/", 5) + 1);
       H.SetHeader("Content-Type", "application/vnd.apple.mpegurl");
       if (!M.getValidTracks().size()){
-        H.SendResponse("404", "Not online or found", myConn);
+        sendErrorResponse("404", "Not online or found");
         return;
       }
       if (headersOnly) {
@@ -557,7 +557,7 @@ namespace Mist{
       }else{
         size_t idx = atoi(request.substr(0, request.find("/")).c_str());
         if (!M.getValidTracks().count(idx)){
-          H.SendResponse("404", "No corresponding track found", myConn);
+          sendErrorResponse("404", "No corresponding track found");
           return;
         }
         if (config->getString("chunkpath").size()){

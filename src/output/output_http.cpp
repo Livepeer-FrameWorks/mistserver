@@ -489,6 +489,9 @@ namespace Mist{
     // Returns false when the connection stops taking requests for now.
     auto answerRequest = [&]() {
       if (!myConn && responded) { return false; }
+      // A connection that viewers keep alive across requests answers each from the stream as it
+      // is now, also after the buffer an earlier request read has ended.
+      if (isInitialized && !isPushing()) { reattachMeta(); }
       onHTTP();
       stats(true);
       idleLast = Util::bootMS();
@@ -1161,6 +1164,13 @@ namespace Mist{
     handleWebsocketIdle();
     onIdle();
     return true;
+  }
+
+  void HTTPOutput::sendErrorResponse(const std::string & code, const std::string & message) {
+    H.SetHeader("Content-Type", "text/plain; charset=utf-8");
+    H.SetHeader("Cache-Control", "no-store");
+    H.SetBody(message + "\n");
+    H.SendResponse(code, message, myConn);
   }
 
   /// Default HTTP handler.

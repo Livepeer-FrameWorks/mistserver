@@ -457,7 +457,7 @@ namespace Mist{
     if (useMuxedPackaging(req)) {
       const std::set<size_t> tracks = defaultMuxedTracks();
       if (!selectMuxedTracks(tracks)) {
-        H.SendResponse("503", "No muxable tracks", myConn);
+        sendErrorResponse("503", "No muxable tracks");
         return;
       }
       generator.setMuxed(true);
@@ -474,7 +474,7 @@ namespace Mist{
   ///\return The media playlist file to (LL)HLS
   void OutCMAF::sendHlsMediaManifest(const HTTP::Parser & req, const size_t requestTid) {
     if (!M.getValidTracks().count(requestTid)) {
-      H.SendResponse("404", "Track not found", myConn);
+      sendErrorResponse("404", "Track not found");
       return;
     }
 
@@ -503,15 +503,15 @@ namespace Mist{
     const HLS::Playlist playlist =
         generator.mediaPlaylist(M, userSelect, requestTid, getMainSelectedTrack());
     if (playlist.code == 400){
-      H.SendResponse("400", "Bad Request: Invalid LLHLS parameter", myConn);
+      sendErrorResponse("400", "Bad Request: Invalid LLHLS parameter");
       return;
     }
     if (playlist.code == 503){
-      H.SendResponse("503", "Service Unavailable", myConn);
+      sendErrorResponse("503", "Service Unavailable");
       return;
     }
     if (playlist.code != 200){
-      H.SendResponse(JSON::Value(playlist.code).asString(), "Playlist unavailable", myConn);
+      sendErrorResponse(JSON::Value(playlist.code).asString(), "Playlist unavailable");
       return;
     }
     H.SetBody(playlist.data);
@@ -534,7 +534,7 @@ namespace Mist{
       std::set<size_t> muxedTracks;
       if (parseMuxedTrackName(url, muxedTracks)) {
         if (!selectMuxedTracks(muxedTracks)) {
-          H.SendResponse("404", "Muxed track selection not found", myConn);
+          sendErrorResponse("404", "Muxed track selection not found");
           return;
         }
         cmafMuxedStream = true;
@@ -545,13 +545,6 @@ namespace Mist{
         sendHlsMediaManifest(req, parseTypedTrackName(url, track) ? track : atoll(url.c_str()));
       }
     }
-  }
-
-  void OutCMAF::sendCmafError(const std::string & code, const std::string & message) {
-    H.SetHeader("Content-Type", "text/plain; charset=utf-8");
-    H.SetHeader("Cache-Control", "no-store");
-    H.SetBody(message + "\n");
-    H.SendResponse(code, message, myConn);
   }
 
   uint64_t OutCMAF::getPartTargetTime(size_t requestTrack, size_t timingTrack,
@@ -608,7 +601,7 @@ namespace Mist{
     HTTPOutput::respondHTTP(req, headersOnly);
     initialize();
     if (req.url.find('/', 6) == std::string::npos) {
-      H.SendResponse("404", "Stream not found", myConn);
+      sendErrorResponse("404", "Stream not found");
       return;
     }
 
@@ -674,7 +667,7 @@ namespace Mist{
     size_t idx = INVALID_TRACK_ID;
     if (requestedMuxed) {
       if (!selectMuxedTracks(requestedMuxedTracks)) {
-        sendCmafError("404", "Muxed track selection not found");
+        sendErrorResponse("404", "Muxed track selection not found");
         return;
       }
       cmafMuxedStream = true;
@@ -688,12 +681,12 @@ namespace Mist{
       idx = atoll(url.c_str() + url.find("Q(") + 2) % 100;
     }
     if (!M.getValidTracks().count(idx)){
-      sendCmafError("404", "Track not found");
+      sendErrorResponse("404", "Track not found");
       return;
     }
 
     if (!requestedMuxed && !trackReadyForOutput(idx)) {
-      sendCmafError("503", "Track initialization is unavailable");
+      sendErrorResponse("503", "Track initialization is unavailable");
       return;
     }
 
@@ -705,7 +698,7 @@ namespace Mist{
     }
 
     if (mediaObject.find(hlsMediaFormat) == std::string::npos){
-      sendCmafError("404", "File not found");
+      sendErrorResponse("404", "File not found");
       return;
     }
 
@@ -714,7 +707,7 @@ namespace Mist{
       if (requestedMuxed) {
         Util::ResizeablePointer init;
         if (!CMAF::header(init, M, userSelect)) {
-          sendCmafError("404", "Muxed initialization is unavailable");
+          sendErrorResponse("404", "Muxed initialization is unavailable");
           return;
         }
         headerData.assign((char *)init, init.size());
@@ -722,7 +715,7 @@ namespace Mist{
         headerData = CMAF::trackHeader(M, idx);
       }
       if (headerData.empty()) {
-        sendCmafError("503", "Track initialization is unavailable");
+        sendErrorResponse("503", "Track initialization is unavailable");
         return;
       }
       H.StartResponse("200", "OK", req, myConn, !config->getBool("chunkedsegments"));
@@ -748,12 +741,12 @@ namespace Mist{
       // Logic: calculate targetTime for partial segments
       targetTime = getPartTargetTime(idx, mTrack, startTime, msn, part);
       if (!targetTime){
-        sendCmafError("404", "Partial fragment does not exist");
+        sendErrorResponse("404", "Partial fragment does not exist");
         return;
       }
       const uint64_t partOffset = uint64_t(part) * uint64_t(partTargetMs);
       if (partOffset > UINT64_MAX - startTime) {
-        sendCmafError("404", "Partial fragment does not exist");
+        sendErrorResponse("404", "Partial fragment does not exist");
         return;
       }
       startTime += partOffset;
@@ -772,7 +765,7 @@ namespace Mist{
       if (M.getVod() && !dur) {
         startTime += CMAF::vodTimeBase(M, idx) + M.getFirstms(mTrack);
         if (startTime < M.getFirstms(idx)) {
-          sendCmafError("404", "Segment does not exist");
+          sendErrorResponse("404", "Segment does not exist");
           return;
         }
         startTime -= M.getFirstms(idx);
@@ -832,7 +825,7 @@ namespace Mist{
         targetTime = startTime + dur;
       } else if (fragmentIndex >= fragments.getFirstValid() && fragmentIndex < fragments.getEndValid()) {
         if (M.getTimeForFragmentIndex(mTrack, fragmentIndex) != startTime) {
-          sendCmafError("404", "Segment does not exist");
+          sendErrorResponse("404", "Segment does not exist");
           return;
         }
         const uint64_t fragmentDuration = fragments.getDuration(fragmentIndex);
@@ -846,11 +839,11 @@ namespace Mist{
           finalVodSegment = true;
           targetTime = M.getMediaEnd(mTrack);
         } else {
-          sendCmafError("404", "Segment does not exist");
+          sendErrorResponse("404", "Segment does not exist");
           return;
         }
       } else {
-        sendCmafError("404", "Segment outside live window");
+        sendErrorResponse("404", "Segment outside live window");
         return;
       }
       if (M.getVod() && !dur) {
@@ -865,14 +858,14 @@ namespace Mist{
                 " et=%" PRIu64 " fragment=%" PRIu64,
                 HTTP::logTarget(url).c_str(), idx, mTrack, msn, dur, startTime, targetTime, fragmentIndex);
     }else{
-      sendCmafError("400", "Bad Request: Could not parse the url");
+      sendErrorResponse("400", "Bad Request: Could not parse the url");
       return;
     }
 
     const uint64_t requestedStartTime = startTime;
     const uint64_t payloadSizeForTrack = CMAF::payloadSize(M, idx, startTime, targetTime);
     if (!payloadSizeForTrack) {
-      sendCmafError("404", "Segment has no media data");
+      sendErrorResponse("404", "Segment has no media data");
       return;
     }
     const uint64_t mediaStart = M.getPartTime(M.getPartIndex(startTime, idx), idx);
@@ -884,7 +877,7 @@ namespace Mist{
     if (requestedMuxed) {
       CMAF::MuxedFragment fragment;
       if (!CMAF::muxedFragment(fragment, M, userSelect, startTime, targetTime, fragmentIndex)) {
-        sendCmafError("404", "Muxed segment is unavailable");
+        sendErrorResponse("404", "Muxed segment is unavailable");
         return;
       }
       headerData.swap(fragment.header);

@@ -17,6 +17,9 @@ namespace Mist{
       virtual void onIdle() {}
       virtual void requestHandler(bool readable);
       virtual void preHTTP();
+      /// Answers the request with an error whose plain text body carries the message, so a client
+      /// on a kept-alive connection reads where the answer ends and can send its next request.
+      void sendErrorResponse(const std::string & code, const std::string & message);
       virtual bool onFinish();
       virtual void sendNext();
       virtual void initialSeek(bool dryRun = false);

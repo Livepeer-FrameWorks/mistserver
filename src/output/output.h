@@ -89,6 +89,10 @@ namespace Mist{
     virtual bool liveSeek(bool rateOnly = false);
     virtual bool onFinish(){return false;}
     void reconnect();
+    /// Reads the stream as it is now on a connection that outlives one request: replaced metadata
+    /// pages are loaded, and once the buffer this connection read has ended, the metadata of the
+    /// buffer that runs the stream now, if one does. False while no buffer runs the stream.
+    bool reattachMeta();
     void disconnect(bool leaving = false);
     virtual void initialize();
     virtual void sendHeader();

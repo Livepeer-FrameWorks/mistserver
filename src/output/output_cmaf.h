@@ -84,7 +84,6 @@ namespace Mist{
                                           void callBack(uint64_t, uint64_t, std::stringstream &, bool),
                                           uint64_t minStartTime = 0, uint64_t maxEndTime = 0,
                                           bool includeForming = false, size_t timingTrack = INVALID_TRACK_ID);
-    void sendCmafError(const std::string & code, const std::string & message);
     uint64_t getPartTargetTime(size_t requestTrack, size_t timingTrack, uint64_t fragmentStart,
                                uint64_t fragmentIndex, uint32_t part) const;
     bool tracksAligned(const std::set<size_t> &trackList);
