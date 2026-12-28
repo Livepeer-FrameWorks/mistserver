@@ -623,6 +623,82 @@ def case_ebml_vod_size(fixture):
     print('PASS a VoD Matroska file and its Clusters are as long as they declare', flush=True)
 
 
+def dash_segments(manifest):
+    """Return {segment address: start} of a DASH manifest, and its type."""
+    root = ET.fromstring(manifest)
+    segments = {}
+    for adaptation in root.findall('.//{*}AdaptationSet'):
+        template = adaptation.find('{*}SegmentTemplate')
+        for representation in adaptation.findall('{*}Representation'):
+            media = template.get('media').replace('$RepresentationID$', representation.get('id'))
+            at = 0
+            for entry in template.find('{*}SegmentTimeline'):
+                at = int(entry.get('t', at))
+                for _ in range(int(entry.get('r', 0)) + 1):
+                    segments[media.replace('$Time$', str(at))] = at
+                    at += int(entry.get('d'))
+    return segments, root.get('type')
+
+
+def case_dash_growing_dvr(fixture):
+    # A replica of a recording that still grows holds a window of it, whose start moves on. What a
+    # manifest lists has to stay the same media for as long as the replica holds it.
+    port = free_port()
+    total, listed = 60, 12
+    make_media(fixture, 'all.m3u8', [
+        '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10', '-f', 'lavfi', '-i', 'sine=sample_rate=48000',
+        '-t', str(total * 2), '-c:v', 'libx264', '-preset', 'ultrafast', '-bf', '0', '-g', '20', '-c:a', 'aac',
+        '-hls_time', '2', '-hls_playlist_type', 'event', '-hls_flags', 'omit_endlist', '-f', 'hls'])
+    lines = (fixture.root / 'all.m3u8').read_text().splitlines()
+    first = next(i for i, line in enumerate(lines) if line.startswith('#EXTINF'))
+    playlist = fixture.root / 'growing.m3u8'
+
+    def publish(count):
+        partial = fixture.root / 'growing.tmp'
+        partial.write_text('\n'.join(lines[:first + 2 * count]) + '\n')
+        partial.replace(playlist)
+
+    publish(listed)
+    replica = fixture.stream + 'replica'
+    fixture.streams.update({fixture.stream, replica})
+    fixture.start(streams_override={fixture.stream: {'source': str(playlist)},
+                                    replica: {'source': 'dtsc://127.0.0.1:%d/%s' % (port, fixture.stream), 'DVR': 16000}},
+                  extra_protocols=[{'connector': 'CMAF'}, {'connector': 'DTSC', 'interface': '127.0.0.1', 'port': port}])
+    base = '/cmaf/%s/' % replica
+    decode_time = lambda data: int.from_bytes(data[data.index(b'tfdt') + 8:][:8 if data[data.index(b'tfdt') + 4] else 4], 'big')
+
+    def video():
+        return next(t for t in tracks_of(fixture, replica) if t['codec'] == 'H264')
+
+    deadline = time.monotonic() + 40
+    while video()['lastms'] < listed * 2000 - 2500:
+        assert time.monotonic() < deadline, 'the replica did not catch up'
+        time.sleep(0.2)
+    status, _, manifest = fetch(fixture, base + 'index.mpd')
+    assert status == 200, ('DASH manifest unavailable', status)
+    listed_first, kind = dash_segments(manifest)
+    newest = sorted(listed_first, key=listed_first.get)[-2:]
+    assert len({name.split('/')[0] for name in newest}) == 2, ('expected the newest segment of both tracks', newest)
+    began = video()['firstms']
+    served = {name: fetch(fixture, base + name) for name in newest}
+    count, deadline = listed, time.monotonic() + 40
+    while video()['firstms'] < began + 3000:
+        assert time.monotonic() < deadline and count < total, ('the window did not move on', began, video())
+        count += 1
+        publish(count)
+        time.sleep(1)
+    print('window start', began, '->', video()['firstms'], 'type', kind, 'newest', newest, flush=True)
+    wrong = []
+    for name in newest:
+        status, _, data = served[name]
+        again, _, later = fetch(fixture, base + name)
+        if status != 200 or again != 200 or data != later or abs(decode_time(data) - listed_first[name]) > 50:
+            wrong.append((name, status, again, len(data or b''), len(later or b'')))
+    assert not wrong, ('segments of a manifest became other media while the replica still holds them '
+                       '(address, first answer, later answer, first size, later size)', wrong)
+    assert kind == 'dynamic', ('a recording that still grows is announced as complete', kind)
+
+
 CASES = {
     'ebml-vod-size': case_ebml_vod_size,
     'rolling-hls-tracks': case_rolling_hls_tracks,
@@ -632,6 +708,7 @@ CASES = {
     'aac-rolling-range': case_aac_rolling_range,
     'srt-rolling-dvr': case_srt_rolling_dvr,
     'wav-track-selection': case_wav_track_selection,
+    'dash-growing-dvr': case_dash_growing_dvr,
     'dash-vod-late-audio': case_dash_vod_late_audio,
     'ogg-vod': case_ogg_vod,
     'content-types': case_content_types,

@@ -2943,6 +2943,7 @@ playback_format_cases = {
   'hds-rewrite': ['MistOutHDS', 'MistInMP4'],
   'mss-live': ['MistOutCMAF', 'MistOutSDP', 'MistOutRTMP', 'MistInBuffer'],
   'wav-track-selection': ['MistOutWAV', 'MistInEBML'],
+  'dash-growing-dvr': ['MistOutCMAF', 'MistOutDTSC', 'MistInDTSC', 'MistInHLS'],
   'dash-vod-late-audio': ['MistOutCMAF', 'MistInEBML'],
   'ogg-vod': ['MistOutOGG', 'MistInEBML'],
   'ebml-vod-size': ['MistOutEBML', 'MistInEBML'],

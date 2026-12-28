@@ -783,10 +783,11 @@ namespace Mist{
       // first packet. HLS names that span in the request track's time and sends its duration.
       // DASH names it counted from the fragment time base; map it back to the timing track
       // fragment it must match exactly, and shift the span back once that fragment is found.
-      // Rolling DVR has both flags. Its HLS segment names already contain
-      // absolute media times, just like the partial segments above.
-      if (dur && M.getVod() && !M.getLive()) { startTime += M.getFirstms(idx); }
-      if (M.getVod() && !dur) {
+      // The names of a recording that still grows are absolute media times (see
+      // CMAF::completeVod), just like those of the partial segments above.
+      const bool completeVod = CMAF::completeVod(M);
+      if (dur && completeVod) { startTime += M.getFirstms(idx); }
+      if (completeVod && !dur) {
         startTime += CMAF::vodTimeBase(M, idx) + M.getFirstms(mTrack);
         if (startTime < M.getFirstms(idx)) {
           sendErrorResponse("404", "Segment does not exist");
@@ -870,7 +871,7 @@ namespace Mist{
         sendErrorResponse("404", "Segment outside live window");
         return;
       }
-      if (M.getVod() && !dur) {
+      if (completeVod && !dur) {
         startTime = startTime - M.getFirstms(mTrack) + M.getFirstms(idx);
         targetTime = targetTime - M.getFirstms(mTrack) + M.getFirstms(idx);
       }
@@ -1116,7 +1117,8 @@ namespace Mist{
       }
     }
 
-    const uint64_t vodBase = M.getVod() ? CMAF::vodTimeBase(M, idx) : 0;
+    const bool completeVod = CMAF::completeVod(M);
+    const uint64_t vodBase = completeVod ? CMAF::vodTimeBase(M, idx) : 0;
     bool first = true;
     // skip the first two fragments if live
     if (M.getLive() && (lastFragment - firstFragment) > 6){firstFragment += 2;}
@@ -1127,11 +1129,11 @@ namespace Mist{
       // A VoD track is cut on the timing track's grid shifted onto its own first packet, and its
       // times count from the fragment time base its tfdt uses too. Neither step can go below zero:
       // keys start at the timing track's first packet and the base precedes every track's.
-      if (M.getVod()) { starttime = starttime - M.getFirstms(timingTrack) + M.getFirstms(idx); }
+      if (completeVod) { starttime = starttime - M.getFirstms(timingTrack) + M.getFirstms(idx); }
       if (!duration){
-        if (M.getVod()) {
+        if (completeVod) {
           // The final fragment ends past the last packet of the track.
-          const uint64_t end = M.getLive() ? M.getLastms(idx) : M.getMediaEnd(idx);
+          const uint64_t end = M.getMediaEnd(idx);
           if (end <= starttime) { continue; }
           duration = end - starttime;
         } else if (includeForming) {
@@ -1475,7 +1477,7 @@ namespace Mist{
     r << "<MPD ";
     size_t mainTrack = getMainSelectedTrack();
     size_t mainDuration = M.getDuration(mainTrack);
-    if (M.getVod() && !M.getLive()) {
+    if (CMAF::completeVod(M)) {
       // A static presentation lasts until the end of its longest track, past its last packet.
       const uint64_t base = CMAF::vodTimeBase(M, mainTrack);
       mainDuration = 0;
@@ -1494,7 +1496,7 @@ namespace Mist{
     bool dashForming = false; ///< advertise the still-forming segment (LL + fixed GOP only)
     double dashAtoSecs = 0.0; ///< honest availabilityTimeOffset in seconds (0 = not advertised)
     uint64_t availabilityStartMs = 0; ///< wall-clock anchor for presentation time zero
-    if (M.getVod()){
+    if (CMAF::completeVod(M)) {
       r << "type=\"static\" mediaPresentationDuration=\"" << dashTime(mainDuration)
         << "\" minBufferTime=\"PT1.5S\" ";
     }else{
@@ -1513,7 +1515,8 @@ namespace Mist{
       } else {
         dashTimingTracks = aTracks;
       }
-      dashForming = dashFixedGop(M, dashTimingTracks, std::set<size_t>());
+      // A recording that still grows gets its media in whole segments, not as it is produced.
+      dashForming = !M.getVod() && dashFixedGop(M, dashTimingTracks, std::set<size_t>());
       dashLowLatency = dashForming;
       bool hasDashWindow = false;
       std::stringstream ignoredSegments;
@@ -1812,7 +1815,7 @@ namespace Mist{
       return "";
     }
 
-    if (M.getVod()){
+    if (CMAF::completeVod(M)) {
       r << "Duration=\"" << M.getLastms(vTracks.size() ? *vTracks.begin() : *aTracks.begin())
         << "\">\n";
     }else{

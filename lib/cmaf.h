@@ -10,7 +10,11 @@
 #include <vector>
 
 namespace CMAF{
-  /// The time a VoD track's fragments count from: the earliest first packet of the stream's audio,
+  /// Whether the stream is a complete recording, whose fragment times count from its start. A
+  /// recording that still grows is VoD and live at once: the start of what is held of it moves, so
+  /// its fragments keep their media times, like those of any live stream.
+  bool completeVod(const DTSC::Meta & M);
+  /// The time a complete VoD track's fragments count from: the earliest first packet of the stream's audio,
   /// video and subtitle tracks, so tracks keep their offsets to each other, but never later than
   /// the track's own first packet.
   uint64_t vodTimeBase(const DTSC::Meta & M, size_t track);

@@ -15,6 +15,10 @@
 static uint64_t unixBootDiff = Util::unixMS();
 
 namespace CMAF{
+  bool completeVod(const DTSC::Meta & M) {
+    return M.getVod() && !M.getLive();
+  }
+
   uint64_t vodTimeBase(const DTSC::Meta & M, size_t track) {
     uint64_t base = M.getFirstms(track);
     std::set<size_t> tracks = M.getValidTracks();
@@ -150,7 +154,7 @@ namespace CMAF{
 
     MP4::MVEX mvexBox;
 
-    if (M.getVod()){
+    if (completeVod(M)) {
       MP4::MEHD mehdBox;
       mehdBox.setFragmentDuration(M.getDuration(track));
       mvexBox.setContent(mehdBox, 0);
@@ -158,12 +162,12 @@ namespace CMAF{
 
     MP4::TREX trexBox(track + 1);
     trexBox.setDefaultSampleDuration(1000);
-    mvexBox.setContent(trexBox, M.getVod() ? 1 : 0);
+    mvexBox.setContent(trexBox, completeVod(M) ? 1 : 0);
 
     moovBox.setContent(mvexBox, 2);
     header.write(moovBox.asBox(), moovBox.boxedSize());
 
-    if (M.getVod()){
+    if (completeVod(M)) {
       DTSC::Fragments fragments(M.fragments(track));
       DTSC::Keys keys(M.keys(track));
       DTSC::Parts parts(M, track);
@@ -430,7 +434,7 @@ namespace CMAF{
     trafBox.setContent(tfhdBox, 0);
 
     MP4::TFDT tfdtBox;
-    if (M.getVod()){
+    if (completeVod(M)) {
       tfdtBox.setBaseMediaDecodeTime(firstSampleTime - vodTimeBase(M, track));
     }else{
       tfdtBox.setBaseMediaDecodeTime(UTCTime ? firstSampleTime + M.getBootMsOffset() + unixBootDiff : firstSampleTime);
@@ -555,7 +559,7 @@ namespace CMAF{
       trackRuns[samples[begin].sample.track].push_back(SampleRun(begin, end));
       begin = end;
     }
-    if (M.getVod()) {
+    if (completeVod(M)) {
       for (std::map<size_t, std::vector<SampleRun> >::const_iterator track = trackRuns.begin();
            track != trackRuns.end(); ++track) {
         if (samples[track->second.front().first].sample.time < M.getFirstms(track->first)) {
@@ -588,7 +592,7 @@ namespace CMAF{
 
         MP4::TFDT tfdt;
         uint64_t decodeTime = samples[runs.front().first].sample.time;
-        if (M.getVod()) { decodeTime -= vodTimeBase(M, trackId); }
+        if (completeVod(M)) { decodeTime -= vodTimeBase(M, trackId); }
         tfdt.setBaseMediaDecodeTime(decodeTime);
         traf.setContent(tfdt, 1);
 
