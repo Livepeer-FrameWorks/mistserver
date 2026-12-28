@@ -1133,7 +1133,10 @@ namespace Util{
       switch (fd.size){
       case 1: return *(int8_t *)ptr;
       case 2: return *(int16_t *)ptr;
-      case 3: return Bit::btoh24(ptr);
+      case 3: {
+        const int64_t val = Bit::btoh24(ptr);
+        return (val & 0x800000) ? val - 0x1000000 : val;
+      }
       case 4: return *(int32_t *)ptr;
       case 8: return *(int64_t *)ptr;
       default: WARN_MSG("Unimplemented integer");

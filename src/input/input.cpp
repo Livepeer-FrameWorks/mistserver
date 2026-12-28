@@ -2350,6 +2350,24 @@ namespace Mist{
       meta.clear();
       return false;
     }
+    // Loading restores the 16-bit part counts of keys of 65536 parts or more from the part durations.
+    // A header whose keys still list another number of parts than it holds would move every later
+    // key onto parts of another key.
+    for (size_t idx : meta.getValidTracks()) {
+      const Util::RelAccX & keys = meta.keys(idx);
+      if (!keys.isReady() || !keys.hasField("parts")) { continue; }
+      const Util::RelAccXFieldData partCount = keys.getFieldData("parts");
+      uint64_t keyParts = 0;
+      for (size_t k = keys.getStartPos(); k < keys.getStartPos() + keys.getPresent(); ++k) {
+        keyParts += keys.getInt(partCount, k);
+      }
+      if (keyParts != meta.parts(idx).getPresent()) {
+        INFO_MSG("Header file %s lists %" PRIu64 " parts in the keys of track %zu, which has %zu parts; regenerating",
+                 fileName.c_str(), keyParts, idx, meta.parts(idx).getPresent());
+        meta.clear();
+        return false;
+      }
+    }
     if (meta) { headerFromDisk = true; }
     return meta;
   }

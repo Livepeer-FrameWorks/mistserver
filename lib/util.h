@@ -131,6 +131,8 @@ namespace Util{
 #define RAX_INT 0x20
 #define RAX_16UINT 0x11
 #define RAX_16INT 0x21
+#define RAX_24UINT 0x12
+#define RAX_24INT 0x22
 #define RAX_32UINT 0x13
 #define RAX_32INT 0x23
 #define RAX_64UINT 0x17

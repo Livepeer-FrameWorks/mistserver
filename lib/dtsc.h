@@ -212,12 +212,14 @@ namespace DTSC{
 
   class Meta;
 
-  /// The parts (samples) of a track. A part stores its duration in 16 bits, so a gap of 65536 ms
-  /// or more to the next packet wraps. Such a gap almost always ends a key: the next packet is a
-  /// keyframe, or for audio a new key starts after AUDIO_KEY_INTERVAL. The key table stores each
-  /// key's time and duration in full, so getDuration() takes the final part of every key that has
-  /// a successor from the key's duration minus its other parts; every other part keeps its stored
-  /// duration.
+  /// The parts (samples) of a track. A part stores its duration in 24 bits, the width of the part
+  /// fields of a DTSH file, and holds the largest such value for a gap of 2^24 ms or more to the next
+  /// packet. Pages of older binaries and the files they wrote hold 16-bit durations, wrapped for a
+  /// gap of 65536 ms or more. Such a gap almost always ends a key: the next packet is a keyframe, or
+  /// for audio a new key starts after AUDIO_KEY_INTERVAL. The key table stores each key's time in
+  /// full, so getDuration() takes the final part of every key that has a successor from the time to
+  /// the next key minus its other parts whenever its stored duration did not fit; every other part
+  /// keeps its stored duration.
   class Parts{
   public:
     Parts(const Meta & M, size_t trackIdx);
@@ -239,7 +241,7 @@ namespace DTSC{
     bool hasKeys;
     Util::RelAccXFieldData keyFirstPartField;
     Util::RelAccXFieldData keyPartsField;
-    Util::RelAccXFieldData keyDurationField;
+    Util::RelAccXFieldData keyTimeField;
     mutable size_t lastKey;
   };
 

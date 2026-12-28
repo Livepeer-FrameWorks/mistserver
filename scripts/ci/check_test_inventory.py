@@ -239,6 +239,8 @@ environment_skips = {
         'SKIP: no 64 MiB shared memory and no user namespace to mount one in',
     'Every HLS segment of a large Matroska file arrives with all frames of its length':
         'SKIP: no small shared memory and no user namespace to mount one in',
+    # Needs the build directory of a previous release in MIST_PREVIOUS_BUILD.
+    'A live stream keeps its outages when binaries of two builds share its metadata': 'SKIP: no previous build given',
 }
 
 

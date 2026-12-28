@@ -1642,6 +1642,9 @@ dtsc_part_time_test = executable('dtsc_part_time_test', 'dtsc_part_time_unit.cpp
 test('DTSC part time skips deleted keys', dtsc_part_time_test)
 dtsc_long_gap_test = executable('dtsc_long_gap_test', 'dtsc_long_gap_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('DTSC part durations span packet gaps of 65.536 s or more', dtsc_long_gap_test, suite: 'DTSC')
+dtsc_part_layout_test = executable('dtsc_part_layout_test', 'dtsc_part_layout_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('DTSC part tables of 16-bit and 24-bit layouts resolve every part in pages and headers', dtsc_part_layout_test,
+     suite: 'DTSC')
 dtsc_key_index_test = executable('dtsc_key_index_test', 'dtsc_key_index_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('DTSC key lookup past a live track end resolves to the newest key', dtsc_key_index_test, suite: 'DTSC')
 dtsc_key_lookup_scale_test = executable('dtsc_key_lookup_scale_test', 'dtsc_key_lookup_scale_unit.cpp', header_tgts,
@@ -2272,12 +2275,16 @@ if ffmpeg_program.found() and ffprobe_program.found()
     endforeach
   endforeach
   foreach container : ['mkv', 'ts']
-    foreach target : ['mp4', 'mkv', 'hls']
+    foreach target : ['mp4', 'mkv', 'hls', 'cmaf']
       test('A ' + container + ' VOD with long outages keeps every sample at its source time in ' + target + ' output', find_program('python3'),
            args: [files('vod_long_gap_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, container, target],
-           depends: media_test_deps + [exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 120, is_parallel: false)
+           depends: media_test_deps + [exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 180, is_parallel: false)
     endforeach
   endforeach
+  # Runs with MIST_PREVIOUS_BUILD set to the build directory of a previous release; skipped without one.
+  test('A live stream keeps its outages when binaries of two builds share its metadata', find_program('python3'),
+       args: [files('part_layout_mixed_build_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
+       depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'Processing', timeout: 600, is_parallel: false)
   test('MP4 input B-frame remux preserves pixels and A/V alignment', find_program('python3'),
        args: [files('ebml_bframe_timeline_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
        env: {'MIST_TIMELINE_CONTAINER': 'mp4'}, depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: false)

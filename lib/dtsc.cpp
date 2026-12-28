@@ -1179,6 +1179,103 @@ namespace DTSC{
     trackList.setReady();
   }
 
+  /// The index columns of one track that a DTSH file stores in fields narrower than the metadata in
+  /// memory: the key count of a fragment in 8 bits, the duration of a key and the size of a part in
+  /// 24 bits and the part count of a key in 16 bits.
+  struct DtshIndex {
+      std::vector<uint64_t> fragKeys, fragFirstKey;
+      std::vector<uint64_t> keyDuration, keyNumber, keyParts, keyTime, keySize;
+      std::vector<uint64_t> partSize, partDuration;
+      uint64_t lastms;
+  };
+
+  /// Restores the part counts of the keys from the part durations, for an index whose 16-bit part
+  /// counts do not add up to its part table. The parts of every key but the last one last until the
+  /// next key, and a part that holds the largest 24-bit duration lasts at least that long. A key
+  /// takes the one count with its stored low 16 bits whose parts last that long; the last key takes
+  /// the parts that remain. Returns false, leaving the counts it did not restore, when a key has no
+  /// such count or more than one.
+  static bool restoreKeyParts(DtshIndex & x) {
+    const size_t keyCount = x.keyTime.size();
+    const size_t partCount = x.partSize.size();
+    std::vector<uint64_t> elapsed(partCount + 1, 0);
+    std::vector<uint64_t> held(partCount + 1, 0);
+    for (size_t p = 0; p < partCount; ++p) {
+      elapsed[p + 1] = elapsed[p] + x.partDuration[p];
+      held[p + 1] = held[p] + (x.partDuration[p] >= 0xFFFFFF ? 1 : 0);
+    }
+    uint64_t first = 0;
+    for (size_t k = 0; k < keyCount; ++k) {
+      // Every key holds at least one part.
+      const uint64_t laterKeys = keyCount - 1 - k;
+      if (first + laterKeys >= partCount) { return false; }
+      const uint64_t room = partCount - first - laterKeys;
+      if (!laterKeys) {
+        if ((room & 0xFFFF) != (x.keyParts[k] & 0xFFFF)) { return false; }
+        x.keyParts[k] = room;
+        return true;
+      }
+      if (x.keyTime[k + 1] < x.keyTime[k]) { return false; }
+      const uint64_t span = x.keyTime[k + 1] - x.keyTime[k];
+      uint64_t found = 0;
+      size_t fits = 0;
+      for (uint64_t count = x.keyParts[k] & 0xFFFF; count <= room; count += 0x10000) {
+        if (!count) { continue; }
+        const uint64_t lasted = elapsed[first + count] - elapsed[first];
+        const bool atLeast = held[first + count] != held[first];
+        if (lasted == span || (atLeast && lasted < span)) {
+          found = count;
+          ++fits;
+        }
+      }
+      if (fits != 1) { return false; }
+      x.keyParts[k] = found;
+      first += found;
+    }
+    return first == partCount;
+  }
+
+  /// Restores the values of an index that a DTSH file holds only the low bits of, from the values it
+  /// holds in full. A fragment holds the keys up to the first key of the next fragment, or up to the
+  /// last key. Every key but the last one lasts until the next key, the last one until the last
+  /// packet of the track. The size of a key counts each of its packets with a DTSC header of less
+  /// than 256 bytes, so a key of fewer than 65536 parts is less than 16 MiB larger than its parts,
+  /// and any further multiple of 16 MiB belongs to its first part. A value that keeps no such
+  /// relation with its stored low bits stays as stored. Returns false when the part counts of the
+  /// keys still do not add up to the part table.
+  static bool restoreDtshIndex(DtshIndex & x) {
+    const size_t fragCount = x.fragKeys.size();
+    const size_t keyCount = x.keyTime.size();
+    const size_t partCount = x.partSize.size();
+    for (size_t i = 0; i < fragCount; ++i) {
+      if (i + 1 >= fragCount && !keyCount) { break; }
+      const uint64_t end = i + 1 < fragCount ? x.fragFirstKey[i + 1] : x.keyNumber[keyCount - 1] + 1;
+      if (end < x.fragFirstKey[i]) { continue; }
+      const uint64_t keys = end - x.fragFirstKey[i];
+      if (keys > 0xFF && (keys & 0xFF) == x.fragKeys[i]) { x.fragKeys[i] = keys; }
+    }
+    for (size_t i = 0; i < keyCount; ++i) {
+      const uint64_t end = i + 1 < keyCount ? x.keyTime[i + 1] : x.lastms;
+      if (end < x.keyTime[i]) { continue; }
+      const uint64_t duration = end - x.keyTime[i];
+      if (duration > 0xFFFFFF && (duration & 0xFFFFFF) == x.keyDuration[i]) { x.keyDuration[i] = duration; }
+    }
+    uint64_t listed = 0;
+    for (size_t i = 0; i < keyCount; ++i) { listed += x.keyParts[i]; }
+    if (listed != partCount && !restoreKeyParts(x)) { return false; }
+    uint64_t first = 0;
+    for (size_t k = 0; k < keyCount; ++k) {
+      const uint64_t count = x.keyParts[k];
+      if (count && count <= 0xFFFF && first + count <= partCount) {
+        uint64_t bytes = 0;
+        for (uint64_t p = first; p < first + count; ++p) { bytes += x.partSize[p]; }
+        if (x.keySize[k] >= bytes + 0x1000000) { x.partSize[first] += (x.keySize[k] - bytes) & ~0xFFFFFFull; }
+      }
+      first += count;
+    }
+    return true;
+  }
+
   /// Returns the frame size of a track that a header describes and that is received as a raw track,
   /// or zero for one that is received as a standard track.
   static size_t rawTrackFrameSize(const std::string & codec, uint64_t width, uint64_t height) {
@@ -1262,58 +1359,81 @@ namespace DTSC{
 
     //Ok, we have data, let's parse it, too.
     Track &s = tracks[tIdx];
-    const uint64_t valCount = std::max({4 * (uint64_t)fragCount, 7 * (uint64_t)keyCount, 3 * (uint64_t)partCount});
-    uint64_t *vals = (uint64_t *)malloc(std::max<uint64_t>(valCount, 1) * sizeof(uint64_t));
-    if (!vals) {
-      FAIL_MSG("Could not allocate memory to read the index of track %zu", tIdx);
-      return;
-    }
+    DtshIndex x;
+    x.lastms = getLastms(tIdx);
+    x.fragKeys.resize(fragCount);
+    x.fragFirstKey.resize(fragCount);
+    std::vector<uint64_t> fragDuration(fragCount), fragSize(fragCount);
     for (size_t i = 0; i < fragCount; i++) {
       char *ptr = fragStor + (i * DTSH_FRAGMENT_SIZE);
-      vals[i] = Bit::btohl(ptr);
-      vals[fragCount + i] = ptr[4];
-      vals[(2 * fragCount) + i] = Bit::btohl(ptr + 5) - 1;
-      vals[(3 * fragCount) + i] = Bit::btohl(ptr + 9);
+      fragDuration[i] = Bit::btohl(ptr);
+      x.fragKeys[i] = (uint8_t)ptr[4];
+      x.fragFirstKey[i] = Bit::btohl(ptr + 5) - 1;
+      fragSize[i] = Bit::btohl(ptr + 9);
     }
-    s.fragments.setInts("duration", vals, fragCount);
-    s.fragments.setInts("keys", vals + fragCount, fragCount);
-    s.fragments.setInts("firstkey", vals + (2 * fragCount), fragCount);
-    s.fragments.setInts("size", vals + (3 * fragCount), fragCount);
-    s.fragments.addRecords(fragCount);
 
-    uint64_t totalPartCount = 0;
     const size_t keySizeCount = keySizeLen / 4;
+    std::vector<uint64_t> keyBpos(keyCount);
+    x.keyDuration.resize(keyCount);
+    x.keyNumber.resize(keyCount);
+    x.keyParts.resize(keyCount);
+    x.keyTime.resize(keyCount);
+    x.keySize.resize(keyCount);
     for (size_t i = 0; i < keyCount; i++) {
       char *ptr = keyStor + (i * DTSH_KEY_SIZE);
-      vals[i] = Bit::btohll(ptr);
-      vals[keyCount + i] = Bit::btoh24(ptr + 8);
-      vals[(2 * keyCount) + i] = Bit::btohl(ptr + 11);
-      vals[(3 * keyCount) + i] = Bit::btohs(ptr + 15);
-      vals[(4 * keyCount) + i] = Bit::btohll(ptr + 17);
-      vals[(5 * keyCount) + i] = i < keySizeCount ? Bit::btohl(keySizeStor + (i * 4)) : 0; // NOT WITH ptr!!
-      vals[(6 * keyCount) + i] = totalPartCount;
-      totalPartCount += vals[(3 * keyCount) + i];
+      keyBpos[i] = Bit::btohll(ptr);
+      x.keyDuration[i] = Bit::btoh24(ptr + 8);
+      x.keyNumber[i] = Bit::btohl(ptr + 11);
+      x.keyParts[i] = Bit::btohs(ptr + 15);
+      x.keyTime[i] = Bit::btohll(ptr + 17);
+      x.keySize[i] = i < keySizeCount ? Bit::btohl(keySizeStor + (i * 4)) : 0; // NOT WITH ptr!!
     }
-    s.keys.setInts("bpos", vals, keyCount);
-    s.keys.setInts("duration", vals + keyCount, keyCount);
-    s.keys.setInts("number", vals + (2 * keyCount), keyCount);
-    s.keys.setInts("parts", vals + (3 * keyCount), keyCount);
-    s.keys.setInts("time", vals + (4 * keyCount), keyCount);
-    s.keys.setInts("size", vals + (5 * keyCount), keyCount);
-    s.keys.setInts("firstpart", vals + (6 * keyCount), keyCount);
-    s.keys.addRecords(keyCount);
 
+    x.partSize.resize(partCount);
+    x.partDuration.resize(partCount);
+    std::vector<uint64_t> partOffset(partCount);
     for (size_t i = 0; i < partCount; i++) {
       char *ptr = partStor + (i * DTSH_PART_SIZE);
-      vals[i] = Bit::btoh24(ptr);
-      vals[partCount + i] = Bit::btoh24(ptr + 3);
-      vals[(2 * partCount) + i] = Bit::btoh24(ptr + 6);
+      x.partSize[i] = Bit::btoh24(ptr);
+      x.partDuration[i] = Bit::btoh24(ptr + 3);
+      const uint64_t offset = Bit::btoh24(ptr + 6);
+      partOffset[i] = (offset & 0x800000) ? offset - 0x1000000 : offset;
     }
-    s.parts.setInts("size", vals, partCount);
-    s.parts.setInts("duration", vals + partCount, partCount);
-    s.parts.setInts("offset", vals + (2 * partCount), partCount);
+
+    // An index whose part counts stay inconsistent keeps them, for readers to recognize.
+    restoreDtshIndex(x);
+    std::vector<uint64_t> keyFirstPart(keyCount);
+    uint64_t totalPartCount = 0;
+    for (size_t i = 0; i < keyCount; i++) {
+      keyFirstPart[i] = totalPartCount;
+      totalPartCount += x.keyParts[i];
+    }
+
+    if (fragCount) {
+      s.fragments.setInts("duration", fragDuration.data(), fragCount);
+      s.fragments.setInts("keys", x.fragKeys.data(), fragCount);
+      s.fragments.setInts("firstkey", x.fragFirstKey.data(), fragCount);
+      s.fragments.setInts("size", fragSize.data(), fragCount);
+    }
+    s.fragments.addRecords(fragCount);
+
+    if (keyCount) {
+      s.keys.setInts("bpos", keyBpos.data(), keyCount);
+      s.keys.setInts("duration", x.keyDuration.data(), keyCount);
+      s.keys.setInts("number", x.keyNumber.data(), keyCount);
+      s.keys.setInts("parts", x.keyParts.data(), keyCount);
+      s.keys.setInts("time", x.keyTime.data(), keyCount);
+      s.keys.setInts("size", x.keySize.data(), keyCount);
+      s.keys.setInts("firstpart", keyFirstPart.data(), keyCount);
+    }
+    s.keys.addRecords(keyCount);
+
+    if (partCount) {
+      s.parts.setInts("size", x.partSize.data(), partCount);
+      s.parts.setInts("duration", x.partDuration.data(), partCount);
+      s.parts.setInts("offset", partOffset.data(), partCount);
+    }
     s.parts.addRecords(partCount);
-    free(vals);
   }
 
   /// Simply calls clear()
@@ -2995,8 +3115,11 @@ namespace DTSC{
 
     t.parts = Util::RelAccX(t.track.getPointer("parts"), false);
     t.parts.addField("size", RAX_32UINT);
-    t.parts.addField("duration", RAX_16UINT);
-    t.parts.addField("offset", RAX_16INT);
+    // The duration holds the range of the 24-bit part fields of a DTSH file. Binaries of other
+    // releases attach the same page during a rolling update, and those that read a 24-bit signed
+    // field without sign extension read a 32-bit one correctly, so the offset takes 32 bits.
+    t.parts.addField("duration", RAX_24UINT);
+    t.parts.addField("offset", RAX_32INT);
     t.parts.setRCount(partCount);
     t.parts.setReady();
     t.partSizeField = t.parts.getFieldData("size");
@@ -3814,6 +3937,19 @@ namespace DTSC{
     return maxJitter;
   }
 
+  /// The duration to store for a part that lasts duration ms. A 16-bit field, as a page of an
+  /// older binary has, keeps the low 16 bits, which every reader of such a page restores from the
+  /// key table. A wider field holds at most its largest value: the part then lasts at least that
+  /// long, and Parts::getDuration restores the final part of each key from the key times.
+  static uint64_t storablePartDuration(const Util::RelAccXFieldData & field, uint64_t duration, size_t track, uint64_t packTime) {
+    if (field.size < 3 || field.size >= 8) { return duration; }
+    const uint64_t largest = (1ull << (8 * field.size)) - 1;
+    if (duration <= largest) { return duration; }
+    WARN_MSG("Track %zu has a gap of %" PRIu64 " ms before %" PRIu64 " ms; its part stores %" PRIu64 " ms", track,
+             duration, packTime, largest);
+    return largest;
+  }
+
   /// Updates the metadata given the packet's properties.
   void Meta::update(uint64_t packTime, int64_t packOffset, uint32_t packTrack, uint64_t packDataSize,
                     uint64_t packBytePos, bool isKeyframe, uint64_t packSendSize){
@@ -3867,9 +4003,12 @@ namespace DTSC{
     }
     t.parts.setInt(t.partSizeField, packDataSize, newPartNum);
     t.parts.setInt(t.partOffsetField, packOffset, newPartNum);
+    // The time since the previous packet of this track; the part before it lasts this long.
+    const uint64_t sincePrevious = newPartNum ? packTime - getLastms(tNumber) : 0;
     if (newPartNum){
-      t.parts.setInt(t.partDurationField, packTime - getLastms(tNumber), newPartNum - 1);
-      t.parts.setInt(t.partDurationField, packTime - getLastms(tNumber), newPartNum);
+      const uint64_t partDuration = storablePartDuration(t.partDurationField, sincePrevious, tNumber, packTime);
+      t.parts.setInt(t.partDurationField, partDuration, newPartNum - 1);
+      t.parts.setInt(t.partDurationField, partDuration, newPartNum);
     }else{
       t.parts.setInt(t.partDurationField, 0, newPartNum);
       setFirstms(tNumber, packTime);
@@ -3949,10 +4088,7 @@ namespace DTSC{
     }else{
       //not a keyframe
       uint64_t lastKeyNum = t.keys.getEndPos() - 1;
-      t.keys.setInt(t.keyDurationField,
-                    t.keys.getInt(t.keyDurationField, lastKeyNum) +
-                        t.parts.getInt(t.partDurationField, newPartNum - 1),
-                    lastKeyNum);
+      t.keys.setInt(t.keyDurationField, t.keys.getInt(t.keyDurationField, lastKeyNum) + sincePrevious, lastKeyNum);
     }
 
     uint64_t lastKeyNum = t.keys.getEndPos() - 1;
@@ -4566,8 +4702,91 @@ namespace DTSC{
     if (getSource() != ""){res["source"] = getSource();}
   }
 
+  /// Returns why a DTSH file cannot hold the index of a track, or an empty string when it can. A DTSH
+  /// file holds part offsets in 24 bits, and of the key counts of fragments, the durations and part
+  /// counts of keys and the sizes of parts only the low bits that restoreDtshIndex restores the rest
+  /// of. The index is checked by restoring every value it would store from what it stores.
+  static std::string dtshUnrestorable(const Meta & M, size_t idx) {
+    const Util::RelAccX & fragments = M.fragments(idx);
+    const Util::RelAccX & keys = M.keys(idx);
+    const Util::RelAccX & parts = M.parts(idx);
+    if (!fragments.isReady() || !keys.isReady() || !parts.isReady()) { return ""; }
+    const size_t fragBegin = fragments.getStartPos();
+    const size_t keyBegin = keys.getStartPos();
+    const size_t partBegin = parts.getStartPos();
+    DtshIndex full;
+    full.lastms = M.getLastms(idx);
+    for (size_t i = fragBegin; i < fragBegin + fragments.getPresent(); ++i) {
+      full.fragKeys.push_back(fragments.getInt("keys", i));
+      full.fragFirstKey.push_back(fragments.getInt("firstkey", i));
+    }
+    for (size_t i = keyBegin; i < keyBegin + keys.getPresent(); ++i) {
+      full.keyDuration.push_back(keys.getInt("duration", i));
+      full.keyNumber.push_back(keys.getInt("number", i));
+      full.keyParts.push_back(keys.getInt("parts", i));
+      full.keyTime.push_back(keys.getInt("time", i));
+      full.keySize.push_back(keys.getInt("size", i));
+    }
+    char reason[160];
+    for (size_t i = partBegin; i < partBegin + parts.getPresent(); ++i) {
+      full.partSize.push_back(parts.getInt("size", i));
+      full.partDuration.push_back(parts.getInt("duration", i));
+      const int64_t partOffset = parts.getInt("offset", i);
+      if (partOffset < -0x800000 || partOffset > 0x7FFFFF) {
+        snprintf(reason, sizeof(reason), "part %zu has an offset of %" PRId64 " ms", i, partOffset);
+        return reason;
+      }
+    }
+    DtshIndex stored = full;
+    for (uint64_t & v : stored.fragKeys) { v &= 0xFF; }
+    for (uint64_t & v : stored.keyDuration) { v &= 0xFFFFFF; }
+    for (uint64_t & v : stored.keyNumber) { v &= 0xFFFFFFFF; }
+    for (uint64_t & v : stored.keyParts) { v &= 0xFFFF; }
+    for (uint64_t & v : stored.keySize) { v &= 0xFFFFFFFF; }
+    for (uint64_t & v : stored.partSize) { v &= 0xFFFFFF; }
+    for (uint64_t & v : stored.partDuration) { v &= 0xFFFFFF; }
+    restoreDtshIndex(stored);
+    for (size_t i = 0; i < full.fragKeys.size(); ++i) {
+      if (stored.fragKeys[i] != full.fragKeys[i]) {
+        snprintf(reason, sizeof(reason), "fragment %zu holds %" PRIu64 " keys", fragBegin + i, full.fragKeys[i]);
+        return reason;
+      }
+    }
+    for (size_t i = 0; i < full.keyTime.size(); ++i) {
+      if (stored.keyParts[i] != full.keyParts[i]) {
+        snprintf(reason, sizeof(reason), "key %zu holds %" PRIu64 " parts", keyBegin + i, full.keyParts[i]);
+        return reason;
+      }
+      if (stored.keyDuration[i] != full.keyDuration[i]) {
+        snprintf(reason, sizeof(reason), "key %zu lasts %" PRIu64 " ms", keyBegin + i, full.keyDuration[i]);
+        return reason;
+      }
+    }
+    for (size_t i = 0; i < full.partSize.size(); ++i) {
+      if (stored.partSize[i] != full.partSize[i]) {
+        snprintf(reason, sizeof(reason), "part %zu holds %" PRIu64 " bytes", partBegin + i, full.partSize[i]);
+        return reason;
+      }
+    }
+    return "";
+  }
+
   /// Writes the current Meta object in DTSH format to the given uri
   void Meta::toFile(const std::string &uri) const{
+    for (size_t idx : getValidTracks()) {
+      const std::string reason = dtshUnrestorable(*this, idx);
+      if (reason.size()) {
+        // Without a header file the input reads its whole source on every boot; this process says
+        // so once for each header file.
+        static std::set<std::string> reported;
+        if (reported.insert(uri).second) {
+          ERROR_MSG("Not writing header file %s of stream %s: in track %zu, %s, which a DTSH file cannot hold; the "
+                    "input reads its source again on every boot",
+                    HTTP::localURIResolver().link(uri).getUrl().c_str(), streamName.c_str(), idx, reason.c_str());
+        }
+        return;
+      }
+    }
     const HTTP::URL target = HTTP::localURIResolver().link(uri);
     if (!target.isLocalPath()) {
       Socket::Connection outFile;
@@ -5326,7 +5545,7 @@ namespace DTSC{
     if (hasKeys) {
       keyFirstPartField = keys.getFieldData("firstpart");
       keyPartsField = keys.getFieldData("parts");
-      keyDurationField = keys.getFieldData("duration");
+      keyTimeField = keys.getFieldData("time");
     }
     lastKey = 0;
   }
@@ -5371,21 +5590,34 @@ namespace DTSC{
     const uint64_t stored = parts.getInt(durationField, idx);
     if (!hasKeys) { return stored; }
     const size_t key = keyForPart(idx);
-    // The final key's duration only grows with its parts, so its parts keep their stored durations.
+    // The final key only grows with its parts, so its parts keep their stored durations.
     if (key + 1 >= keys.getEndPos()) { return stored; }
     const uint64_t firstPart = keys.getInt(keyFirstPartField, key);
     if (idx + 1 != firstPart + keys.getInt(keyPartsField, key)) { return stored; }
-    // A key shorter than 65536 ms holds no wrapped part.
-    const uint64_t keyDuration = keys.getInt(keyDurationField, key);
-    if (keyDuration <= 0xFFFFull) { return stored; }
+    const uint64_t keyTime = keys.getInt(keyTimeField, key);
+    const uint64_t nextKeyTime = keys.getInt(keyTimeField, key + 1);
+    // A key shorter than 65536 ms holds no part whose duration did not fit its field.
+    if (nextKeyTime < keyTime || nextKeyTime - keyTime <= 0xFFFFull) { return stored; }
+    const uint64_t span = nextKeyTime - keyTime;
+    // A field of 3 to 7 bytes holds its largest value for a part that lasts at least that long.
+    const uint64_t largest = (durationField.size >= 3 && durationField.size < 8) ? (1ull << (8 * durationField.size)) - 1 : 0;
     uint64_t before = 0;
-    for (size_t p = firstPart; p < idx; ++p) { before += parts.getInt(durationField, p); }
-    if (before > keyDuration) { return stored; }
-    const uint64_t full = keyDuration - before;
-    // Part durations sum to the key duration modulo 65536; data that does not keep that relation
-    // was not written by a wrapping part, so it keeps its stored duration.
-    if ((full & 0xFFFFull) != stored) { return stored; }
-    return full;
+    bool heldLargest = false;
+    for (size_t p = firstPart; p < idx; ++p) {
+      const uint64_t duration = parts.getInt(durationField, p);
+      before += duration;
+      if (largest && duration == largest) { heldLargest = true; }
+    }
+    if (before > span) { return stored; }
+    const uint64_t full = span - before;
+    // The parts of a key last until the next key. Data that keeps that relation is returned as stored,
+    // whatever the width of its field.
+    if (full == stored) { return stored; }
+    // A 16-bit part, as an older binary stores it in its pages and in the DTSH files it writes, keeps
+    // the low 16 bits of its duration: the parts then sum to the key span modulo 65536.
+    if (full > 0xFFFFull && (full & 0xFFFFull) == stored) { return full; }
+    if (largest && (stored == largest || heldLargest) && full > stored) { return full; }
+    return stored;
   }
 
   Keys::Keys(Util::RelAccX &_keys) : isConst(false), keys(_keys), cKeys(_keys){
