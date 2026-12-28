@@ -642,15 +642,20 @@ namespace Util{
     return true;
   }
 
-  bool ResizeablePointer::allocate(uint32_t l){
+  /// Makes room for l bytes, of which there can be at most 4 GiB.
+  bool ResizeablePointer::allocate(size_t l) {
     if (l > maxSize){
+      if (l > UINT32_MAX) {
+        FAIL_MSG("Not allocating %zu bytes of memory: more than a buffer may hold", l);
+        return false;
+      }
       if (ro) {
         FAIL_MSG("Attempt to resize read-only pointer, ignored");
         return false;
       }
       void *tmp = realloc(ptr, l);
       if (!tmp){
-        FAIL_MSG("Could not allocate %" PRIu32 " bytes of memory", l);
+        FAIL_MSG("Could not allocate %zu bytes of memory", l);
         return false;
       }
       ptr = tmp;

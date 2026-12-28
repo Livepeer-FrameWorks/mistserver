@@ -349,6 +349,20 @@ namespace EBML{
     return result;
   }
 
+  /// The sample rate a track declares, or 0 when it is no rate a track can have.
+  static uint32_t sampleRate(const Element & element) {
+    const double rate = element.getValFloat();
+    return rate >= 1 && rate <= INT32_MAX ? (uint32_t)rate : 0;
+  }
+
+  /// Converts a number of timescale units to milliseconds, at most a time that still leaves room
+  /// to calculate with.
+  static uint64_t scaledTime(double units, double scale) {
+    const double maxTime = (double)(1ull << 62);
+    const double ms = units * scale;
+    return ms < maxTime ? (uint64_t)ms : 1ull << 62;
+  }
+
   bool parseTrackEntry(const Element & E, DTSC::Meta & meta) {
     EBML::Element tmpElem = E.findChild(EBML::EID_TRACKNUMBER);
     if (!tmpElem) {
@@ -524,8 +538,8 @@ namespace EBML{
     }
     if (codec == "A_MS/ACM") {
       tmpElem = E.findChild(EBML::EID_CODECPRIVATE);
-      if (tmpElem && tmpElem.getPayloadLen() >= 2) {
-        std::string WAVEFORMATEX = tmpElem.getValStringUntrimmed();
+      const std::string WAVEFORMATEX = tmpElem ? tmpElem.getValStringUntrimmed() : "";
+      if (WAVEFORMATEX.size() >= 2) {
         unsigned int formatTag = Bit::btohs_le(WAVEFORMATEX.data());
         switch (formatTag) {
           case 3:
@@ -579,7 +593,7 @@ namespace EBML{
         tmpElem = E.findChild(EBML::EID_BITDEPTH);
         trkDta.size = tmpElem ? tmpElem.getValUInt() : 0;
         tmpElem = E.findChild(EBML::EID_SAMPLINGFREQUENCY);
-        trkDta.rate = tmpElem ? (int)tmpElem.getValFloat() : 8000;
+        trkDta.rate = tmpElem ? sampleRate(tmpElem) : 8000;
       }
       if (!Util::pixfmtToSize(trueCodec, trkDta.width, trkDta.height)) {
         trkDta.output = "track" + std::to_string(trackID);
@@ -609,7 +623,7 @@ namespace EBML{
       tmpElem = E.findChild(EBML::EID_BITDEPTH);
       meta.setSize(idx, tmpElem ? tmpElem.getValUInt() : 0);
       tmpElem = E.findChild(EBML::EID_SAMPLINGFREQUENCY);
-      meta.setRate(idx, tmpElem ? (int)tmpElem.getValFloat() : 8000);
+      meta.setRate(idx, tmpElem ? sampleRate(tmpElem) : 8000);
     }
     INFO_MSG("Detected track %" PRIu64 " => %zu: %s", trackID, idx, meta.getTrackIdentifier(idx).c_str());
     return true;
@@ -794,7 +808,7 @@ namespace EBML{
         if (timeScale) {
           const Block frames(block);
           learnEAC3(frames, meta);
-          parseBlock(frames, meta, duration ? duration.getValUInt() * timeScale : 0, !E.findChild(EID_REFERENCEBLOCK));
+          parseBlock(frames, meta, duration ? scaledTime(duration.getValUInt(), timeScale) : 0, !E.findChild(EID_REFERENCEBLOCK));
         }
       }
       return;
@@ -899,9 +913,21 @@ namespace EBML{
     // BlockGroup has no SimpleBlock key bit: absence of ReferenceBlock declares a keyframe.
     const bool keyframe = groupKeyframe < 0 ? B.isKeyframe() : groupKeyframe != 0;
     uint64_t tNum = B.getTrackNum();
-    uint64_t newTime = lastClusterTime + B.getTimecode();
-    EBML::trackPredictor & TP = packBuf[tNum];
     size_t idx = M.trackIDToIndex(tNum, getpid());
+    if (idx == INVALID_TRACK_ID) {
+      HIGH_MSG("Dropping Matroska block of track %" PRIu64 ", which is not a known track", tNum);
+      return;
+    }
+    // A block may precede its cluster, but not the start of the timeline.
+    uint64_t newTime = std::min<uint64_t>(lastClusterTime, 1ull << 62);
+    const int16_t timecode = B.getTimecode();
+    if (timecode < 0 && newTime < (uint64_t)-timecode) {
+      newTime = 0;
+    } else {
+      newTime += timecode;
+    }
+    const uint32_t rate = M.getRate(idx);
+    EBML::trackPredictor & TP = packBuf[tNum];
     bool isVideo = (M.getType(idx) == "video");
     bool isAudio = (M.getType(idx) == "audio");
     const bool isSubtitle = M.getCodec(idx) == "subtitle";
@@ -934,16 +960,16 @@ namespace EBML{
     }
     for (uint64_t frameNo = 0; frameNo < B.getFrameCount(); ++frameNo) {
       if (frameNo) {
-        if (M.getCodec(idx) == "AAC") {
-          newTime += (uint64_t)(1000000 / M.getRate(idx)) / timeScale; // assume ~1000 samples per frame
-        } else if (M.getCodec(idx) == "MP3") {
-          newTime += (uint64_t)(1152000 / M.getRate(idx)) / timeScale; // 1152 samples per frame
-        } else if (M.getCodec(idx) == "DTS") {
+        if (rate && M.getCodec(idx) == "AAC") {
+          newTime += (uint64_t)(1000000 / rate) / timeScale; // assume ~1000 samples per frame
+        } else if (rate && M.getCodec(idx) == "MP3") {
+          newTime += (uint64_t)(1152000 / rate) / timeScale; // 1152 samples per frame
+        } else if (rate && M.getCodec(idx) == "DTS") {
           // Assume 512 samples per frame (DVD default)
           // actual amount can be calculated from data, but data
           // is not available during header generation...
           // See: http://www.stnsoft.com/DVD/dtshdr.html
-          newTime += (uint64_t)(512000 / M.getRate(idx)) / timeScale;
+          newTime += (uint64_t)(512000 / rate) / timeScale;
         } else {
           newTime += 1 / timeScale;
           ERROR_MSG("Unknown frame duration for codec %s - timestamps WILL be wrong!", M.getCodec(idx).c_str());
@@ -972,7 +998,8 @@ namespace EBML{
           ptr = (char *)assStr.data();
         }
         if (frameSize) {
-          TP.add(newTime * timeScale, tNum, frameSize, lastClusterBPos, isSubtitle || (keyframe && !isAudio), isVideo,
+          TP.add(scaledTime(newTime, timeScale), tNum, frameSize, lastClusterBPos, isSubtitle || (keyframe && !isAudio),
+                 isVideo,
                  withData ? ptr : 0);
           TP.pkts[(TP.ctr - 1) % PKT_COUNT].duration = duration;
           ++bufferedPacks;
@@ -1063,7 +1090,7 @@ namespace EBML{
               case 16: {
                 char *ptr = C.ptr;
                 uint32_t ptrSize = C.dsize;
-                for (uint32_t i = 0; i < ptrSize; i += 2) {
+                for (uint32_t i = 0; i + 1 < ptrSize; i += 2) {
                   char tmpchar = ptr[i];
                   ptr[i] = ptr[i + 1];
                   ptr[i + 1] = tmpchar;
@@ -1072,7 +1099,7 @@ namespace EBML{
               case 24: {
                 char *ptr = C.ptr;
                 uint32_t ptrSize = C.dsize;
-                for (uint32_t i = 0; i < ptrSize; i += 3) {
+                for (uint32_t i = 0; i + 2 < ptrSize; i += 3) {
                   char tmpchar = ptr[i];
                   ptr[i] = ptr[i + 2];
                   ptr[i + 2] = tmpchar;
@@ -1081,7 +1108,7 @@ namespace EBML{
               case 32: {
                 char *ptr = C.ptr;
                 uint32_t ptrSize = C.dsize;
-                for (uint32_t i = 0; i < ptrSize; i += 4) {
+                for (uint32_t i = 0; i + 3 < ptrSize; i += 4) {
                   char tmpchar = ptr[i];
                   ptr[i] = ptr[i + 3];
                   ptr[i + 3] = tmpchar;

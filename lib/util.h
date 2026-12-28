@@ -78,7 +78,7 @@ namespace Util{
     bool append(const std::string &str);
     bool append(const ResizeablePointer &rhs);
     bool appendNull(size_t l);
-    bool allocate(uint32_t l);
+    bool allocate(size_t l);
     void shift(size_t byteCount);
     void swap(ResizeablePointer & rhs);
     uint32_t rsize();

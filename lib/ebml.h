@@ -102,6 +102,7 @@ namespace EBML{
     inline operator bool() const{return data;}
     uint32_t getID() const;
     uint64_t getPayloadLen() const;
+    bool hasUnknownSize() const;
     uint8_t getHeaderLen() const;
     const char *getPayload() const;
     uint64_t getOuterLen() const;
@@ -113,7 +114,7 @@ namespace EBML{
     int64_t getValDate() const;
     std::string getValString() const;
     std::string getValStringUntrimmed() const;
-    const Element findChild(uint32_t id) const;
+    const Element findChild(uint32_t id, uint8_t maxDepth = 16) const;
 
   protected:
     const char *data;

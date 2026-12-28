@@ -197,21 +197,28 @@ namespace Mist{
   }
   size_t InputEBML::getDataCallbackPos() const{return readPos + readBuffer.size();}
 
-  bool InputEBML::readElement(){
-    uint64_t needed = EBML::Element::needBytes(readBuffer + readBufferOffset, readBuffer.size() - readBufferOffset, readingMinimal);
-    if (!firstRead && readBuffer.size() >= needed + readBufferOffset){
+  /// How many bytes from the read position the element there needs in the buffer before it can be
+  /// parsed. Tracks and block groups are parsed with their children, so they need all of their bytes;
+  /// of other masters only the header is read, and readingMinimal is set.
+  uint64_t InputEBML::elementNeeds() {
+    const char *ptr = readBuffer + readBufferOffset;
+    const uint64_t available = readBuffer.size() - readBufferOffset;
+    readingMinimal = true;
+    const uint64_t needed = EBML::Element::needBytes(ptr, available, true);
+    if (available < needed) { return needed; }
+    const uint32_t id = EBML::Element(ptr, true).getID();
+    if (id != EBML::EID_TRACKENTRY && id != EBML::EID_BLOCKGROUP) { return needed; }
+    readingMinimal = false;
+    return EBML::Element::needBytes(ptr, available, false);
+  }
+
+  /// Moves to the next element, or to the one at the read position after a seek. Returns false when
+  /// that element is not completely buffered.
+  bool InputEBML::readElement() {
+    uint64_t needed = elementNeeds();
+    if (!firstRead && readBuffer.size() >= needed + readBufferOffset) {
       readBufferOffset += needed;
-      needed = EBML::Element::needBytes(readBuffer + readBufferOffset, readBuffer.size() - readBufferOffset, readingMinimal);
-      readingMinimal = true;
-      if (readBuffer.size() >= needed + readBufferOffset){
-        // Make sure TrackEntry types are read whole
-        if (readingMinimal &&
-            (EBML::Element(readBuffer + readBufferOffset).getID() == EBML::EID_TRACKENTRY ||
-             EBML::Element(readBuffer + readBufferOffset).getID() == EBML::EID_BLOCKGROUP)) {
-          readingMinimal = false;
-          needed = EBML::Element::needBytes(readBuffer + readBufferOffset, readBuffer.size() - readBufferOffset, readingMinimal);
-        }
-      }
+      needed = elementNeeds();
     }
 
     while (readBuffer.size() < needed + readBufferOffset && config->is_active){
@@ -249,18 +256,11 @@ namespace Mist{
         continue;
       }
 
-      needed = EBML::Element::needBytes(readBuffer + readBufferOffset, readBuffer.size() - readBufferOffset, readingMinimal);
-      if (readBuffer.size() >= needed + readBufferOffset){
-        // Make sure TrackEntry types are read whole
-        if (readingMinimal &&
-            (EBML::Element(readBuffer + readBufferOffset).getID() == EBML::EID_TRACKENTRY ||
-             EBML::Element(readBuffer + readBufferOffset).getID() == EBML::EID_BLOCKGROUP)) {
-          readingMinimal = false;
-          needed = EBML::Element::needBytes(readBuffer + readBufferOffset, readBuffer.size() - readBufferOffset, readingMinimal);
-        }
-      }
+      needed = elementNeeds();
     }
-    EBML::Element E(readBuffer + readBufferOffset);
+    // The input was stopped before the element was complete.
+    if (readBuffer.size() < needed + readBufferOffset) { return false; }
+    EBML::Element E(readBuffer + readBufferOffset, readingMinimal);
     if (E.getID() == EBML::EID_CLUSTER){
       if (!inFile.isSeekable()){
         lastClusterBPos = 0;
@@ -342,11 +342,7 @@ namespace Mist{
     const bool wholeFile = indexesWholeFile();
     if (wholeFile) { meta.startIndexKeyframes(); }
 
-    while (readElement()){
-      if (!config->is_active){
-        WARN_MSG("Aborting header generation due to shutdown: %s", Util::exitReason);
-        return false;
-      }
+    while (config->is_active && readElement()) {
       EBML::Element E(readBuffer + readBufferOffset, readingMinimal);
       if (E.getID() == EBML::EID_CLUSTER){
         // Live streams stop parsing the header as soon as the first Cluster is encountered
@@ -359,6 +355,10 @@ namespace Mist{
 
       parser.parseElement(E, lastClusterBPos, meta);
       parser.fillPacketData(meta);
+    }
+    if (!config->is_active) {
+      WARN_MSG("Aborting header generation due to shutdown: %s", Util::exitReason);
+      return false;
     }
     parser.finish();
     parser.fillPacketData(meta);
@@ -411,6 +411,7 @@ namespace Mist{
 
       // Nothing buffered, attempt to read a new block
       if (!readElement()) {
+        if (!config->is_active) { break; }
         // If that fails, set the parser to finished so we can read the last few frames
         parser.finish();
         // Attempt to read from the parser again
@@ -423,7 +424,7 @@ namespace Mist{
         return;
       }
       // Success - feed it into the parser
-      EBML::Element E(readBuffer + readBufferOffset);
+      EBML::Element E(readBuffer + readBufferOffset, readingMinimal);
       parser.parseElement(E, lastClusterBPos, meta);
     } while (config->is_active);
 

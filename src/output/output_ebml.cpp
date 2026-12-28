@@ -585,13 +585,21 @@ namespace Mist{
         continue;
       }
 
-      EBML::Element E(readBuffer);
+      EBML::Element E(readBuffer, readingMinimal);
       parser.parseElement(E, 0, meta);
       bufferParsedPackets();
       readBuffer.shift(needed);
 
       readingMinimal = true;
       needed = EBML::Element::needBytes(readBuffer, readBuffer.size(), readingMinimal);
+    }
+    // The read buffer holds at most 4 GiB; a larger element cannot be received whole.
+    if (needed > UINT32_MAX) {
+      Util::logExitReason(ER_FORMAT_SPECIFIC, "Matroska element of %" PRIu64 " bytes does not fit the read buffer", needed);
+      pushing = false;
+      readBuffer.truncate(0);
+      myConn.close();
+      return;
     }
     stats();
   }

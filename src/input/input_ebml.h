@@ -37,6 +37,7 @@ namespace Mist{
     bool preRun();
     bool readHeader();
     void postHeader();
+    uint64_t elementNeeds();
     bool readElement();
     void readTrack(const EBML::Element & E);
     void getNext(size_t idx = INVALID_TRACK_ID);

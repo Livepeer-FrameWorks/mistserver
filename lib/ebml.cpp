@@ -235,6 +235,12 @@ namespace EBML{
     return UniInt::readInt(data + sizeOffset);
   }
 
+  /// True for an element that does not declare where it ends. Its payload has no known bound, so
+  /// nothing may be read from it: its children are the elements that follow its header.
+  bool Element::hasUnknownSize() const {
+    return getPayloadLen() == 0xFFFFFFFFFFFFFFFFull;
+  }
+
   uint8_t Element::getHeaderLen() const{
     uint8_t sizeOffset = UniInt::readSize(data);
     return sizeOffset + UniInt::readSize(data + sizeOffset);
@@ -242,13 +248,10 @@ namespace EBML{
 
   const char *Element::getPayload() const{return data + getHeaderLen();}
 
+  /// Size of the element with its header, or of only the header for an element of unknown size.
   uint64_t Element::getOuterLen() const{
-    uint8_t sizeOffset = UniInt::readSize(data);
-    if (minimalMode && UniInt::readInt(data + sizeOffset) == 0xFFFFFFFFFFFFFFFFull){
-      return sizeOffset + UniInt::readSize(data + sizeOffset);
-    }else{
-      return UniInt::readInt(data + sizeOffset) + sizeOffset + UniInt::readSize(data + sizeOffset);
-    }
+    if (hasUnknownSize()) { return getHeaderLen(); }
+    return getPayloadLen() + getHeaderLen();
   }
 
   ElementType Element::getType() const{
@@ -360,9 +363,11 @@ namespace EBML{
     }
   }
 
-  const Element Element::findChild(uint32_t id) const{
+  /// Finds the first element with the given ID in this element, itself included. Looks at most
+  /// maxDepth levels deep: the nesting is chosen by whoever wrote the file.
+  const Element Element::findChild(uint32_t id, uint8_t maxDepth) const {
     if (getID() == id){return *this;}
-    if (getType() != ELEM_MASTER){return Element();}
+    if (getType() != ELEM_MASTER || hasUnknownSize() || !maxDepth) { return Element(); }
     if (minimalMode){
       ERROR_MSG("Attempted to find child element in header-only EBML buffer!");
       return Element();
@@ -376,7 +381,7 @@ namespace EBML{
         break;
       }
       Element e(payDat + offset);
-      Element f = e.findChild(id);
+      Element f = e.findChild(id, maxDepth - 1);
       if (f){return f;}
       offset += e.getOuterLen();
     }
@@ -397,7 +402,7 @@ namespace EBML{
       ret << " payload)" << std::endl;
       const char *payDat = getPayload();
       uint64_t offset = 0;
-      while (!minimalMode && offset < payLen){
+      while (!minimalMode && !hasUnknownSize() && indent < 64 && offset < payLen) {
         if (needBytes(payDat + offset, payLen - offset) > payLen - offset){
           WARN_MSG("Trying to read beyond boundaries of element! Aborted.");
           break;
@@ -522,6 +527,7 @@ namespace EBML{
   }
 
   std::string Element::getValString() const{
+    if (hasUnknownSize()) { return ""; }
     uint64_t strLen = getPayloadLen();
     const char *strPtr = getPayload();
     while (strLen && strPtr[strLen - 1] == 0){--strLen;}
@@ -529,6 +535,7 @@ namespace EBML{
   }
 
   std::string Element::getValStringUntrimmed() const{
+    if (hasUnknownSize()) { return ""; }
     uint64_t strLen = getPayloadLen();
     const char *strPtr = getPayload();
     return std::string(strPtr, strLen);
@@ -555,9 +562,9 @@ namespace EBML{
   }
 
   /// Offset of the first byte after the track number, timecode and flags, or 0 when the payload
-  /// is shorter than that header.
+  /// is shorter than that header or has no known end.
   static uint64_t blockHeaderLen(const char *pl, uint64_t payLen) {
-    if (!payLen) { return 0; }
+    if (!payLen || payLen == 0xFFFFFFFFFFFFFFFFull) { return 0; }
     const uint64_t len = UniInt::readSize(pl) + 3;
     return len <= payLen ? len : 0;
   }
