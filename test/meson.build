@@ -467,7 +467,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
       test('A Matroska PUT renamed by PUSH_REWRITE is admitted once and answered 200', pushrewritetest,
            args: [ffmpeg_program, curl_program, exec_tgts.get('MistController'),
                   exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistOutEBML'), exec_tgts.get('MistUtilNuke')],
-           suite: 'EBML', timeout: 60, is_parallel: test_isolation)
+           depends: exec_tgts.get('MistInBuffer'), suite: 'EBML', timeout: 60, is_parallel: test_isolation)
     endif
     if curl_program.found() and exec_tgts.has_key('MistOutWebRTC')
       webrtcwhipsetuptest = find_program('webrtc_whip_setup_integration.sh')
@@ -475,7 +475,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
            args: [ffmpeg_program, curl_program, exec_tgts.get('MistController'),
                   exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistOutWebRTC'),
                   exec_tgts.get('MistUtilNuke'), timeout_program],
-           suite: 'WebRTC', timeout: 90, is_parallel: test_isolation)
+           depends: exec_tgts.get('MistInBuffer'), suite: 'WebRTC', timeout: 90, is_parallel: test_isolation)
     endif
     livepeerstub = executable('livepeerbroadcasterstub', 'livepeer_broadcaster_stub.cpp')
     livepeervodtest = find_program('livepeer_vod_integration.sh')
@@ -1195,7 +1195,8 @@ if host_machine.system() != 'windows'
   if exec_tgts.has_key('MistInDTSC')
     test('A DTSC source that sends no DTSC packet ends the input at once', find_program('python3'),
          args: [files('dtsc_input_invalid_header_integration.py'), meson.project_build_root()],
-         depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInDTSC'), exec_tgts.get('MistOutHTTP'),
+         depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInDTSC'), exec_tgts.get('MistInBuffer'),
+                   exec_tgts.get('MistOutHTTP'),
                    exec_tgts.get('MistUtilNuke')],
          suite: 'DTSC', timeout: 120, is_parallel: test_isolation)
   endif
@@ -1284,7 +1285,8 @@ if host_machine.system() != 'windows'
        suite: 'Controller', timeout: 300, is_parallel: test_isolation)
   test('A dying source command shows its exit status and gets no Mist library directories', find_program('python3'),
        args: [files('configured_source_exit_integration.py'), meson.project_build_root()],
-       depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInBuffer')],
+       depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInBuffer'),
+                 exec_tgts.get('MistOutHTTP')],
        suite: 'Controller', timeout: 120, is_parallel: test_isolation)
   test('A controller that waits for an input to start still stops', find_program('python3'),
        args: [files('input_start_stop_integration.py'), exec_tgts.get('MistController'), exec_tgts.get('MistInBalancer')],
@@ -1326,7 +1328,7 @@ stalelockfixture = executable('stale_lock_fixture', 'stale_lock_fixture.cpp', he
 alwaysonstalelocktest = find_program('always_on_stale_lock_integration.sh')
 test('An always-on input whose dead predecessor left its pull lock taken is started again', alwaysonstalelocktest,
      args: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistUtilNuke'), stalelockfixture],
-     suite: 'Controller', timeout: 90, is_parallel: test_isolation)
+     depends: exec_tgts.get('MistInBuffer'), suite: 'Controller', timeout: 90, is_parallel: test_isolation)
 
 if get_option('WITH_AV')
   avcodecregistrytest = executable('avcodecregistrytest', 'av_codec_registry.cpp', header_tgts, dependencies: av_libs)
@@ -2104,7 +2106,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
   foreach kind : ['mp4', 'hls']
     test('Canonical EAC-3 survives actual ' + kind + ' passthrough', find_program('python3'),
          args: [files('eac3_passthrough_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, kind],
-         depends: media_test_deps + upload_metadata_probes, suite: 'Processing', timeout: 100, is_parallel: test_isolation)
+         depends: media_test_deps + upload_metadata_probes + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: test_isolation)
   endforeach
 endif
 
@@ -2482,7 +2484,7 @@ if ffmpeg_program.found()
   test('No input connects to an address that source_denied_cidrs lists', find_program('python3'),
        args: [files('input_source_denied_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + source_denied_deps, suite: 'Processing', timeout: 240, is_parallel: test_isolation)
-  port_sharing_deps = [exec_tgts['MistController'], exec_tgts['MistInTS']]
+  port_sharing_deps = [exec_tgts['MistController'], exec_tgts['MistInBuffer'], exec_tgts['MistInTS']]
   foreach name : ['MistInTSSRT', 'MistInTSRIST']
     if exec_tgts.has_key(name)
       port_sharing_deps += exec_tgts[name]
@@ -2949,7 +2951,7 @@ playback_format_cases = {
   'outputs-map': ['MistOutJPG', 'MistOutWSRaw', 'MistOutHTTPTS', 'MistOutRTMP', 'MistOutWebRTC'],
   'flac-vod': ['MistOutFLAC', 'MistInFLAC'],
   'cmaf-vod-av-offset': ['MistOutCMAF', 'MistInEBML'],
-  'ogg-input': ['MistInOGG', 'MistOutEBML'],
+  'ogg-input': ['MistInOGG', 'MistInAV', 'MistOutEBML'],
   'flac-init-forms': ['MistInFLV', 'MistInFLAC', 'MistOutFLAC', 'MistOutRTMP'],
 }
 if host_machine.system() != 'windows' and ffmpeg_program.found() and ffprobe_program.found()

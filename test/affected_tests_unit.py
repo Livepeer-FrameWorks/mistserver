@@ -30,7 +30,7 @@ subdir('test')
     'src/one.h': '#include "main.h"\n',
     'src/shared.c': 'int shared(void){return 0;}\n',
     'src/two.c': '#include "main.h"\nint main(void){return main_value() - 1;}\n',
-    'src/alone.c': '#include "alone.h"\nint main(void){return ALONE;}\n',
+    'src/alone.c': '#include "alone.h"\nconst char *starts = "MistOther";\nint main(void){return ALONE;}\n',
     'src/alone.h': '#define ALONE 0\n',
     'src/other.c': 'int main(void){return 0;}\n',
     'src/unused.c': 'int unused(void){return 0;}\n',
@@ -70,6 +70,8 @@ EVERY = {'runs one', 'two by argument', 'alone by depends', 'alone by environmen
 READERS = {'reads the source tree', 'gets the source root'}
 # Tests whose script puts the name of a program in the build root together, so it can be any.
 FIND_ANY = {'finds any through the build root', 'finds any beside the program it gets'}
+# Tests of the program whose source names the other program, which it starts from its own folder.
+STARTS_OTHER = {'alone by depends', 'alone by environment'}
 
 
 class AffectedTests(unittest.TestCase):
@@ -144,8 +146,12 @@ class AffectedTests(unittest.TestCase):
 
     def test_a_program_found_through_the_build_root_counts_and_is_named(self):
         self.touch('src/other.c')
-        self.assertEqual(self.selected(), READERS | FIND_ANY | {'alone by environment', 'finds other through the build root'})
+        self.assertEqual(self.selected(), READERS | FIND_ANY | STARTS_OTHER | {'finds other through the build root'})
         self.assertRegex(self.report, r'finds other through the build root.*MistOther')
+
+    def test_a_program_that_another_program_starts_counts(self):
+        self.touch('src/other.c')
+        self.assertLessEqual(STARTS_OTHER, self.selected())
 
     def test_a_helper_module_selects_the_scripts_that_import_it(self):
         self.touch('test/deeper.py')
@@ -173,7 +179,7 @@ class AffectedTests(unittest.TestCase):
         self.command(self.root, 'git', 'commit', '-qam', 'change')
         self.touch('test/capture.sh')
         self.command(self.root, 'git', 'add', 'test/capture.sh')
-        self.assertEqual(self.selected(), READERS | FIND_ANY | {'alone by environment', 'finds other through the build root', 'shell'})
+        self.assertEqual(self.selected(), READERS | FIND_ANY | STARTS_OTHER | {'finds other through the build root', 'shell'})
         self.write('new.txt', 'untracked\n')
         self.assertEqual(self.selected(), EVERY)
         self.assertIn('new.txt', self.report)

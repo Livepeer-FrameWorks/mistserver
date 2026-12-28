@@ -15,8 +15,10 @@ committed, staged, unstaged and untracked files. What it affects comes from the 
   its scripts name count as used too, and are printed when the test does not declare them. A name
   that a script puts together counts for every program it can lead to.
 - A test that can read the source tree itself runs for every change.
-- A build file, the wrapper that starts every test, a deleted file, and a file that nothing above accounts for affect every test. Each
-  is printed.
+- A program that another program names in a string of its sources, and so starts from the folder that
+  both are in, counts for every test that uses the other.
+- A build file, the wrapper that starts every test, a deleted file, and a file that nothing above
+  accounts for affect every test. Each is printed.
 
 A controller asks every connector and process in the build root for its capabilities. That alone
 does not make a test depend on a program: the test must name it or declare it.
@@ -108,6 +110,22 @@ class Build:
                     queue.append(user)
         return found
 
+    def started_by(self, programs):
+        """The programs that each program starts from its own folder: those that its sources name in a string."""
+        starts = collections.defaultdict(set)
+        by_name = collections.defaultdict(set)
+        for program in programs:
+            by_name[program.name].add(program)
+        for path in list(self.users):
+            if path.suffix not in ('.c', '.cpp', '.h', '.hpp') or self.source not in path.parents or not path.is_file():
+                continue
+            named = by_name.keys() & set(re.findall(r'"(\w+)"', path.read_text(errors='replace')))
+            if named:
+                for user in self.built_from(path) & programs:
+                    starts[user].update(other for name in named for other in by_name[name]
+                                        if other != user and other.parent == user.parent)
+        return starts
+
 
 class Scripts:
     """Which files of the source tree a script leads to: the ones it names and the modules it imports."""
@@ -155,7 +173,7 @@ OWN_SOURCE_ROOT = re.compile(r'__file__.*parents\[1\]|__file__.*\.parent\.parent
 
 
 class Test:
-    def __init__(self, row, build, scripts, programs):
+    def __init__(self, row, build, scripts, programs, starts):
         self.name = row['name']
         self.project = row['suite'][0].split(':', 1)[0]
         self.programs = set().union(*(build.targets.get(target, set()) for target in row['depends']))
@@ -189,6 +207,11 @@ class Test:
                 for start in re.findall(r'\b(Mist(?:In|Out|Proc|Util)?)(?:[\'"] *(?:\+|%)|\{|\$|%s)', text):
                     named.update(name for name in in_root if name.startswith(start))
             self.undeclared = {in_root[name] for name in named & in_root.keys()} - self.programs
+        self.started, queue = set(), list(self.programs | self.undeclared)
+        while queue:
+            new = starts.get(queue.pop(), set()) - self.started
+            self.started |= new
+            queue.extend(new)
 
 
 class Selection:
@@ -196,7 +219,8 @@ class Selection:
         self.build = build
         scripts = Scripts(build.source)
         programs = set().union(*build.targets.values()) if build.targets else set()
-        self.tests = [Test(row, build, scripts, programs) for row in build.tests]
+        starts = build.started_by(programs)
+        self.tests = [Test(row, build, scripts, programs, starts) for row in build.tests]
         # Introspection leaves out the wrapper of the test setups, which starts every test.
         setups = re.findall(r'add_test_setup\((.*?)\)\n', '\n'.join(
             path.read_text(errors='replace') for path in build.build_files if path.name == 'meson.build'), re.S)
@@ -218,7 +242,7 @@ class Selection:
                 everything[name] = 'starts every test'
                 continue
             built = self.build.built_from(path)
-            using = {test for test in self.tests if path in test.files or built & (test.programs | test.undeclared)}
+            using = {test for test in self.tests if path in test.files or built & (test.programs | test.undeclared | test.started)}
             if not using and not built:
                 everything[name] = 'is not known to the build or to any test'
                 continue
