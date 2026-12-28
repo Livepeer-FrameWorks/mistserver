@@ -2736,6 +2736,8 @@ if get_option('WITH_AV')
   test('Actual AV audio FIFO failure reports its own error', avaudiowriteerrortest, suite: 'AV')
 endif
 
+test('A change selects the tests that use what is built from it', find_program('python3'),
+     args: [files('affected_tests_unit.py'), files('../scripts/affected-tests.py')], suite: 'Build', timeout: 180)
 test('Changed-line formatting preserves untouched boundaries and UTF8', find_program('python3'),
      args: [files('changed_line_format_unit.py'), files('../scripts/format-changed-lines.py')], suite: 'Build')
 

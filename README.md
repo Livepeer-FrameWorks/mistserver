@@ -55,6 +55,25 @@ You can (optionally) install system-wide (usually requires you to be root user o
 ninja install
 ```
 
+Running the tests
+=================
+
+`scripts/affected-tests.py` builds, and then runs the tests that a change can affect: everything that differs
+from the merge base with `origin/master`, committed or not. It takes the relations from the build itself.
+
+```
+scripts/affected-tests.py -C build                  # build and run them
+scripts/affected-tests.py -C build --list           # only print their names
+scripts/affected-tests.py -C build --base HEAD~3    # compare with another commit
+```
+
+A change to a build file, a deleted file, or a file that the build does not know selects every test, and the
+output names the file. So do most changes in `lib/`, because every binary links it. The full suite is:
+
+```
+MIST_RUN_MEDIA_TESTS=1 meson test -C build --print-errorlogs
+```
+
 Package file list
 =================
 

@@ -17,6 +17,7 @@ if sys.platform.startswith('linux'):
     modes.add('whep')
 required = {'Controller capacity lifecycle ' + mode for mode in modes}
 required.update({
+    'A change selects the tests that use what is built from it',
     'Upload containers preserve video codecs, surround audio and subtitle durations',
     'Matroska VOD retains embedded planar raw tracks',
     'Actual ProcAV resampler keeps changing EAC3 block sizes current before EOF',
