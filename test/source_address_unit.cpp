@@ -370,6 +370,34 @@ int main() {
     check(udp.bind(0, "::ffff:127.0.0.1"), "a UDP socket binds to an IPv4-mapped IPv6 literal" + host);
     udp.close();
   }
+  // A TCP connection reaches a literal the same way, and a rule on an IPv4 address also refuses that
+  // address written as IPv6.
+  {
+    Socket::setAddrInfoResolver(resolveWithoutIPv6);
+    Socket::Server server(0, "127.0.0.1", true);
+    std::string bound;
+    uint32_t port = 0;
+    Socket::getSocketName(server.getSocket(), bound, port);
+    const std::string literal = "::ffff:127.0.0.1";
+    const HTTP::URL url("http://[" + literal + "]:" + std::to_string(port) + "/live.ts");
+    const auto rule = [&url](const sockaddr *addr) { return HTTP::sourceMayConnect(url, addr); };
+    for (const char *denied : {"127.0.0.0/8", "127.0.0.1", "::ffff:127.0.0.1"}) {
+      HTTP::restrictToSource(url.getUrl(), false, "", denied);
+      Socket::Connection refused;
+      refused.open(literal, port, false, false, "", false, "", rule);
+      check(!refused && refused.getError() == "address not allowed for this source",
+            "an IPv4-mapped literal is refused by the rule on " + std::string(denied) + ", not with: " + refused.getError());
+    }
+    check(!server.accept(true), "and nothing arrives");
+    HTTP::restrictToSource(url.getUrl(), false);
+    Socket::Connection reached;
+    reached.open(literal, port, false, false, "", false, "", rule);
+    check(reached, "a TCP connection reaches an IPv4-mapped IPv6 literal on a host without IPv6: " + reached.getError());
+    reached.setHost("2606:4700::1111");
+    check(reached.isAddress("2606:4700::1111"), "a connection takes an IPv6 literal as its host on a host without IPv6");
+    reached.close();
+    server.close();
+  }
   // A name still only resolves to the families this host has.
   Socket::setAddrInfoResolver(resolveWithoutIPv6);
   bool namedIPv6 = false;

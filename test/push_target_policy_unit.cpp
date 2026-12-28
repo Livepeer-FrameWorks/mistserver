@@ -38,6 +38,17 @@ static JSON::Value rules(bool publicTargets) {
   return r;
 }
 
+/// The resolver of a host with no IPv6 address, such as a container on a default Docker bridge:
+/// AI_ADDRCONFIG leaves out every IPv6 result, IPv6 literals included.
+static int resolveWithoutIPv6(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
+  if (!hints || !(hints->ai_flags & AI_ADDRCONFIG)) { return ::getaddrinfo(node, service, hints, res); }
+  if (hints->ai_family == AF_INET6) { return EAI_NONAME; }
+  struct addrinfo v4 = *hints;
+  v4.ai_flags &= ~AI_ADDRCONFIG;
+  if (v4.ai_family == AF_UNSPEC) { v4.ai_family = AF_INET; }
+  return ::getaddrinfo(node, service, &v4, res);
+}
+
 /// A name whose DNS points at this host, as a push target's owner can make it do at any moment.
 static int resolveToLoopback(const char *, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
   return ::getaddrinfo("127.0.0.1", service, hints, res);
@@ -158,6 +169,15 @@ int main() {
   Socket::UDPConnection udp;
   udp.SetDestination("target.example.com", port, HTTP::pushMayConnect);
   check(!udp.connectDestination(), "a UDP push to a name that resolves to this host gets no destination");
+  // Written as IPv6, on a host without IPv6 as well, this host's address is refused by the rule.
+  for (Socket::AddrInfoResolver resolver : {(Socket::AddrInfoResolver)resolveWithoutIPv6, (Socket::AddrInfoResolver)0}) {
+    Socket::setAddrInfoResolver(resolver);
+    c.open("::ffff:127.0.0.1", port, false, false, "", false, "", HTTP::pushMayConnect);
+    check(!c && c.getError() == "address not allowed for this source",
+          "an IPv4-mapped literal of this host is refused by the rule, not with: " + c.getError());
+    check(!server.accept(true), "and nothing arrives");
+  }
+  Socket::setAddrInfoResolver(resolveToLoopback);
   HTTP::restrictPushTargets(rules(false));
   c.open("target.example.com", port, false, false, "", false, "", HTTP::pushMayConnect);
   check(c, "without the setting the same push connects, so the refusal is the setting's");

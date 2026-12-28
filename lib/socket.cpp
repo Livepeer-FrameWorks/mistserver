@@ -115,6 +115,15 @@ int Socket::getAddrInfo(const char *node, const char *service, const struct addr
   return ret;
 }
 
+/// The getaddrinfo() flag that reads host: an IPv6 literal as it is, anything else only into the
+/// address families this host has (AI_ADDRCONFIG). AI_ADDRCONFIG would drop an IPv6 literal on a
+/// host without an IPv6 address, which makes the result depend on the host instead of on the
+/// address. An IPv4 literal keeps it, so it is not mapped into IPv6 on such a host.
+static int addressFlags(const std::string & host) {
+  char literal[16];
+  return inet_pton(AF_INET6, host.c_str(), literal) == 1 ? AI_NUMERICHOST : AI_ADDRCONFIG;
+}
+
 /// Internally used call to make an file descriptor blocking or not.
 static void setFDBlocking(int FD, bool blocking) {
   int flags = fcntl(FD, F_GETFL, 0);
@@ -647,15 +656,6 @@ std::string Socket::getBinForms(std::string addr){
   return ret;
 }
 
-/// The getaddrinfo() flag that reads host: an IPv6 literal as it is, anything else only into the
-/// address families this host has (AI_ADDRCONFIG). AI_ADDRCONFIG would drop an IPv6 literal on a
-/// host without an IPv6 address, which makes the result depend on the host instead of on the
-/// address. An IPv4 literal keeps it, so it is not mapped into IPv6 on such a host.
-static int addressFlags(const std::string & host) {
-  char literal[16];
-  return inet_pton(AF_INET6, host.c_str(), literal) == 1 ? AI_NUMERICHOST : AI_ADDRCONFIG;
-}
-
 std::deque<Socket::Address> Socket::getAddrs(std::string addr, uint16_t port, int family, bool v4MappedResults) {
   std::deque<Socket::Address> ret;
   struct addrinfo *result, *rp, hints;
@@ -745,7 +745,7 @@ std::string Socket::resolveHostToBestExternalAddrGuess(const std::string &host, 
   memset(&hints, 0, sizeof(struct addrinfo));
   hints.ai_family = family;
   hints.ai_socktype = 0;
-  hints.ai_flags = AI_ADDRCONFIG;
+  hints.ai_flags = addressFlags(host);
   int s = Socket::getAddrInfo(host.c_str(), 0, &hints, &result);
   if (s != 0){
     FAIL_MSG("Could not resolve %s! Error: %s", host.c_str(), gai_strmagic(s));
@@ -1579,7 +1579,7 @@ void Socket::Connection::open(std::string host, int port, bool nonblock, bool wi
   memset(&hints, 0, sizeof(struct addrinfo));
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
-  hints.ai_flags = AI_ADDRCONFIG;
+  hints.ai_flags = addressFlags(host);
   int s = Socket::getAddrInfo(host.c_str(), ss.str().c_str(), &hints, &result);
   if (s != 0){
     lastErr = gai_strmagic(s);
@@ -2181,7 +2181,7 @@ void Socket::Connection::setHost(std::string host){
   memset(&hints, 0, sizeof(struct addrinfo));
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
-  hints.ai_flags = AI_ADDRCONFIG | AI_V4MAPPED;
+  hints.ai_flags = addressFlags(host) | AI_V4MAPPED;
   hints.ai_protocol = 0;
   hints.ai_canonname = NULL;
   hints.ai_addr = NULL;
