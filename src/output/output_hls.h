@@ -20,6 +20,8 @@ namespace Mist{
 
   protected:
     void endSegment();
+    std::set<size_t> uncarriedVideo();
+    bool cmafCarries(const std::set<size_t> & tracks);
     std::string h264init(const std::string &initData);
     std::string h265init(const std::string &initData);
     std::string liveIndex();

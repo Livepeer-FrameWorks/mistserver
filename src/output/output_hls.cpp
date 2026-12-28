@@ -1,6 +1,8 @@
 #include "output_hls.h"
+
 #include "output_track_readiness.h"
 
+#include <mist/encode.h>
 #include <mist/langcodes.h>
 #include <mist/stream.h>
 #include <mist/triggers.h>
@@ -25,12 +27,69 @@ namespace Mist{
     return fragments.getValidCount() && outputAgeMs() > maxWait;
   }
 
+  /// Whether an output with these capabilities carries a codec to a client with this user agent:
+  /// the codec is in its codec lists and its "exceptions" allow the user agent.
+  static bool carriesCodec(const JSON::Value & outputCapa, const std::string & codec, const std::string & agent) {
+    bool listed = false;
+    jsonForEachConst (outputCapa["codecs"], set) {
+      jsonForEachConst (*set, group) {
+        jsonForEachConst (*group, entry) {
+          const std::string & name = entry->asStringRef();
+          if (name == codec || name == "+" + codec) { listed = true; }
+        }
+      }
+    }
+    if (!listed) { return false; }
+    const std::string key = "codec:" + codec;
+    return !outputCapa["exceptions"].isMember(key) || Util::checkException(outputCapa["exceptions"][key], agent);
+  }
+
+  /// The video tracks of the stream that this output does not carry to this client. TS carries
+  /// no AV1, VP8 or VP9, and HLS carries HEVC in fMP4 only, so a client that names itself does
+  /// not get HEVC in TS either (capa "exceptions").
+  std::set<size_t> OutHLS::uncarriedVideo() {
+    std::set<size_t> uncarried;
+    for (const size_t track : M.getValidTracks()) {
+      if (M.getType(track) == "video" && !carriesCodec(capa, M.getCodec(track), UA)) { uncarried.insert(track); }
+    }
+    return uncarried;
+  }
+
+  /// Whether a configured CMAF output, which serves HLS in fMP4 next to this one, carries all of
+  /// these tracks to this client.
+  bool OutHLS::cmafCarries(const std::set<size_t> & tracks) {
+    bool configured = false;
+    {
+      Util::DTSCShmReader rProto(SHM_PROTO);
+      DTSC::Scan protocols = rProto.getScan();
+      for (unsigned int i = 0; i < protocols.getSize(); ++i) {
+        const std::string connector = protocols.getIndice(i).getMember("connector").asString();
+        if (connector == "CMAF" || connector == "CMAF.exe") { configured = true; }
+      }
+    }
+    if (!configured) { return false; }
+    Util::DTSCShmReader rCapa(SHM_CAPA);
+    const JSON::Value cmafCapa = rCapa.getMember("connectors").getMember("CMAF").asJSON();
+    for (const size_t track : tracks) {
+      if (!carriesCodec(cmafCapa, M.getCodec(track), UA)) { return false; }
+    }
+    return true;
+  }
+
   ///\brief Builds an index file for HTTP Live streaming.
   ///\return The index file for HTTP Live Streaming.
   std::string OutHLS::liveIndex(){
     std::stringstream result;
     selectDefaultTracks();
     result << "#EXTM3U\r\n";
+    // A video track this playlist leaves out is named, so that it is not missing without a trace.
+    for (const size_t track : uncarriedVideo()) {
+      result << "## NOTE: Track " << track << " (" << M.getCodec(track)
+             << ") is available, but not in this playlist: this output cannot carry it to this client\r\n";
+      WARN_MSG("HLS playlist without video track %zu (%s): this output cannot carry it to this client, and no CMAF "
+               "output is configured that carries it",
+               track, M.getCodec(track).c_str());
+    }
     size_t audioId = INVALID_TRACK_ID;
     size_t vidTracks = 0;
     bool hasSubs = false;
@@ -549,6 +608,16 @@ namespace Mist{
       }
       std::string manifest;
       if (request.find("/") == std::string::npos){
+        // A client that this output cannot give a video track (HEVC and AV1, which HLS carries in
+        // fMP4 only) gets the playlist of the CMAF output, which carries it, instead of one without it.
+        const std::set<size_t> uncarried = uncarriedVideo();
+        if (uncarried.size() && cmafCarries(uncarried)) {
+          const std::string name = req.url.substr(5, req.url.find('/', 5) - 5);
+          H.SetHeader("Location", "../../cmaf/" + Encodings::URL::encode(name) + "/index.m3u8" + req.allVars());
+          H.SetHeader("Cache-Control", "no-store");
+          H.SendResponse("307", "Temporary Redirect", myConn);
+          return;
+        }
         manifest = liveIndex();
         if (manifest == ""){
           onFail("No HLS compatible tracks found");
