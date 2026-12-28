@@ -741,6 +741,7 @@ namespace Mist{
     uint64_t startTime;
     uint64_t targetTime;
     uint32_t part;
+    bool finalVodSegment = false;
 
     // set targetTime
     if (sscanf(mediaObject.c_str(), "chunk_%" PRIu64 ".%" PRIu32 ".*", &startTime, &part) == 2){
@@ -839,6 +840,11 @@ namespace Mist{
           targetTime = startTime + fragmentDuration;
         } else if (fragmentIndex + 1 < fragments.getEndValid()) {
           targetTime = M.getTimeForFragmentIndex(mTrack, fragmentIndex + 1);
+        } else if (!M.getLive()) {
+          // The final fragment of a VOD stream has no next one to end at: it ends past the last
+          // packet of the timing track, and below past the last packet of every track it carries.
+          finalVodSegment = true;
+          targetTime = M.getMediaEnd(mTrack);
         } else {
           sendCmafError("404", "Segment does not exist");
           return;
@@ -850,6 +856,9 @@ namespace Mist{
       if (M.getVod() && !dur) {
         startTime = startTime - M.getFirstms(mTrack) + M.getFirstms(idx);
         targetTime = targetTime - M.getFirstms(mTrack) + M.getFirstms(idx);
+      }
+      if (finalVodSegment) {
+        for (const auto & track : userSelect) { targetTime = std::max(targetTime, M.getMediaEnd(track.first)); }
       }
       DEBUG_MSG(5,
                 "full segment requested: %s track=%zu mTrack=%" PRIu64 " msn=%" PRIu64 " dur=%" PRIu64 " st=%" PRIu64
@@ -1099,8 +1108,10 @@ namespace Mist{
       if (M.getVod()) { starttime = starttime - M.getFirstms(timingTrack) + M.getFirstms(idx); }
       if (!duration){
         if (M.getVod()) {
-          if (M.getLastms(idx) <= starttime) { continue; }
-          duration = M.getLastms(idx) - starttime;
+          // The final fragment ends past the last packet of the track.
+          const uint64_t end = M.getLive() ? M.getLastms(idx) : M.getMediaEnd(idx);
+          if (end <= starttime) { continue; }
+          duration = end - starttime;
         } else if (includeForming) {
           // Still-forming fragment (LL-DASH only): its real duration isn't known yet, so use the
           // largest fragment as a nominal <S d> and let the next publishTime refresh reconcile it.
@@ -1438,6 +1449,17 @@ namespace Mist{
     r << "<MPD ";
     size_t mainTrack = getMainSelectedTrack();
     size_t mainDuration = M.getDuration(mainTrack);
+    if (M.getVod() && !M.getLive()) {
+      // A static presentation lasts until the end of its longest track, past its last packet.
+      const uint64_t base = CMAF::vodTimeBase(M, mainTrack);
+      mainDuration = 0;
+      for (const size_t track : vTracks) {
+        mainDuration = std::max<uint64_t>(mainDuration, M.getMediaEnd(track) - base);
+      }
+      for (const size_t track : aTracks) {
+        mainDuration = std::max<uint64_t>(mainDuration, M.getMediaEnd(track) - base);
+      }
+    }
     uint64_t dashWindowStart = 0;
     uint64_t dashWindowEnd = 0;
     uint64_t dashLatencyTargetMs = 0; ///< live low-latency target, drives ServiceDescription (0 = none)

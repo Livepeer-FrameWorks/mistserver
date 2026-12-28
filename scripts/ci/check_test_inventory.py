@@ -194,7 +194,7 @@ required.update({
     'Live frames that are not stored count as lost',
     'A blocking send ends on a stop or a destination that accepts nothing for its stall limit',
     'A tag-filtered trigger fires when the stream tags cannot be read',
-    'A VOD stream over HLS in TS and in fMP4 plays every frame of every track to its end',
+    'A VOD stream over HLS and DASH, in TS and in fMP4, plays every frame of every track to its end',
 })
 if sys.platform.startswith('linux'):
     required.add('The session of an input without a peer address looks up no host name')

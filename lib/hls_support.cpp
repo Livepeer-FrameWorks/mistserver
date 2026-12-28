@@ -282,8 +282,8 @@ namespace HLS {
     void writeSegment(std::stringstream & result, const DTSC::Meta & M,
                       const std::string & mediaFormat, const std::string & urlPrefix,
                       const std::string & sessionId, size_t timingTrack, uint64_t fragment,
-                      uint64_t startTime, uint64_t duration, uint64_t systemBoot) {
-      result << "#EXTINF:" << std::fixed << std::setprecision(3) << duration / 1000.0
+                      uint64_t startTime, uint64_t duration, uint64_t listed, uint64_t systemBoot) {
+      result << "#EXTINF:" << std::fixed << std::setprecision(3) << listed / 1000.0
              << ",\r\n";
 
       // NOTE: HLS spec says it isn't mandatory to add date time tag for every fragment.
@@ -760,6 +760,10 @@ namespace HLS {
       if (!isLive) { startTime -= M.getFirstms(timingTrack); }
 
       uint64_t duration = fragments.getDuration(fragment);
+      // The segment's EXTINF. RFC 8216bis section 3 gives a segment of several media types the
+      // duration of one, preferring video over audio. Only the final VOD segment's differs from
+      // the span its request covers, which reaches past the last packet of every track it carries.
+      uint64_t listed = 0;
       if (!duration && isLive) {
         duration = liveEdge > startTime ? liveEdge - startTime : 0;
       }
@@ -774,12 +778,17 @@ namespace HLS {
           for (const auto & selected : userSelect) { carried.insert(selected.first); }
         }
         const uint64_t mediaStart = startTime + M.getFirstms(requestTrack);
+        size_t listedTrack = requestTrack;
         for (const size_t track : carried) {
           if (!M.getValidTracks().count(track)) { continue; }
           const uint64_t trackEnd = M.getMediaEnd(track);
           if (trackEnd > mediaStart) { duration = std::max(duration, trackEnd - mediaStart); }
+          if (M.getType(track) == "video" && M.getType(listedTrack) != "video") { listedTrack = track; }
         }
+        const uint64_t listedEnd = M.getMediaEnd(listedTrack);
+        if (listedEnd > mediaStart) { listed = listedEnd - mediaStart; }
       }
+      if (!listed) { listed = duration; }
       lastFragmentStart = startTime;
       lastPartCount =
           writeParts(result, M, lowLatencyDisabled, muxed, ext, urlPrefix, sessionId,
@@ -795,7 +804,7 @@ namespace HLS {
         continue;
       }
       writeSegment(result, M, ext, urlPrefix, sessionId, timingTrack, fragment, startTime,
-                   duration, systemBoot);
+                   duration, listed, systemBoot);
     }
 
     writeMediaFooter(result, M, userSelect, lowLatencyDisabled, muxed, ext, urlPrefix,
