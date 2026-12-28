@@ -2945,6 +2945,7 @@ playback_format_cases = {
   'wav-track-selection': ['MistOutWAV', 'MistInEBML'],
   'dash-vod-late-audio': ['MistOutCMAF', 'MistInEBML'],
   'ogg-vod': ['MistOutOGG', 'MistInEBML'],
+  'ebml-vod-size': ['MistOutEBML', 'MistInEBML'],
   'content-types': ['MistOutEBML', 'MistOutCMAF', 'MistOutSDP', 'MistOutH264', 'MistInMP4'],
   'well-known': [],
   'no-flash-player': ['MistOutFLV', 'MistOutHDS', 'MistOutRTMP', 'MistInMP4'],

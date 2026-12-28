@@ -174,7 +174,9 @@ namespace Mist{
 
   /// Calculates the size of a Cluster (contents only) and returns it.
   /// Bases the calculation on the currently selected tracks and the given start/end time for the cluster.
-  size_t OutEBML::clusterSize(uint64_t start, uint64_t end) {
+  /// The track of the packet being sent counts as well: loading a track's last packet deselects the
+  /// track before that packet is sent.
+  size_t OutEBML::clusterSize(uint64_t start, uint64_t end, size_t sendingTrack) {
     size_t sendLen = EBML::sizeElemUInt(EBML::EID_TIMECODE, start - subtractTime);
     // In the simple case of start==end, each packet gets its own cluster
     if (start == end || !end) {
@@ -183,19 +185,22 @@ namespace Mist{
       return sendLen;
     }
     // In the rest of the cases, we need to loop over all tracks and calculate what we will send
-    for (auto & it : userSelect) {
-      DTSC::Keys keys(M.getKeys(it.first));
+    std::set<size_t> tracks;
+    for (const auto & it : userSelect) { tracks.insert(it.first); }
+    if (sendingTrack != INVALID_TRACK_ID) { tracks.insert(sendingTrack); }
+    for (const size_t track : tracks) {
+      DTSC::Keys keys(M.getKeys(track));
 
       uint32_t firstPart = keys.getFirstPart(keys.getFirstValid());
       uint64_t curMS = keys.getTime(keys.getFirstValid());
 
-      if (M.hasEmbeddedFrames(it.first)) {
+      if (M.hasEmbeddedFrames(track)) {
         for (size_t i = keys.getFirstValid(); i < keys.getEndValid(); ++i) {
           curMS = keys.getTime(i);
           if (curMS >= end) { break; }
           if (curMS >= start) {
-            sendLen += M.getCodec(it.first) == "subtitle" ? EBML::sizeSubtitleBlock(it.first + 1, keys.getSize(i))
-                                                          : EBML::sizeSimpleBlock(it.first + 1, keys.getSize(i));
+            sendLen += M.getCodec(track) == "subtitle" ? EBML::sizeSubtitleBlock(track + 1, keys.getSize(i))
+                                                       : EBML::sizeSimpleBlock(track + 1, keys.getSize(i));
           }
         }
       } else {
@@ -204,12 +209,12 @@ namespace Mist{
           firstPart = keys.getFirstPart(i);
           curMS = keys.getTime(i);
         }
-        DTSC::Parts parts(M, it.first);
+        DTSC::Parts parts(M, track);
         for (size_t i = firstPart; i < parts.getEndValid(); ++i) {
           if (curMS >= end) { break; }
           if (curMS >= start) {
-            sendLen += M.getCodec(it.first) == "subtitle" ? EBML::sizeSubtitleBlock(it.first + 1, parts.getSize(i))
-                                                          : EBML::sizeSimpleBlock(it.first + 1, parts.getSize(i));
+            sendLen += M.getCodec(track) == "subtitle" ? EBML::sizeSubtitleBlock(track + 1, parts.getSize(i))
+                                                       : EBML::sizeSimpleBlock(track + 1, parts.getSize(i));
           }
           curMS += parts.getDuration(i);
         }
@@ -462,7 +467,7 @@ namespace Mist{
         }
         EXTREME_MSG("Cluster: %" PRIu64 " - %" PRIu64 " (%" PRIu32 "/%zu) = %zu",
                     currentClusterTime, newClusterTime, fragIndice, fragments.getEndValid(),
-                    clusterSize(currentClusterTime, newClusterTime));
+                    clusterSize(currentClusterTime, newClusterTime, thisIdx));
       } else {
         // In live, clusters are aligned with the lookAhead time
         newClusterTime = currentClusterTime + needsLookAhead;
@@ -479,7 +484,7 @@ namespace Mist{
         startLiveFileCluster();
       } else {
         waitForLiveClusterBoundary(newClusterTime);
-        EBML::sendElemHead(myConn, EBML::EID_CLUSTER, clusterSize(currentClusterTime, newClusterTime));
+        EBML::sendElemHead(myConn, EBML::EID_CLUSTER, clusterSize(currentClusterTime, newClusterTime, thisIdx));
         EBML::sendElemUInt(myConn, EBML::EID_TIMECODE, currentClusterTime - subtractTime);
       }
     }

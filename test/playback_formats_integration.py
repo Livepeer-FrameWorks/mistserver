@@ -569,7 +569,62 @@ def case_flac_init_forms(fixture):
     assert streams[0].get('extradata_size') == 34 and streams[0].get('sample_rate') == '48000', ('RTMP FLAC sequence header', streams)
     print('PASS FLAC init is a file header for .flac and a bare STREAMINFO for RTMP', frames, streams, flush=True)
 
+def ebml_clusters(body):
+    """Return (declared end, end of its last whole element) of the Segment and of each of its Clusters."""
+    def head(at):
+        ident = 1 + next(bit for bit in range(8) if body[at] & (0x80 >> bit))
+        size = 1 + next(bit for bit in range(8) if body[at + ident] & (0x80 >> bit))
+        value = int.from_bytes(body[at + ident:at + ident + size], 'big') & ((1 << (7 * size)) - 1)
+        return int.from_bytes(body[at:at + ident], 'big'), at + ident + size, at + ident + size + value
+
+    at, spans = head(0)[2], []
+    ident, at, segment_end = head(at)
+    assert ident == 0x18538067, ('no Segment after the EBML header', hex(ident))
+    while at < len(body):
+        ident, content, end = head(at)
+        if ident == 0x1F43B675:
+            spans.append([end, content])
+            at = content
+            continue
+        # A block belongs to the Cluster before it, whatever length that one declares.
+        if ident in (0xA3, 0xA0, 0xE7):
+            spans[-1][1] = end
+        at = end
+    return [[segment_end, at]] + spans
+
+
+def case_ebml_vod_size(fixture):
+    """A Matroska file and each of its Clusters are as long as they declare, also when they end with one frame."""
+    streams, wrong = {}, []
+    for name, seconds, audio in (('lone-keyframe', 2.04, 1.9), ('lone-audio', 1.9, 2.02), ('even', 2, 2), ('longer-audio', 2.04, 3.5)):
+        media = make_media(fixture, name + '.mkv', [
+            '-f', 'lavfi', '-t', str(seconds), '-i', 'testsrc2=size=320x180:rate=25',
+            '-f', 'lavfi', '-t', str(audio), '-i', 'sine=frequency=440:sample_rate=48000',
+            '-c:v', 'libx264', '-preset', 'veryfast', '-bf', '0', '-g', '50', '-c:a', 'aac'])
+        streams[name] = {'source': str(media)}
+    fixture.start(streams_override=streams)
+    for stream in streams:
+        tracks_of(fixture, stream)
+        for extension in ('mkv', 'webm'):
+            conn = http.client.HTTPConnection('127.0.0.1', fixture.http, timeout=20)
+            conn.request('GET', '/%s.%s' % (stream, extension))
+            response = conn.getresponse()
+            assert response.status == 200, (stream, extension, response.status)
+            declared = int(response.getheader('Content-Length', -1))
+            try:
+                body = response.read()
+            except http.client.IncompleteRead as error:
+                body = error.partial
+            conn.close()
+            spans = ebml_clusters(body)
+            if declared != len(body) or any(end != last for end, last in spans):
+                wrong.append((stream, extension, declared, len(body), spans))
+    assert not wrong, ('Matroska sizes differ from what was sent (declared, received, [declared end, end])', wrong)
+    print('PASS a VoD Matroska file and its Clusters are as long as they declare', flush=True)
+
+
 CASES = {
+    'ebml-vod-size': case_ebml_vod_size,
     'rolling-hls-tracks': case_rolling_hls_tracks,
     'hds-rewrite': case_hds_rewrite,
     'mss-live': case_mss_live,
