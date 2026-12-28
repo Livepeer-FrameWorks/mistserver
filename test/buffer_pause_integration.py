@@ -15,6 +15,7 @@ also ends the recording, which is then incomplete: it must fail and leave no fil
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -40,9 +41,10 @@ stopped = set()
 
 def media(*names):
     """The processes of this stream that run one of these binaries. The stream name is unique, but a
-    session does not have it on its command line. Tests with sessions do not run in parallel, so
-    every session that started during this test belongs to this stream."""
+    session only has its own name on its command line, which the process that started it logged."""
     result = set()
+    sessions = set(re.findall(r'Booting new session (\w+)', ''.join(
+        path.read_text(errors='replace') for path in (f.root / 'input.log', f.root / 'output.log') if path.exists())))
     for pid, (_, _, state, command) in process_table().items():
         if not command:
             try:
@@ -50,14 +52,10 @@ def media(*names):
             except OSError:
                 continue
         for name in names:
-            ours = pid not in older_sessions if name == 'MistSession' else f.stream in command
+            ours = not sessions.isdisjoint(command.split()) if name == 'MistSession' else f.stream in command
             if ours and not state.startswith('Z') and str(build / name) in command:
                 result.add(pid)
     return result
-
-
-older_sessions = set()
-older_sessions = media('MistSession')
 
 
 def send(pids, signum):
