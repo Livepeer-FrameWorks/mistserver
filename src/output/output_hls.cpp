@@ -27,30 +27,13 @@ namespace Mist{
     return fragments.getValidCount() && outputAgeMs() > maxWait;
   }
 
-  /// Whether an output with these capabilities carries a codec to a client with this user agent:
-  /// the codec is in its codec lists and its "exceptions" allow the user agent.
-  static bool carriesCodec(const JSON::Value & outputCapa, const std::string & codec, const std::string & agent) {
-    bool listed = false;
-    jsonForEachConst (outputCapa["codecs"], set) {
-      jsonForEachConst (*set, group) {
-        jsonForEachConst (*group, entry) {
-          const std::string & name = entry->asStringRef();
-          if (name == codec || name == "+" + codec) { listed = true; }
-        }
-      }
-    }
-    if (!listed) { return false; }
-    const std::string key = "codec:" + codec;
-    return !outputCapa["exceptions"].isMember(key) || Util::checkException(outputCapa["exceptions"][key], agent);
-  }
-
-  /// The video tracks of the stream that this output does not carry to this client. TS carries
-  /// no AV1, VP8 or VP9, and HLS carries HEVC in fMP4 only, so a client that names itself does
-  /// not get HEVC in TS either (capa "exceptions").
-  std::set<size_t> OutHLS::uncarriedVideo() {
+  /// The tracks of a type ("audio" or "video") that this output does not carry to this client. TS
+  /// carries no AV1, VP8, VP9 or Opus, and HLS carries HEVC in fMP4 only, so a client that names
+  /// itself does not get HEVC in TS either (capa "exceptions").
+  std::set<size_t> OutHLS::uncarriedTracks(const std::string & type) {
     std::set<size_t> uncarried;
     for (const size_t track : M.getValidTracks()) {
-      if (M.getType(track) == "video" && !carriesCodec(capa, M.getCodec(track), UA)) { uncarried.insert(track); }
+      if (M.getType(track) == type && !Util::carriesCodec(capa, M.getCodec(track), UA)) { uncarried.insert(track); }
     }
     return uncarried;
   }
@@ -71,7 +54,7 @@ namespace Mist{
     Util::DTSCShmReader rCapa(SHM_CAPA);
     const JSON::Value cmafCapa = rCapa.getMember("connectors").getMember("CMAF").asJSON();
     for (const size_t track : tracks) {
-      if (!carriesCodec(cmafCapa, M.getCodec(track), UA)) { return false; }
+      if (!Util::carriesCodec(cmafCapa, M.getCodec(track), UA)) { return false; }
     }
     return true;
   }
@@ -82,13 +65,15 @@ namespace Mist{
     std::stringstream result;
     selectDefaultTracks();
     result << "#EXTM3U\r\n";
-    // A video track this playlist leaves out is named, so that it is not missing without a trace.
-    for (const size_t track : uncarriedVideo()) {
+    // A track this playlist leaves out is named, so that it is not missing without a trace.
+    std::set<size_t> uncarried = uncarriedTracks("video");
+    const std::set<size_t> uncarriedAudio = uncarriedTracks("audio");
+    uncarried.insert(uncarriedAudio.begin(), uncarriedAudio.end());
+    for (const size_t track : uncarried) {
       result << "## NOTE: Track " << track << " (" << M.getCodec(track)
              << ") is available, but not in this playlist: this output cannot carry it to this client\r\n";
-      WARN_MSG("HLS playlist without video track %zu (%s): this output cannot carry it to this client, and no CMAF "
-               "output is configured that carries it",
-               track, M.getCodec(track).c_str());
+      WARN_MSG("HLS playlist without %s track %zu (%s): this output cannot carry it to this client",
+               M.getType(track).c_str(), track, M.getCodec(track).c_str());
     }
     size_t audioId = INVALID_TRACK_ID;
     size_t vidTracks = 0;
@@ -345,11 +330,8 @@ namespace Mist{
       M["permissibility"] = 10;
       M["abr"] = true;
     }
-    // MP3 only works on Edge/Apple
-    capa["exceptions"]["codec:MP3"].fromString(R"-([
-      ["blacklist",["Mozilla/"]],
-      ["whitelist",["iPad","iPhone","iPod","MacIntel","Edge"]]
-    ])-");
+    // MP3 in TS has no user agent exception: Apple devices play it natively, and hls.js gives it
+    // to Media Source Extensions as audio/mpeg (Chrome) or as MP3 in MP4 (Firefox).
     capa["exceptions"]["codec:HEVC"].fromString("[[\"blacklist\"]]");
 
     cfg->addOption("listlimit", R"-({
@@ -610,7 +592,7 @@ namespace Mist{
       if (request.find("/") == std::string::npos){
         // A client that this output cannot give a video track (HEVC and AV1, which HLS carries in
         // fMP4 only) gets the playlist of the CMAF output, which carries it, instead of one without it.
-        const std::set<size_t> uncarried = uncarriedVideo();
+        const std::set<size_t> uncarried = uncarriedTracks("video");
         if (uncarried.size() && cmafCarries(uncarried)) {
           const std::string name = req.url.substr(5, req.url.find('/', 5) - 5);
           H.SetHeader("Location", "../../cmaf/" + Encodings::URL::encode(name) + "/index.m3u8" + req.allVars());

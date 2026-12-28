@@ -75,6 +75,7 @@ namespace Util{
   void reportAttemptOffline();
   bool streamMatches(const std::string & stream, const std::string & matchString, bool unknownTagMatches);
   bool checkException(const JSON::Value &ex, const std::string &useragent);
+  bool carriesCodec(const JSON::Value & capa, const std::string & codec, const std::string & useragent);
   std::string codecString(const std::string & codec, const std::string & initData = "", bool webCodec = false);
 
   std::set<size_t> getSupportedTracks(const DTSC::Meta &M, const JSON::Value &capa,

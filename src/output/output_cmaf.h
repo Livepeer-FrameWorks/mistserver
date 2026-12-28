@@ -64,6 +64,7 @@ namespace Mist{
     std::string dashManifest(bool checkAlignment, bool muxedPackaging);
 
     void sendHlsManifest(const HTTP::Parser & req, const std::string url, bool headersOnly);
+    std::string omittedTracks(const std::string & prefix, const std::string & suffix);
     void sendHlsMasterManifest(const HTTP::Parser & req);
     void sendHlsMediaManifest(const HTTP::Parser & req, const size_t requestTid);
     bool selectMuxedTracks(const std::set<size_t> &tracks);

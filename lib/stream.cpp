@@ -1422,6 +1422,23 @@ void Util::reportAttemptOffline() {
   if (p) { p.mapped[0] = 1; }
 }
 
+/// Whether an output with these capabilities carries a codec to a client with this user agent:
+/// the codec is in its codec lists and its "exceptions" allow the user agent.
+bool Util::carriesCodec(const JSON::Value & capa, const std::string & codec, const std::string & useragent) {
+  bool listed = false;
+  jsonForEachConst (capa["codecs"], set) {
+    jsonForEachConst (*set, group) {
+      jsonForEachConst (*group, entry) {
+        const std::string & name = entry->asStringRef();
+        if (name == codec || name == "+" + codec) { listed = true; }
+      }
+    }
+  }
+  if (!listed) { return false; }
+  const std::string key = "codec:" + codec;
+  return !capa["exceptions"].isMember(key) || Util::checkException(capa["exceptions"][key], useragent);
+}
+
 /// Checks if a given user agent is allowed according to the given exception.
 bool Util::checkException(const JSON::Value &ex, const std::string &useragent){
   // No user agent? Always allow everything.

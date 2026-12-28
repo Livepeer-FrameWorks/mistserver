@@ -216,8 +216,13 @@ namespace Mist{
       M["abr"] = true;
     }
 
-    // MP3 does not work in browsers
-    capa["exceptions"]["codec:MP3"] = JSON::fromString("[[\"blacklist\",[\"Mozilla/\"]]]");
+    // Of the browsers, only Firefox plays MP3 in MP4 through Media Source Extensions: Chrome takes
+    // MP3 only as audio/mpeg there, and Safari is not known to. A manifest names the tracks it
+    // leaves out (omittedTracks).
+    capa["exceptions"]["codec:MP3"].fromString(R"-([
+      ["blacklist",["Mozilla/"]],
+      ["whitelist",["Firefox/"]]
+    ])-");
 
     cfg->addOption(
         "listlimit",
@@ -446,6 +451,22 @@ namespace Mist{
     return muxedByDefault || req.GetVar("packaging") == "muxed";
   }
 
+  /// Names each audio and video track of the stream that this output does not carry to this
+  /// client, one line each, between prefix and suffix, and logs it: a manifest that leaves a
+  /// track out names it, so that it is not missing without a trace.
+  std::string OutCMAF::omittedTracks(const std::string & prefix, const std::string & suffix) {
+    std::string lines;
+    for (const size_t track : M.getValidTracks()) {
+      const std::string type = M.getType(track);
+      if ((type != "audio" && type != "video") || Util::carriesCodec(capa, M.getCodec(track), UA)) { continue; }
+      lines += prefix + "NOTE: Track " + JSON::Value(track).asString() + " (" + M.getCodec(track) +
+        ") is available, but not in this manifest: this output cannot carry it to this client" + suffix;
+      WARN_MSG("CMAF manifest without %s track %zu (%s): this output cannot carry it to this client", type.c_str(),
+               track, M.getCodec(track).c_str());
+    }
+    return lines;
+  }
+
   /// \brief Builds master playlist for (LL)HLS.
   ///\return The master playlist file for (LL)HLS.
   void OutCMAF::sendHlsMasterManifest(const HTTP::Parser & req) {
@@ -466,7 +487,10 @@ namespace Mist{
       selectDefaultTracks();
     }
 
-    H.SetBody(generator.masterPlaylist(M, userSelect, getMainSelectedTrack()));
+    std::string playlist = generator.masterPlaylist(M, userSelect, getMainSelectedTrack());
+    const size_t header = playlist.find('\n');
+    if (header != std::string::npos) { playlist.insert(header + 1, omittedTracks("## ", "\r\n")); }
+    H.SetBody(playlist);
     H.SendResponse("200", "OK", myConn);
   }
 
@@ -1168,7 +1192,11 @@ namespace Mist{
       H.Clean();
       return;
     }
-    const std::string manifest = dashManifest(true, useMuxedPackaging(req));
+    std::string manifest = dashManifest(true, useMuxedPackaging(req));
+    // XML comments may follow the declaration on its first line.
+    if (manifest.find('\n') != std::string::npos) {
+      manifest.insert(manifest.find('\n') + 1, omittedTracks("<!-- ", " -->\n"));
+    }
     if (!manifest.size()) {
       H.SetHeader("Content-Type", "text/plain; charset=utf-8");
       H.SetBody("DASH manifest not ready\n");

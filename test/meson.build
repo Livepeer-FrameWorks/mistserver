@@ -2853,8 +2853,7 @@ if host_machine.system() != 'windows' and ffmpeg_program.found()
   if ffprobe_program.found()
     test('A VOD stream over HLS and DASH, in TS and in fMP4, plays every frame of every track to its end',
          find_program('python3'),
-         args: [files('hls_vod_every_frame_integration.py'), meson.project_build_root(), ffmpeg_program,
-                'h264aac', 'hevcaac', 'av1aac', 'aac'],
+         args: [files('hls_vod_every_frame_integration.py'), meson.project_build_root(), ffmpeg_program],
          depends: exec_tgts.values(), suite: 'HTTP', timeout: 1200, is_parallel: false)
   endif
 endif
