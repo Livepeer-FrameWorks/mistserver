@@ -2,6 +2,7 @@
 """The affected test selection follows the build's own dependencies, and falls back to every test."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -19,8 +20,10 @@ one = executable('MistOne', 'src/one.c', 'src/shared.c', copied, dependencies: m
 two = executable('MistTwo', 'src/two.c', dependencies: main_dep)
 alone = executable('MistAlone', 'src/alone.c')
 other = executable('MistOther', 'src/other.c')
+configure_file(output: 'limits.h', configuration: {'LIMIT': get_option('limit')})
 subdir('test')
 """,
+    'meson_options.txt': "option('limit', type: 'integer', value: 7)\noption('twice', type: 'boolean', value: false)\n",
     'lib/main.c': '#include "main.h"\nint main_value(void){return MAIN;}\n',
     'lib/extra.c': 'int extra_value(void){return 2;}\n',
     'lib/main.h': '#define MAIN 1\nint main_value(void);\n',
@@ -32,7 +35,7 @@ subdir('test')
     'src/two.c': '#include "main.h"\nint main(void){return main_value() - 1;}\n',
     'src/alone.c': '#include "alone.h"\nconst char *starts = "MistOther";\nint main(void){return ALONE;}\n',
     'src/alone.h': '#define ALONE 0\n',
-    'src/other.c': 'int main(void){return 0;}\n',
+    'src/other.c': '#include "limits.h"\nint main(void){return LIMIT - LIMIT;}\n',
     'src/unused.c': 'int unused(void){return 0;}\n',
     'test/meson.build': """python = find_program('python3')
 sh = find_program('sh')
@@ -101,6 +104,7 @@ class AffectedTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.temporary.name).resolve() / self.id().rsplit('.', 1)[1]
         shutil.copytree(self.template, self.root)
+        self.env = dict(self.env, XDG_CACHE_HOME=str(self.root) + '-cache')
         self.command(self.root, 'meson', 'setup', 'build')
 
     def write(self, name, text):
@@ -184,10 +188,99 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(self.selected(), EVERY)
         self.assertIn('new.txt', self.report)
 
-    def test_a_build_file_selects_everything_and_is_named(self):
+    def edit(self, name, old, new):
+        text = (self.root / name).read_text()
+        self.assertEqual(text.count(old), 1)
+        self.write(name, text.replace(old, new))
+
+    def test_a_build_file_that_defines_the_same_selects_nothing_more(self):
+        self.touch('test/meson.build')
+        self.touch('meson.build')
+        self.assertEqual(self.selected(), READERS)
+        self.assertIn('test/meson.build', self.report)
+
+    def test_a_new_test_and_a_changed_one_are_selected(self):
+        self.write('test/new.py', 'pass\n')
+        self.edit('test/meson.build', "add_test_setup(", "test('new', python, args: [files('new.py')])\nadd_test_setup(")
+        self.assertEqual(self.selected(), READERS | {'new'})
+        for old, new in (("args: [files('imports.py')]", "args: [files('imports.py'), 'more']"),
+                         ("args: [files('imports.py'), 'more']", "args: [files('imports.py')], timeout: 7"),
+                         ("timeout: 7", "is_parallel: false"), ("is_parallel: false", "suite: 'S'"),
+                         ("suite: 'S'", "env: {'A': 'b'}"), ("env: {'A': 'b'}", "depends: other")):
+            self.edit('test/meson.build', old, new)
+            with self.subTest(new):
+                self.assertEqual(self.selected(), READERS | {'new', 'odd name [x] *'})
+
+    def test_a_removed_test_selects_nothing_more(self):
+        self.edit('test/meson.build', "test('shell', sh, args: [files('shell.sh')])\n", '')
+        self.assertEqual(self.selected(), READERS)
+
+    def test_a_changed_target_selects_the_tests_that_use_it(self):
+        self.edit('meson.build', "'src/other.c')", "'src/other.c', c_args: '-DMORE')")
+        self.assertEqual(self.selected(), READERS | FIND_ANY | STARTS_OTHER | {'finds other through the build root'})
+
+    def test_changed_flags_of_the_project_select_the_tests_of_every_program(self):
+        self.edit('meson.build', 'main = shared', "add_project_arguments('-DMORE', language: 'c')\nmain = shared")
+        self.assertEqual(self.selected(), READERS | FIND_ANY | STARTS_OTHER | {
+            'runs one', 'two by argument', 'finds other through the build root'})
+
+    def test_a_changed_file_that_the_configuration_writes_selects_through_it(self):
+        self.edit('meson.build', "{'LIMIT': get_option('limit')}", "{'LIMIT': get_option('limit') + 1}")
+        self.assertEqual(self.selected(), READERS | FIND_ANY | STARTS_OTHER | {'finds other through the build root'})
+
+    def test_the_base_gets_the_options_of_the_build(self):
+        self.command(self.root, 'meson', 'configure', 'build', '-Dlimit=9', '-Dc_args=-DFROM_OPTION')
+        self.touch('meson.build')
+        self.assertEqual(self.selected(), READERS)
+
+    def test_a_changed_setup_of_every_test_selects_everything_and_is_named(self):
+        self.edit('test/meson.build', "is_default: true", "is_default: true, env: {'A': 'b'}")
+        self.assertEqual(self.selected(), EVERY)
+        self.assertIn('test/meson.build', self.report)
+
+    def test_a_base_that_cannot_be_configured_selects_everything_and_is_named(self):
+        self.command(self.root, 'git', 'rm', '-q', '--cached', 'test/meson.build')
+        self.command(self.root, 'git', 'commit', '-qm', 'broken')
         self.touch('test/meson.build')
         self.assertEqual(self.selected(), EVERY)
         self.assertIn('test/meson.build', self.report)
+
+    def test_a_build_outside_the_source_tree_compares_the_same(self):
+        self.command(self.root, 'meson', 'setup', '../' + self.root.name + '-build')
+        self.touch('meson.build')
+        result = subprocess.run([sys.executable, SELECTOR, '-C', '../' + self.root.name + '-build', '--base', 'master',
+                                 '--list'], cwd=self.root, env=self.env, text=True, capture_output=True)
+        self.assertEqual(set(result.stdout.splitlines()), READERS, result.stderr)
+
+    def test_the_ones_that_name_the_change_come_first(self):
+        # A script names the header, and so does the source of a test program; the others only link its library.
+        self.write('test/imports.py', "from helper import deeper\n# main.h\n")
+        self.write('src/one.c', '#include "main.h"\n' + FILES['src/one.c'])
+        self.command(self.root, 'git', 'commit', '-qam', 'names it')
+        self.touch('lib/main.h')
+        names = self.run_selector('--list').stdout.splitlines()
+        self.assertEqual(set(names[:2]), {'runs one', 'odd name [x] *'})
+        self.touch('test/deeper.py')
+        self.write('lib/main.h', FILES['lib/main.h'])
+        self.touch('lib/extra.c')
+        self.assertEqual(self.run_selector('--list').stdout.splitlines()[0], 'odd name [x] *')
+
+    def test_every_selected_test_runs_after_a_failure_and_failures_are_listed_last(self):
+        self.write('test/imports.py', 'raise SystemExit(1)\n')
+        self.write('test/passes.py', 'raise SystemExit(1)\n')
+        result = self.run_selector('--', '--num-processes', '1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertRegex(result.stderr.splitlines()[-1], 'odd name|two by argument|alone by depends|gets the source root')
+        self.assertIn('4 failed', result.stderr)
+
+    def test_the_expected_duration_comes_from_earlier_runs(self):
+        self.write('test/imports.py', 'import time\ntime.sleep(2)\n')
+        self.selected()
+        self.assertRegex(self.report, r'3 of 11 tests.* no known time')
+        self.assertEqual(self.run_selector().returncode, 0)
+        self.selected()
+        self.assertRegex(self.report, r'3 of 11 tests, about [23] s with')
+        self.assertNotIn('no known time', self.report)
 
     def test_the_wrapper_of_every_test_selects_everything_and_is_named(self):
         self.touch('test/wrapper.sh')
@@ -198,7 +291,7 @@ class AffectedTests(unittest.TestCase):
         self.touch('test/deeper.py')
         result = self.run_selector('--', '--num-processes', '2')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertRegex(result.stdout, r'Ok:\s+3\b')
+        self.assertEqual(sum(map(int, re.findall(r'Ok:\s+(\d+)', result.stdout))), 3, result.stdout)
 
     def test_a_failing_test_fails_the_command(self):
         self.write('test/imports.py', 'raise SystemExit(1)\n')

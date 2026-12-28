@@ -67,8 +67,13 @@ scripts/affected-tests.py -C build --list           # only print their names
 scripts/affected-tests.py -C build --base HEAD~3    # compare with another commit
 ```
 
-A change to a build file, a deleted file, or a file that the build does not know selects every test, and the
-output names the file. So do most changes in `lib/`, because every binary links it. The full suite is:
+It prints how long that takes, judged by earlier runs on this machine (`--times testlog.json` adds those of a
+Meson log), and runs the tests that name the changed files first. A failure does not stop the others.
+
+A changed build file is compared with the base: only the tests, programs and flags that it defines otherwise
+count. This configures the base once, which takes about 15 seconds. A deleted file, or a file that the build does
+not know, selects every test, and the output names it. Most changes in `lib/` select nearly every test too,
+because every binary links it. The full suite is:
 
 ```
 MIST_RUN_MEDIA_TESTS=1 meson test -C build --print-errorlogs

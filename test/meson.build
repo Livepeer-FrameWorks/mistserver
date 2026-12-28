@@ -2761,7 +2761,7 @@ endif
 test('Tests side by side share no ports, shared memory, processes or temporary files', find_program('python3'),
      args: [files('isolated_test_unit.py'), files('isolated_test.py')], suite: 'Build', timeout: 180)
 test('A change selects the tests that use what is built from it', find_program('python3'),
-     args: [files('affected_tests_unit.py'), files('../scripts/affected-tests.py')], suite: 'Build', timeout: 180)
+     args: [files('affected_tests_unit.py'), files('../scripts/affected-tests.py')], suite: 'Build', timeout: 300)
 test('Changed-line formatting preserves untouched boundaries and UTF8', find_program('python3'),
      args: [files('changed_line_format_unit.py'), files('../scripts/format-changed-lines.py')], suite: 'Build')
 
