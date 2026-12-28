@@ -128,41 +128,41 @@ namespace h264{
     void generate(Utils::bitWriter &bw);
     void toPrettyString(std::ostream &out, size_t indent = 0);
 
-    bool aspectRatioInfoPresentFlag;
-    uint8_t aspectRatioIdc;
-    uint16_t sarWidth;
-    uint16_t sarHeight;
-    bool overscanInfoPresentFlag;
-    bool overscanAppropriateFlag;
-    bool videoSignalTypePresentFlag;
-    uint8_t videoFormat;
-    bool videoFullRangeFlag;
-    bool colourDescriptionPresentFlag;
-    uint8_t colourPrimaries;
-    uint8_t transferCharacteristics;
-    uint8_t matrixCoefficients;
-    bool chromaLocInfoPresentFlag;
-    uint64_t chromaSampleLocTypeTopField;
-    uint64_t chromaSampleLocTypeBottomField;
-    bool timingInfoPresentFlag;
-    uint32_t numUnitsInTick;
-    uint32_t timeScale;
-    bool fixedFrameRateFlag;
-    bool nalHrdParametersPresentFlag;
+    bool aspectRatioInfoPresentFlag{false};
+    uint8_t aspectRatioIdc{0};
+    uint16_t sarWidth{0};
+    uint16_t sarHeight{0};
+    bool overscanInfoPresentFlag{false};
+    bool overscanAppropriateFlag{false};
+    bool videoSignalTypePresentFlag{false};
+    uint8_t videoFormat{0};
+    bool videoFullRangeFlag{false};
+    bool colourDescriptionPresentFlag{false};
+    uint8_t colourPrimaries{0};
+    uint8_t transferCharacteristics{0};
+    uint8_t matrixCoefficients{0};
+    bool chromaLocInfoPresentFlag{false};
+    uint64_t chromaSampleLocTypeTopField{0};
+    uint64_t chromaSampleLocTypeBottomField{0};
+    bool timingInfoPresentFlag{false};
+    uint32_t numUnitsInTick{0};
+    uint32_t timeScale{0};
+    bool fixedFrameRateFlag{false};
+    bool nalHrdParametersPresentFlag{false};
 
-    bool vclHrdParametersPresentFlag;
+    bool vclHrdParametersPresentFlag{false};
 
-    bool lowDelayHrdFlag;
-    bool picStructPresentFlag;
-    bool bitstreamRestrictionFlag;
-    bool motionVectorsOverPicBoundariesFlag;
-    uint64_t maxBytesPerPicDenom;
-    uint64_t maxBitsPerMbDenom;
-    uint64_t log2MaxMvLengthHorizontal;
-    uint64_t log2MaxMvLengthVertical;
-    uint64_t numReorderFrames;
-    uint64_t maxDecFrameBuffering;
-    double derived_fps;
+    bool lowDelayHrdFlag{false};
+    bool picStructPresentFlag{false};
+    bool bitstreamRestrictionFlag{false};
+    bool motionVectorsOverPicBoundariesFlag{false};
+    uint64_t maxBytesPerPicDenom{0};
+    uint64_t maxBitsPerMbDenom{0};
+    uint64_t log2MaxMvLengthHorizontal{0};
+    uint64_t log2MaxMvLengthVertical{0};
+    uint64_t numReorderFrames{0};
+    uint64_t maxDecFrameBuffering{0};
+    double derived_fps{0};
   };
 
   class spsUnit : public nalUnit{
@@ -179,22 +179,22 @@ namespace h264{
     void scalingList(uint64_t *scalingList, size_t sizeOfScalingList,
                      bool &useDefaultScalingMatrixFlag, Utils::bitstream &bs);
     void setSPSNumber(size_t newNumber);
-    uint8_t profileIdc;
-    bool constraintSet0Flag;
-    bool constraintSet1Flag;
-    bool constraintSet2Flag;
-    bool constraintSet3Flag;
-    bool constraintSet4Flag;
-    bool constraintSet5Flag;
-    uint8_t levelIdc;
-    uint64_t seqParameterSetId;
+    uint8_t profileIdc{0};
+    bool constraintSet0Flag{false};
+    bool constraintSet1Flag{false};
+    bool constraintSet2Flag{false};
+    bool constraintSet3Flag{false};
+    bool constraintSet4Flag{false};
+    bool constraintSet5Flag{false};
+    uint8_t levelIdc{0};
+    uint64_t seqParameterSetId{0};
 
-    uint64_t chromaFormatIdc;
-    bool separateColourPlaneFlag;
-    uint64_t bitDepthLumaMinus8;
-    uint64_t bitDepthChromaMinus8;
-    bool qpprimeYZeroTransformBypassFlag;
-    bool seqScalingMatrixPresentFlag;
+    uint64_t chromaFormatIdc{0};
+    bool separateColourPlaneFlag{false};
+    uint64_t bitDepthLumaMinus8{0};
+    uint64_t bitDepthChromaMinus8{0};
+    bool qpprimeYZeroTransformBypassFlag{false};
+    bool seqScalingMatrixPresentFlag{false};
     // Here go scaling lists
     uint8_t *scalingListPresentFlags;
 
@@ -203,49 +203,49 @@ namespace h264{
     uint64_t **scalingList8x8;
     bool *useDefaultScalingMatrix8x8Flag;
 
-    uint64_t log2MaxFrameNumMinus4;
-    uint64_t picOrderCntType;
-    uint64_t log2MaxPicOrderCntLsbMinus4;
+    uint64_t log2MaxFrameNumMinus4{0};
+    uint64_t picOrderCntType{0};
+    uint64_t log2MaxPicOrderCntLsbMinus4{0};
 
     // Here go values for pic_order_cnt_type == 1
 
-    uint64_t maxNumRefFrames;
-    bool gapsInFrameNumValueAllowedFlag;
-    uint64_t picWidthInMbsMinus1;
-    uint64_t picHeightInMapUnitsMinus1;
-    bool frameMbsOnlyFlag;
-    bool mbAdaptiveFrameFieldFlag;
-    bool direct8x8InferenceFlag;
-    bool frameCroppingFlag;
-    uint64_t frameCropLeftOffset;
-    uint64_t frameCropRightOffset;
-    uint64_t frameCropTopOffset;
-    uint64_t frameCropBottomOffset;
-    bool vuiParametersPresentFlag;
+    uint64_t maxNumRefFrames{0};
+    bool gapsInFrameNumValueAllowedFlag{false};
+    uint64_t picWidthInMbsMinus1{0};
+    uint64_t picHeightInMapUnitsMinus1{0};
+    bool frameMbsOnlyFlag{false};
+    bool mbAdaptiveFrameFieldFlag{false};
+    bool direct8x8InferenceFlag{false};
+    bool frameCroppingFlag{false};
+    uint64_t frameCropLeftOffset{0};
+    uint64_t frameCropRightOffset{0};
+    uint64_t frameCropTopOffset{0};
+    uint64_t frameCropBottomOffset{0};
+    bool vuiParametersPresentFlag{false};
 
     vui_parameters vuiParams;
 
     // DERIVATIVE VALUES
-    uint8_t derived_subWidthC;
-    uint8_t derived_subHeightC;
-    uint8_t derived_mbWidthC;
-    uint8_t derived_mbHeightC;
-    uint64_t derived_bitDepth_Y;
-    uint64_t derived_qpBdOffset_Y;
-    uint64_t derived_bitDepth_C;
-    uint64_t derived_qpBdOffset_C;
-    uint64_t derived_rawMbBits;
-    uint64_t derived_maxFrameNum;
-    uint64_t derived_maxPicOrderCntLsb;
-    uint64_t derived_picWidthInMbs;
-    uint64_t derived_picWidthInSamples_L;
-    uint64_t derived_picWidthInSamples_C;
-    uint64_t derived_picHeightInMapUnits;
-    uint64_t derived_picSizeInMapUnits;
-    uint64_t derived_frameHeightInMbs;
-    size_t derived_scalingListSize;
-    size_t derived_scalingList4x4Amount;
-    size_t derived_scalingList8x8Amount;
+    uint8_t derived_subWidthC{0};
+    uint8_t derived_subHeightC{0};
+    uint8_t derived_mbWidthC{0};
+    uint8_t derived_mbHeightC{0};
+    uint64_t derived_bitDepth_Y{0};
+    uint64_t derived_qpBdOffset_Y{0};
+    uint64_t derived_bitDepth_C{0};
+    uint64_t derived_qpBdOffset_C{0};
+    uint64_t derived_rawMbBits{0};
+    uint64_t derived_maxFrameNum{0};
+    uint64_t derived_maxPicOrderCntLsb{0};
+    uint64_t derived_picWidthInMbs{0};
+    uint64_t derived_picWidthInSamples_L{0};
+    uint64_t derived_picWidthInSamples_C{0};
+    uint64_t derived_picHeightInMapUnits{0};
+    uint64_t derived_picSizeInMapUnits{0};
+    uint64_t derived_frameHeightInMbs{0};
+    size_t derived_scalingListSize{0};
+    size_t derived_scalingList4x4Amount{0};
+    size_t derived_scalingList8x8Amount{0};
   };
   bool ppsValidate(const char *data, size_t len);
   class ppsUnit : public nalUnit{

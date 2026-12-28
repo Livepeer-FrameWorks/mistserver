@@ -8,7 +8,7 @@
 #include "defines.h"
 #include "timing.h"
 
-#include <cmath>
+#include <algorithm>
 #include <cstring>
 #include <iomanip>
 #include <sstream>
@@ -543,11 +543,12 @@ namespace h264{
     default: break;
     }
     log2MaxFrameNumMinus4 = bs.getUExpGolomb();
-    derived_maxFrameNum = pow(2, log2MaxFrameNumMinus4 + 4);
+    // Both logarithms are at most 12 above 4.
+    derived_maxFrameNum = 16ull << std::min<uint64_t>(log2MaxFrameNumMinus4, 12);
     picOrderCntType = bs.getUExpGolomb();
     if (!picOrderCntType){
       log2MaxPicOrderCntLsbMinus4 = bs.getUExpGolomb();
-      derived_maxPicOrderCntLsb = pow(2, log2MaxPicOrderCntLsbMinus4 + 4);
+      derived_maxPicOrderCntLsb = 16ull << std::min<uint64_t>(log2MaxPicOrderCntLsbMinus4, 12);
     }else if (picOrderCntType == 1){
       WARN_MSG("picOrderCntType == 1 encountered, which has not-yet implemented parameters");
       return;

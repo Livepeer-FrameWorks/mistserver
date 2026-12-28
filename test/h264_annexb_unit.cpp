@@ -1,7 +1,9 @@
 #include <mist/dtsc.h>
 #include <mist/h264.h>
 
+#include <cstring>
 #include <iostream>
+#include <new>
 #include <string>
 
 namespace {
@@ -52,9 +54,25 @@ namespace {
     }
     return true;
   }
+
+  /// Fields an SPS does not reach are 0, whatever the memory it is parsed into held before.
+  bool expectUnreadFieldsUnset() {
+    // Baseline with picture order count type 1, whose parameters are not parsed.
+    const char orderType1[] = {0x67, 0x42, 0x00, 0x1e, (char)0xd4};
+    alignas(h264::spsUnit) char memory[sizeof(h264::spsUnit)];
+    memset(memory, 0x60, sizeof(memory));
+    h264::spsUnit *unit = new (memory) h264::spsUnit(orderType1, sizeof(orderType1));
+    const bool unset = unit->picOrderCntType == 1 && !unit->picWidthInMbsMinus1 && !unit->picHeightInMapUnitsMinus1 &&
+      !unit->vuiParams.numReorderFrames && !*(const uint8_t *)&unit->vuiParametersPresentFlag &&
+      !*(const uint8_t *)&unit->frameMbsOnlyFlag && !*(const uint8_t *)&unit->vuiParams.bitstreamRestrictionFlag;
+    unit->~spsUnit();
+    if (!unset) { std::cerr << "an SPS that is not parsed to its end kept what was in memory before it" << std::endl; }
+    return unset;
+  }
 } // namespace
 
 int main() {
+  if (!expectUnreadFieldsUnset()) { return 1; }
   if (!expectConversion(false, false) || !expectConversion(false, true) || !expectConversion(true, false) ||
       !expectConversion(true, true)) {
     return 1;
