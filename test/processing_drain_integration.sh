@@ -21,13 +21,16 @@
 #   after-drain     the one-frame source, recorded only once its buffer signalled
 #                   drain; the recorder reads that buffer instead of starting a new
 #                   input, and records both tracks.
-#   slow-producer   a 120 s source transcoded by Livepeer through a gateway that
+#   slow-producer   a 60 s source transcoded by Livepeer through a gateway that
 #                   answers at about 0.05x real time (MIST_DRAIN_PRODUCER_SPEED);
 #                   the feed pauses for the producer instead of evicting what it
 #                   has not read, and the recording holds every source and
 #                   rendition track end to end while the source pages in shared
-#                   memory stay within the buffer window and half of it again,
-#                   plus the one live data page eviction cannot split.
+#                   memory stay within the 20 s buffer window and half of it
+#                   again, plus the one live data page eviction cannot split.
+#                   Every segment is answered later than the 30 s after which a
+#                   buffer without activity ends. The run takes the source
+#                   duration divided by the speed: 20 minutes.
 #   slow-rungs      a 90 s 720p source transcoded by two ProcAV rungs with the
 #                   x264 placebo preset and one decode and one encode thread
 #                   each, slower than real time on any host; same expectations,
@@ -75,18 +78,15 @@ fi
 
 mode=${MIST_DRAIN_MODE:-empty-original}
 # The buffer window (the stream's DVR setting) of the slow producer modes, in ms.
-buffer_window=50000
+buffer_window=20000
 case "$mode" in
   empty-original) source_duration=20 ;;
   slow-sink) source_duration=90 ;;
   stuck-sink) source_duration=20 ;;
   buffer-killed) source_duration=60 ;;
   late-audio | one-frame | after-drain) source_duration=2 ;;
-  slow-producer) source_duration=${MIST_DRAIN_SOURCE_DURATION:-120} ;;
-  slow-rungs)
-    source_duration=${MIST_DRAIN_SOURCE_DURATION:-90}
-    buffer_window=20000
-    ;;
+  slow-producer) source_duration=${MIST_DRAIN_SOURCE_DURATION:-60} ;;
+  slow-rungs) source_duration=${MIST_DRAIN_SOURCE_DURATION:-90} ;;
   *)
     echo "unknown MIST_DRAIN_MODE $mode" >&2
     exit 2

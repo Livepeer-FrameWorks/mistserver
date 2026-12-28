@@ -834,7 +834,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                                                   exec_tgts.get('MistProcAV')]
       test('A processing feed waits for a Livepeer producer at 0.05x and the recording holds every track',
            processingdraintest, args: processingslowargs, env: {'MIST_DRAIN_MODE': 'slow-producer'},
-           suite: 'Processing', timeout: 4800, is_parallel: test_isolation, priority: 10)
+           suite: 'Processing', timeout: 2700, is_parallel: test_isolation, priority: 10)
       test('A processing feed waits for ProcAV rungs slower than real time and the recording holds every track',
            processingdraintest, args: processingslowargs, env: {'MIST_DRAIN_MODE': 'slow-rungs'},
            suite: 'Processing', timeout: 2400, is_parallel: test_isolation)
