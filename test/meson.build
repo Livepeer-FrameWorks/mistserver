@@ -2151,6 +2151,8 @@ streamnametest = executable('streamnametest', 'stream_name_unit.cpp', header_tgt
 test('A stream name cannot leave its folder or change a command', streamnametest, suite: 'Util')
 tsprivatereadinesstest = executable('tsprivatereadinesstest', 'ts_private_readiness_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Unknown private PIDs do not delay H264 AAC transport readiness', tsprivatereadinesstest, suite: 'TS')
+tsptsdtswraptest = executable('tsptsdtswraptest', 'ts_pts_dts_wrap_unit.cpp', header_tgts, dependencies: libmist_dep)
+test('A TS frame keeps its decode time and offset when its PTS wraps before its DTS', tsptsdtswraptest, suite: 'TS')
 
 livepeersourcefixture = executable('livepeersourcefixture', 'livepeer_source_fixture.cpp', header_tgts, dependencies: libmist_dep)
 if exec_tgts.has_key('MistProcLivepeer')

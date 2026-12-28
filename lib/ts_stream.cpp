@@ -275,6 +275,9 @@ namespace TS{
   }
 
   uint64_t decodePTS(const char *data);
+  /// The presentation offset of a frame from its presentation and decode times (ms), across a
+  /// 33-bit wrap between them; false if the decode time is after the presentation time.
+  bool presentationOffset(uint64_t presentation, uint64_t decode, int64_t & offset);
 
   void Stream::add(char *newPack, uint64_t bytePos){
     Packet newPacket;
@@ -316,7 +319,9 @@ namespace TS{
     uint64_t timeStamp = decodePTS(pes + 9);
     if (((pes[7] & 0xC0) >> 6) & 0x01) {
       if (len < 19) { return; }
-      timeStamp = std::min(timeStamp, decodePTS(pes + 14));
+      const uint64_t decode = decodePTS(pes + 14);
+      int64_t offset;
+      if (presentationOffset(timeStamp, decode, offset)) { timeStamp = decode; }
     }
     timeStamp += addedRolloverCount[tid] * TS_PTS_ROLLOVER;
     uint64_t & last = addedMs[tid];
@@ -523,6 +528,19 @@ namespace TS{
     return false;
   }
 
+  bool presentationOffset(uint64_t presentation, uint64_t decode, int64_t & offset) {
+    if (presentation >= decode) {
+      offset = presentation - decode;
+      return true;
+    }
+    // The presentation time wrapped at 2^33 ticks before the decode time of the same frame did.
+    if (decode - presentation > 0.9 * TS_PTS_ROLLOVER) {
+      offset = presentation + TS_PTS_ROLLOVER - decode;
+      return true;
+    }
+    return false;
+  }
+
   uint64_t decodePTS(const char *data){
     uint64_t time;
     time = ((data[0] >> 1) & 0x07);
@@ -673,14 +691,13 @@ namespace TS{
         timeStamp = decodePTS(pesHeader + pesOffset);
         pesOffset += 5;
         if (((pesHeader[7] & 0xC0) >> 6) & 0x01){// Check for DTS presence (yes, only if PTS present)
-          timeOffset = timeStamp;
+          const uint64_t presentation = timeStamp;
           timeStamp = decodePTS(pesHeader + pesOffset);
           pesOffset += 5;
-          if (timeStamp > timeOffset){
+          if (!presentationOffset(presentation, timeStamp, timeOffset)) {
             WARN_MSG("TS packet invalid: DTS > PTS. Ignoring DTS value.");
-            timeStamp = timeOffset;
-          }else{
-            timeOffset -= timeStamp;
+            timeStamp = presentation;
+            timeOffset = 0;
           }
         }
       }
