@@ -95,6 +95,10 @@ jobs:
           work-dir: ${{ runner.temp }}/onnx-build/cpu
           runtime-distribution: onnxruntime-linux-x64
 
+      # The tests run side by side only where each can have its own namespaces, which meson setup checks.
+      - name: Allow user namespaces for the tests
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Build with coverage
         env:
           PKG_CONFIG_PATH: ${{ github.workspace }}/.deps/onnx/cpu/lib/pkgconfig
@@ -110,6 +114,7 @@ jobs:
           grep -qE 'NDI:[[:space:]]+COMPILED' build/meson-logs/meson-log.txt || { echo "::error::NDI support was not compiled"; exit 1; }
           grep -qE 'ONVIF camera discovery:[[:space:]]+YES' build/meson-logs/meson-log.txt || { echo "::error::ONVIF support was not built"; exit 1; }
           grep -qE 'ONNX AI processing:[[:space:]]+YES \(profile=cpu\)' build/meson-logs/meson-log.txt || { echo "::error::ONNX CPU support was not built"; exit 1; }
+          grep -q 'Tests run side by side in namespaces: YES' build/meson-logs/meson-log.txt || { echo "::error::tests cannot be isolated here and would run one at a time"; exit 1; }
           ninja -C build
           test -x build/MistProcONNX
 
@@ -219,6 +224,10 @@ jobs:
           work-dir: ${{ runner.temp }}/onnx-build/cpu
           runtime-distribution: onnxruntime-linux-x64
 
+      # The tests run side by side only where each can have its own namespaces, which meson setup checks.
+      - name: Allow user namespaces for the tests
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Build with ASan
         env:
           PKG_CONFIG_PATH: ${{ github.workspace }}/.deps/onnx/cpu/lib/pkgconfig
@@ -233,6 +242,7 @@ jobs:
           grep -qE 'NDI:[[:space:]]+COMPILED' build-asan/meson-logs/meson-log.txt || { echo "::error::NDI support was not compiled"; exit 1; }
           grep -qE 'ONVIF camera discovery:[[:space:]]+YES' build-asan/meson-logs/meson-log.txt || { echo "::error::ONVIF support was not built"; exit 1; }
           grep -qE 'ONNX AI processing:[[:space:]]+YES \(profile=cpu\)' build-asan/meson-logs/meson-log.txt || { echo "::error::ONNX CPU support was not built"; exit 1; }
+          grep -q 'Tests run side by side in namespaces: YES' build-asan/meson-logs/meson-log.txt || { echo "::error::tests cannot be isolated here and would run one at a time"; exit 1; }
           ninja -C build-asan
           test -x build-asan/MistProcONNX
 

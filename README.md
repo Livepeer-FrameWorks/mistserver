@@ -74,6 +74,12 @@ output names the file. So do most changes in `lib/`, because every binary links 
 MIST_RUN_MEDIA_TESTS=1 meson test -C build --print-errorlogs
 ```
 
+On Linux the tests run side by side, each with its own network, shared memory, processes and `/tmp`
+(`test/isolated_test.py`). This needs user namespaces, or root with `CAP_SYS_ADMIN`; `meson setup` prints
+`Tests run side by side in namespaces: YES` when it works. Elsewhere, such as on macOS, tests that share those
+things run one at a time. On Ubuntu 24.04 `sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` allows user
+namespaces, and a Docker container needs `--privileged`. Run `meson setup --reconfigure build` after changing that.
+
 Package file list
 =================
 

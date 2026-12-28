@@ -209,6 +209,7 @@ if sys.platform.startswith('linux'):
         'With the network off the sandbox also refuses io_uring',
         'The sandbox acts on kernels without Landlock or with older Landlock as its policy says',
         'Many threads start configured commands through their sandbox at once',
+        'Tests side by side share no ports, shared memory, processes or temporary files',
     })
 missing = sorted(required - names)
 assert not missing, 'required regression tests are absent: ' + ', '.join(missing)

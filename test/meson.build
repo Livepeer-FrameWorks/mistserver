@@ -1,3 +1,16 @@
+# On Linux isolated_test.py gives every test its own network, shared memory, processes and temporary
+# folder. A test that needs that to run beside others sets `is_parallel: test_isolation`, so it runs
+# alone where namespaces are not available. A test that judges how long something takes, or that
+# needs the network of the host, always runs alone, after the others.
+test_isolation = false
+if host_machine.system() == 'linux'
+  isolation_probe = run_command(find_program('python3'), files('isolated_test.py'), '--probe', check: false)
+  test_isolation = isolation_probe.returncode() == 0
+  message('Tests run side by side in namespaces: ' + (test_isolation ? 'YES' : 'NO, ' + (isolation_probe.stdout() + isolation_probe.stderr()).strip()))
+endif
+after_parallel = -10
+host_network = {'MIST_TEST_HOST_NETWORK': '1'}
+
 # Testing binaries that are not unit tests, but intended for manual use
 convertertest = executable('convertertest', 'converter.cpp', header_tgts, dependencies: libmist_dep)
 urireadertest = executable('urireadertest', 'urireader.cpp', header_tgts, dependencies: libmist_dep)
@@ -43,16 +56,17 @@ test('A blocking send ends on a stop or a destination that accepts nothing for i
      socketsendstalltest, suite: 'Sockets', timeout: 90)
 
 sourceaddresstest = executable('sourceaddresstest', 'source_address_unit.cpp', header_tgts, dependencies: libmist_dep)
-test('Sources reach public hosts and their own host only', sourceaddresstest, suite: 'HTTP', is_parallel: false)
+test('Sources reach public hosts and their own host only', sourceaddresstest, env: host_network, suite: 'HTTP',
+     is_parallel: test_isolation, priority: after_parallel)
 if exec_tgts.has_key('MistInTS')
   test('An SRT source read through srt-live-transmit follows the source address rules', find_program('python3'),
        args: [files('input_srt_source_address_integration.py'), meson.project_build_root()],
-       depends: [exec_tgts['MistInTS']], suite: 'SRT', timeout: 60, is_parallel: false)
+       depends: [exec_tgts['MistInTS']], suite: 'SRT', timeout: 60, is_parallel: test_isolation)
 endif
 
 pushtargetpolicytest = executable('pushtargetpolicytest', 'push_target_policy_unit.cpp', header_tgts,
                                   dependencies: libmist_dep)
-test('Pushes reach the destinations their stream allows', pushtargetpolicytest, suite: 'HTTP')
+test('Pushes reach the destinations their stream allows', pushtargetpolicytest, env: host_network, suite: 'HTTP')
 
 logtargettest = executable('logtargettest', 'log_target_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Push targets are logged without keys', logtargettest, suite: 'HTTP')
@@ -176,25 +190,25 @@ dtscunixzerotest = executable('dtscunixzerotest', 'dtsc_unixzero_unit.cpp', head
 test('DTSC preserves the authoritative Unix clock for live DVR', dtscunixzerotest, suite: 'DTSC')
 
 commsrollinglayouttest = executable('commsrollinglayouttest', 'comms_rolling_layout_unit.cpp', header_tgts, dependencies: libmist_dep)
-test('Sessions register on the statistics page a previous release created', commsrollinglayouttest, suite: 'Comms', is_parallel: false)
+test('Sessions register on the statistics page a previous release created', commsrollinglayouttest, suite: 'Comms', is_parallel: test_isolation)
 commsstatssegmentstest = executable('commsstatssegmentstest', 'comms_stats_segments_unit.cpp', header_tgts,
                                     dependencies: libmist_dep)
 test('A controller start publishes a full-layout statistics segment beside the legacy page', commsstatssegmentstest,
-     args: ['legacy-start'], suite: 'Comms', is_parallel: false)
+     args: ['legacy-start'], suite: 'Comms', is_parallel: test_isolation)
 test('Drained retiring statistics segments close and are unlinked after the grace period', commsstatssegmentstest,
-     args: ['retire'], suite: 'Comms', is_parallel: false)
+     args: ['retire'], suite: 'Comms', is_parallel: test_isolation)
 test('A rolling restart finds every statistics segment through the index', commsstatssegmentstest,
-     args: ['restart'], suite: 'Comms', is_parallel: false)
+     args: ['restart'], suite: 'Comms', is_parallel: test_isolation)
 test('Sessions use the legacy statistics page until an index exists', commsstatssegmentstest,
-     args: ['no-index'], suite: 'Comms', is_parallel: false)
+     args: ['no-index'], suite: 'Comms', is_parallel: test_isolation)
 test('A closed statistics segment sends sessions to the current one', commsstatssegmentstest,
-     args: ['closed'], suite: 'Comms', is_parallel: false)
+     args: ['closed'], suite: 'Comms', is_parallel: test_isolation)
 test('The statistics index rejects invalid entries and torn reads', commsstatssegmentstest,
-     args: ['index'], suite: 'Comms', is_parallel: false)
+     args: ['index'], suite: 'Comms', is_parallel: test_isolation)
 controllerstatepagetest = executable('controllerstatepagetest', 'controller_state_page_unit.cpp', header_tgts,
                                      dependencies: libmist_dep)
 test('Controller state pages with another layout are recreated', controllerstatepagetest, suite: 'Comms',
-     is_parallel: false)
+     is_parallel: test_isolation)
 
 dtscresumetest = executable('dtscresumetest', 'dtsc_resume_unit.cpp', header_tgts, dependencies: libmist_dep)
 dtscbitratetest = executable('dtscbitratetest', 'dtsc_bitrate_unit.cpp', header_tgts, dependencies: libmist_dep)
@@ -298,11 +312,11 @@ if host_machine.system() == 'linux'
   sessionsecondboundarytest = find_program('session_start_second_boundary_integration.sh')
   test('A session that boots across a second boundary stays up', sessionsecondboundarytest,
        args: [exec_tgts.get('MistController'), exec_tgts.get('MistSession'), clockstep_preload],
-       suite: 'Controller', timeout: 30, is_parallel: false)
+       suite: 'Controller', timeout: 30, is_parallel: test_isolation)
   sessionstoplocktest = find_program('session_stop_registration_lock_integration.sh')
   test('A session waiting for a registration lock left taken stops on SIGTERM', sessionstoplocktest,
        args: [exec_tgts.get('MistSession'), commsstatssegmentstest],
-       suite: 'Comms', timeout: 30, is_parallel: false)
+       suite: 'Comms', timeout: 30, is_parallel: test_isolation)
 endif
 
 ffmpeg_program = find_program('ffmpeg', required: false)
@@ -317,7 +331,7 @@ if host_machine.system() == 'linux' and ffmpeg_program.found()
               resolverunavailable_preload],
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInBuffer'),
                  exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke')],
-       suite: 'Controller', timeout: 90, is_parallel: false)
+       suite: 'Controller', timeout: 90, is_parallel: test_isolation)
 endif
 ffprobe_program = find_program('ffprobe', required: false)
 startup_timeout_program = find_program('timeout', 'gtimeout', required: false)
@@ -326,23 +340,23 @@ if startup_timeout_program.found()
   test('Input startup failures publish specific exit reasons', inputstartfailuretest,
        args: [exec_tgts.get('MistController'), exec_tgts.get('MistInBuffer'),
               exec_tgts.get('MistInRawGenerator'), startup_timeout_program],
-       suite: 'Inputs', timeout: 60, is_parallel: false)
+       suite: 'Inputs', timeout: 60, is_parallel: test_isolation)
   controllerstartupstoptest = find_program('controller_startup_stop_integration.sh')
   test('A controller told to stop during startup stops', controllerstartupstoptest,
        args: [exec_tgts.get('MistController')],
-       suite: 'Controller', timeout: 30, is_parallel: false)
+       suite: 'Controller', timeout: 30, is_parallel: test_isolation)
   nuke_verbose_fixture = executable('nuke_verbose_fixture', 'nuke_verbose_fixture.cpp', header_tgts,
                                       dependencies: libmist_dep)
   nukerestarttest = find_program('nuke_restart_integration.sh')
   test('A nuke leaves a stream generation that started during it alone', nukerestarttest,
        args: [exec_tgts.get('MistController'), exec_tgts.get('MistInBuffer'),
               nuke_verbose_fixture, startup_timeout_program],
-       suite: 'Inputs', timeout: 30, is_parallel: false)
+       suite: 'Inputs', timeout: 30, is_parallel: test_isolation)
   nukerestartwaittest = find_program('nuke_restart_wait_integration.sh')
   test('A nuke holds its stream at shutting down until it is done', nukerestartwaittest,
        args: [exec_tgts.get('MistController'), exec_tgts.get('MistInBuffer'),
               nuke_verbose_fixture, startup_timeout_program],
-       suite: 'Inputs', timeout: 30, is_parallel: false)
+       suite: 'Inputs', timeout: 30, is_parallel: test_isolation)
 endif
 if ffmpeg_program.found() and ffprobe_program.found()
   bframecliptest = find_program('bframe_clip_integration.sh')
@@ -351,14 +365,14 @@ if ffmpeg_program.found() and ffprobe_program.found()
               exec_tgts.get('MistInMP4'), exec_tgts.get('MistOutMP4'),
               exec_tgts.get('MistSession'), exec_tgts.get('MistUtilLog'),
               exec_tgts.get('MistUtilNuke')],
-       suite: 'MP4', timeout: 90, is_parallel: false)
+       suite: 'MP4', timeout: 90, is_parallel: test_isolation)
   if startup_timeout_program.found()
     bootingsegmenttest = find_program('booting_buffer_segment_integration.sh')
     test('Segmented recordings started before the buffer begin with a whole first segment', bootingsegmenttest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
                 exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistUtilNuke'), startup_timeout_program],
-         suite: 'Streams', timeout: 60, is_parallel: false)
+         suite: 'Streams', timeout: 60, is_parallel: test_isolation)
   endif
   liveebmlrecordingtest = find_program('live_ebml_recording_integration.sh')
   test('Live EBML recordings finalize complete clusters', liveebmlrecordingtest,
@@ -366,7 +380,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
               exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
               exec_tgts.get('MistOutEBML'), exec_tgts.get('MistSession'),
               exec_tgts.get('MistUtilLog'), exec_tgts.get('MistUtilNuke')],
-       suite: 'EBML', timeout: 90, is_parallel: false)
+       suite: 'EBML', timeout: 90, is_parallel: test_isolation)
   foreach parameter_set : ['pps', 'sps']
     test('A TS recording of H264 repeating only its ' + parameter_set + ' on keyframes plays back with video',
          find_program('python3'),
@@ -375,7 +389,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
          depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInFLV'), exec_tgts.get('MistInHLS'),
                    exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistOutEBML'), exec_tgts.get('MistSession'),
                    exec_tgts.get('MistUtilNuke')],
-         suite: 'TS', timeout: 180, is_parallel: false)
+         suite: 'TS', timeout: 180, is_parallel: test_isolation)
   endforeach
   foreach video_timing : ['late', 'header-first', 'early-end', 'vod-gaps']
     test('A TS recording and its Matroska remux keep all media with ' + video_timing + ' video',
@@ -386,7 +400,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                    exec_tgts.get('MistInHLS'), exec_tgts.get('MistOutRTMP'), exec_tgts.get('MistOutHTTP'),
                    exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistOutEBML'), exec_tgts.get('MistSession'),
                    exec_tgts.get('MistUtilNuke')],
-         suite: 'TS', timeout: 240, is_parallel: false)
+         suite: 'TS', timeout: 240, is_parallel: test_isolation)
   endforeach
   ebmlseekintegrationtest = find_program('ebml_seek_integration.sh')
   test('EBML audio ahead of video loads from its first packet', ebmlseekintegrationtest,
@@ -402,45 +416,45 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistInMP4'), exec_tgts.get('MistOutMP4'),
                 exec_tgts.get('MistSession'), exec_tgts.get('MistUtilLog'),
                 exec_tgts.get('MistUtilNuke'), timeout_program],
-         suite: 'MP4', timeout: 120, is_parallel: false)
+         suite: 'MP4', timeout: 120, is_parallel: test_isolation)
     dtshintegritytest = find_program('dtsh_sidecar_integrity_integration.sh')
     test('Inputs use DTSH sidecars that describe their source and write them whole', dtshintegritytest,
          args: [ffmpeg_program, exec_tgts.get('MistController'), exec_tgts.get('MistInMP4'), timeout_program],
-         suite: 'MP4', timeout: 120, is_parallel: false)
+         suite: 'MP4', timeout: 120, is_parallel: test_isolation)
     test('Inputs regenerate a cached header read from a URL that does not describe their source',
          find_program('dtsh_url_mismatch_integration.sh'),
          args: [ffmpeg_program, exec_tgts.get('MistController'), exec_tgts.get('MistInEBML'),
                 exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistUtilNuke'), timeout_program],
          depends: [exec_tgts.get('MistSession')],
-         suite: 'EBML', timeout: 300, is_parallel: false)
+         suite: 'EBML', timeout: 300, is_parallel: test_isolation)
     test('MP4 inputs find samples in time linear in the samples they index and read',
          find_program('mp4_page_seek_integration.sh'),
          args: [ffmpeg_program, exec_tgts.get('MistController'), exec_tgts.get('MistInMP4'),
                 exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistUtilNuke'), timeout_program],
-         suite: 'MP4', timeout: 900, is_parallel: false)
+         suite: 'MP4', timeout: 900, is_parallel: test_isolation, priority: after_parallel)
     test('VOD HLS pages carry the header times of segments after a timestamp discontinuity',
          find_program('hls_vod_discontinuity_integration.sh'),
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'), exec_tgts.get('MistInHLS'),
                 exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistUtilNuke'), timeout_program],
-         suite: 'HLS', timeout: 600, is_parallel: false)
+         suite: 'HLS', timeout: 600, is_parallel: test_isolation)
     recordingtrackreplacedtest = find_program('recording_track_replaced_integration.sh')
     test('A recording continues across a reconnect that resumes its tracks', recordingtrackreplacedtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInBuffer'), exec_tgts.get('MistOutRTMP'),
                 exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistUtilNuke'), timeout_program],
-         suite: 'Streams', timeout: 90, is_parallel: false)
+         suite: 'Streams', timeout: 90, is_parallel: test_isolation)
     test('A recording ends cleanly when a reconnect replaces its video track', recordingtrackreplacedtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInBuffer'), exec_tgts.get('MistOutRTMP'),
                 exec_tgts.get('MistOutHTTPTS'), exec_tgts.get('MistUtilNuke'), timeout_program],
          env: {'MIST_REPUBLISH_RESOLUTION': '640x360'},
-         suite: 'Streams', timeout: 90, is_parallel: false)
+         suite: 'Streams', timeout: 90, is_parallel: test_isolation)
     liverecordingresumetest = find_program('live_recording_resume_integration.sh')
     test('A scheduled live recording waits for a publisher that resumes', liverecordingresumetest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInBuffer'), exec_tgts.get('MistOutRTMP'),
                 exec_tgts.get('MistOutEBML'), exec_tgts.get('MistUtilNuke'), timeout_program],
-         suite: 'Streams', timeout: 120, is_parallel: false)
+         suite: 'Streams', timeout: 120, is_parallel: test_isolation)
     curl_program = find_program('curl', required: false)
     if curl_program.found()
       restreampushtest = find_program('restream_push_integration.sh')
@@ -448,12 +462,12 @@ if ffmpeg_program.found() and ffprobe_program.found()
            args: [ffmpeg_program, ffprobe_program, curl_program, exec_tgts.get('MistController'),
                   exec_tgts.get('MistInBuffer'), exec_tgts.get('MistOutRTMP'),
                   exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke'), timeout_program],
-           suite: 'Streams', timeout: 90, is_parallel: false)
+           suite: 'Streams', timeout: 90, is_parallel: test_isolation)
       pushrewritetest = find_program('http_push_rewrite_integration.sh')
       test('A Matroska PUT renamed by PUSH_REWRITE is admitted once and answered 200', pushrewritetest,
            args: [ffmpeg_program, curl_program, exec_tgts.get('MistController'),
                   exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistOutEBML'), exec_tgts.get('MistUtilNuke')],
-           suite: 'EBML', timeout: 60, is_parallel: false)
+           suite: 'EBML', timeout: 60, is_parallel: test_isolation)
     endif
     if curl_program.found() and exec_tgts.has_key('MistOutWebRTC')
       webrtcwhipsetuptest = find_program('webrtc_whip_setup_integration.sh')
@@ -461,7 +475,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
            args: [ffmpeg_program, curl_program, exec_tgts.get('MistController'),
                   exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistOutWebRTC'),
                   exec_tgts.get('MistUtilNuke'), timeout_program],
-           suite: 'WebRTC', timeout: 90, is_parallel: false)
+           suite: 'WebRTC', timeout: 90, is_parallel: test_isolation)
     endif
     livepeerstub = executable('livepeerbroadcasterstub', 'livepeer_broadcaster_stub.cpp')
     livepeervodtest = find_program('livepeer_vod_integration.sh')
@@ -472,7 +486,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistSession'), exec_tgts.get('MistUtilLog'),
                 exec_tgts.get('MistUtilNuke'), livepeerstub, timeout_program,
                 livepeerprocstateprobe],
-         suite: 'Processing', timeout: 120, is_parallel: false)
+         suite: 'Processing', timeout: 120, is_parallel: test_isolation)
     test('A rejected VOD Livepeer segment is not sent to its broadcaster again', livepeervodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
@@ -481,7 +495,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistUtilNuke'), livepeerstub, timeout_program,
                 livepeerprocstateprobe],
          env: ['LIVEPEER_STUB_REJECT_FIRST=1'],
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('Livepeer re-posts a segment the gateway has no result for yet', livepeervodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
@@ -490,7 +504,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistUtilNuke'), livepeerstub, timeout_program,
                 livepeerprocstateprobe],
          env: ['LIVEPEER_STUB_NO_RESULT_FIRST=1'],
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('A VOD Livepeer segment that misses its budget is sent again and transcoded', livepeervodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
@@ -499,7 +513,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistUtilNuke'), livepeerstub, timeout_program,
                 livepeerprocstateprobe],
          env: ['LIVEPEER_TEST_VOD_LATE_SEGMENT=1'],
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('Livepeer VOD drain covers three resend budgets after source EOF', livepeervodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
@@ -508,7 +522,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistUtilNuke'), livepeerstub, timeout_program,
                 livepeerprocstateprobe],
          env: ['LIVEPEER_TEST_VOD_MULTI_BUDGET=1'],
-         suite: 'Processing', timeout: 240, is_parallel: false)
+         suite: 'Processing', timeout: 240, is_parallel: test_isolation)
     test('A VOD Livepeer job falls back after consecutive budgets are missed', livepeervodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
@@ -517,7 +531,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistUtilNuke'), livepeerstub, timeout_program,
                 livepeerprocstateprobe],
          env: ['LIVEPEER_TEST_VOD_GATEWAY_DOWN=1'],
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('Livepeer upload threads failing on one gateway switch once and drop no segment', livepeervodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
@@ -526,7 +540,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistUtilNuke'), livepeerstub, timeout_program,
                 livepeerprocstateprobe],
          env: ['LIVEPEER_TEST_FAILING_GATEWAY=1'],
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('A restarted Livepeer process continues a processing stream after what it produced', livepeervodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
@@ -535,7 +549,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistUtilNuke'), livepeerstub, timeout_program,
                 livepeerprocstateprobe],
          env: ['LIVEPEER_TEST_KILL_MIDWAY=1'],
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('A recording waiting for its header reports a lost buffer when the buffer is killed', livepeervodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
@@ -544,7 +558,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistUtilNuke'), livepeerstub, timeout_program,
                 livepeerprocstateprobe],
          env: ['LIVEPEER_TEST_HEADER_BUFFER_KILLED=1'],
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('A recording waiting for its header keeps waiting while its buffer is busy in a slow trigger', livepeervodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
@@ -554,7 +568,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 livepeerprocstateprobe],
          env: ['LIVEPEER_TEST_SLOW_REPLACE=1'],
          depends: [exec_tgts.get('MistUtilTrigger')],
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('A processing recording starts every video track, a late rendition included, with a keyframe', livepeervodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
@@ -563,7 +577,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistUtilNuke'), livepeerstub, timeout_program,
                 livepeerprocstateprobe],
          env: ['LIVEPEER_TEST_UNALIGNED_KEYS=1'],
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     livepeerlivetest = find_program('livepeer_live_integration.sh')
     livepeerliveargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                         exec_tgts.get('MistInBuffer'), exec_tgts.get('MistOutRTMP'),
@@ -571,56 +585,56 @@ if ffmpeg_program.found() and ffprobe_program.found()
                         exec_tgts.get('MistUtilNuke'), livepeerstub]
     test('Live Livepeer keeps running through a long gateway stall', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'backpressure'},
-         suite: 'Processing', timeout: 180, is_parallel: false)
+         suite: 'Processing', timeout: 180, is_parallel: test_isolation)
     test('A stopped Livepeer process exits without waiting for stalled uploads', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'stop-stall'},
-         suite: 'Processing', timeout: 120, is_parallel: false)
+         suite: 'Processing', timeout: 120, is_parallel: test_isolation, priority: after_parallel)
     test('A killed live Livepeer process is restarted on the next buffer tick', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'restart'},
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
     test('A killed live Livepeer process continues its rendition track', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'kill-resume'},
-         suite: 'Processing', timeout: 180, is_parallel: false)
+         suite: 'Processing', timeout: 180, is_parallel: test_isolation)
     test('A live Livepeer restart in another resolution replaces its rendition explicitly', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'resolution'},
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('A stalled and killed live Livepeer process continues its rendition track', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'stall-kill'},
-         suite: 'Processing', timeout: 210, is_parallel: false)
+         suite: 'Processing', timeout: 210, is_parallel: test_isolation)
     test('A live stream whose publisher left stops without restarting its processes', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'live-end'},
-         suite: 'Processing', timeout: 180, is_parallel: false)
+         suite: 'Processing', timeout: 180, is_parallel: test_isolation)
     test('A resumable live stream restarts its processes only for a returning publisher', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'live-end-resume'},
-         suite: 'Processing', timeout: 180, is_parallel: false)
+         suite: 'Processing', timeout: 180, is_parallel: test_isolation)
     test('A republished live stream\'s Livepeer process with a new job token continues its rendition', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'republish'},
-         suite: 'Processing', timeout: 180, is_parallel: false)
+         suite: 'Processing', timeout: 180, is_parallel: test_isolation)
     test('A live Livepeer segment that misses its budget is skipped without stopping the process', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'late-segment'},
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('A live Livepeer segment with a slow upload is re-posted within the budget that starts after it', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'slow-upload'},
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
     test('A live Livepeer process falls back after consecutive segments miss their budget', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'gateway-down'},
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     test('A live Livepeer session warm-up lets the first segment absorb a slow session setup', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'session-setup'},
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
     test('Without a session warm-up the first live Livepeer segment absorbs a slow session setup in its setup allowance', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'session-setup-no-warmup'},
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
     test('A live Livepeer process whose sessions are stopped exits without being killed', livepeerlivetest,
          args: livepeerliveargs, env: {'MIST_LIVEPEER_LIVE_MODE': 'stop-sessions'},
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
     if have_srt and exec_tgts.has_key('MistOutTSSRT')
       test('A live Livepeer process sends an SRT stream from segment 0', livepeerlivetest,
            args: livepeerliveargs,
            env: {'MIST_LIVEPEER_LIVE_MODE': 'srt-first-segment',
                  'MIST_LIVEPEER_TSSRT': exec_tgts.get('MistOutTSSRT').full_path()},
            depends: exec_tgts.get('MistOutTSSRT'),
-           suite: 'Processing', timeout: 150, is_parallel: false)
+           suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     endif
   endif
   if get_option('WITH_AV') and timeout_program.found()
@@ -631,7 +645,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistProcAV'), exec_tgts.get('MistOutEBML'),
                 exec_tgts.get('MistSession'), exec_tgts.get('MistUtilLog'),
                 exec_tgts.get('MistUtilNuke'), timeout_program],
-         suite: 'Processing', timeout: 120, is_parallel: false)
+         suite: 'Processing', timeout: 120, is_parallel: test_isolation)
     test('ProcAV drains its encoded VOD tail on source EOF', processrecordingtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInMP4'), exec_tgts.get('MistInBuffer'),
@@ -640,7 +654,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistUtilNuke'), timeout_program],
          env: {'MIST_PROCESS_EXPECT_EOF': '1', 'MIST_PROCESS_SOURCE_DURATION': '8',
                'MIST_PROCESS_SOURCE_BFRAMES': '2'},
-         suite: 'Processing', timeout: 120, is_parallel: false)
+         suite: 'Processing', timeout: 120, is_parallel: test_isolation)
     test('ProcAV exits cleanly when its source ends while its sink is between frames', processrecordingtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInMP4'), exec_tgts.get('MistInBuffer'),
@@ -649,13 +663,13 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistUtilNuke'), timeout_program],
          env: {'MIST_PROCESS_ONLY': '1', 'MIST_PROCESS_SOURCE_DURATION': '0.04',
                'MIST_PROCESS_SOURCE_BFRAMES': '2'},
-         suite: 'Processing', timeout: 120, is_parallel: false)
+         suite: 'Processing', timeout: 120, is_parallel: test_isolation)
     boundedcuttest = find_program('bounded_cut_integration.sh')
     test('A bounded live cut over a stopped rendition ends without waiting for it', boundedcuttest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'), exec_tgts.get('MistInBuffer'),
                 exec_tgts.get('MistOutRTMP'), exec_tgts.get('MistProcAV'), exec_tgts.get('MistOutEBML'),
                 exec_tgts.get('MistUtilNuke'), timeout_program],
-         suite: 'Streams', timeout: 150, is_parallel: false)
+         suite: 'Streams', timeout: 150, is_parallel: test_isolation)
     if curl_program.found()
       sessionstoptest = find_program('process_session_stop_integration.sh')
       sessionstopargs = [ffmpeg_program, curl_program, exec_tgts.get('MistController'), exec_tgts.get('MistInBuffer'),
@@ -665,35 +679,35 @@ if ffmpeg_program.found() and ffprobe_program.found()
            args: [files('session_stop_cleanup_integration.py'), sessionstoptest] + sessionstopargs,
            env: {'MIST_SESSION_STOP_MODE': 'stop'},
            depends: [exec_tgts['MistController'], exec_tgts['MistInBuffer'], exec_tgts['MistOutRTMP'], exec_tgts['MistProcAV'], exec_tgts['MistProcThumbs'], exec_tgts['MistProcLivepeer'], exec_tgts['MistUtilNuke'], livepeerstub],
-           suite: 'Processing', timeout: 180, is_parallel: false)
+           suite: 'Processing', timeout: 180, is_parallel: test_isolation)
       test('Live processes whose sessions are stopped report it and are not restarted', sessionstoptest,
            args: sessionstopargs, env: {'MIST_SESSION_STOP_MODE': 'stop'},
-           suite: 'Processing', timeout: 150, is_parallel: false)
+           suite: 'Processing', timeout: 150, is_parallel: test_isolation)
       test('A publisher returning after its sessions were stopped gets its processes back', sessionstoptest,
            args: sessionstopargs, env: {'MIST_SESSION_STOP_MODE': 'stop-return'},
-           suite: 'Processing', timeout: 150, is_parallel: false)
+           suite: 'Processing', timeout: 150, is_parallel: test_isolation)
       test('A Livepeer process whose input session is stopped reports a stop, not a failure', sessionstoptest,
            args: sessionstopargs, env: {'MIST_SESSION_STOP_MODE': 'stop-sink'},
-           suite: 'Processing', timeout: 150, is_parallel: false)
+           suite: 'Processing', timeout: 150, is_parallel: test_isolation)
       test('A live process whose session ended while it stalled is started again', sessionstoptest,
            args: sessionstopargs, env: {'MIST_SESSION_STOP_MODE': 'expire'},
-           suite: 'Processing', timeout: 150, is_parallel: false)
+           suite: 'Processing', timeout: 150, is_parallel: test_isolation)
       test('Live processes at the end of their stream report a clean end and are not restarted', sessionstoptest,
            args: sessionstopargs, env: {'MIST_SESSION_STOP_MODE': 'live-end'},
-           suite: 'Processing', timeout: 150, is_parallel: false)
+           suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     endif
     processresumetest = find_program('process_resume_integration.sh')
     test('Restarted live processes continue their own output tracks', processresumetest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'), exec_tgts.get('MistInBuffer'),
                 exec_tgts.get('MistOutRTMP'), exec_tgts.get('MistProcAV'), exec_tgts.get('MistProcThumbs'),
                 exec_tgts.get('MistUtilNuke')],
-         suite: 'Processing', timeout: 150, is_parallel: false)
+         suite: 'Processing', timeout: 150, is_parallel: test_isolation)
     processavrepublishtest = find_program('process_av_republish_integration.sh')
     test('Audio ProcAV survives a live republish that replaces track 0', processavrepublishtest,
          args: [ffmpeg_program, exec_tgts.get('MistController'), exec_tgts.get('MistInBuffer'),
                 exec_tgts.get('MistOutRTMP'), exec_tgts.get('MistProcAV'),
                 exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke'), timeout_program],
-         suite: 'Processing', timeout: 120, is_parallel: false)
+         suite: 'Processing', timeout: 120, is_parallel: test_isolation)
     python_program = find_program('python3', required: false)
     if python_program.found()
       processingholdtest = find_program('processing_hold_integration.sh')
@@ -702,19 +716,19 @@ if ffmpeg_program.found() and ffprobe_program.found()
                             exec_tgts.get('MistProcThumbs'), exec_tgts.get('MistOutEBML'),
                             exec_tgts.get('MistUtilNuke'), timeout_program, python_program]
       test('Processing recordings keep the whole source through a slow sink', processingholdtest,
-           args: processingholdargs, suite: 'Processing', timeout: 420, is_parallel: false)
+           args: processingholdargs, suite: 'Processing', timeout: 420, is_parallel: test_isolation)
       test('A processing recording keeps the whole source while its sink stalls past the session timeout',
            processingholdtest, args: processingholdargs, env: {'MIST_HOLD_SINK_STALL': '20'},
-           suite: 'Processing', timeout: 420, is_parallel: false)
+           suite: 'Processing', timeout: 420, is_parallel: test_isolation)
       test('A processing recording with Thumbs tracks completes through feed pauses longer than a data wait',
            processingholdtest, args: processingholdargs,
            env: {'MIST_HOLD_RECORD_THUMBS': '1', 'MIST_HOLD_SOURCE_DURATION': '120', 'MIST_HOLD_SINK_SPEED': '0.6',
                  'MIST_HOLD_SINK_WAIT': '0'},
-           suite: 'Processing', timeout: 420, is_parallel: false)
+           suite: 'Processing', timeout: 420, is_parallel: test_isolation)
       test('A processing feed paused with a 10 s buffer window resumes for a recorder waiting on lookahead',
            processingholdtest, args: processingholdargs,
            env: {'MIST_HOLD_BUFFER_MS': '10000', 'MIST_HOLD_SOURCE_DURATION': '60'},
-           suite: 'Processing', timeout: 300, is_parallel: false)
+           suite: 'Processing', timeout: 300, is_parallel: test_isolation)
       processingpushholdtest = find_program('processing_push_hold_integration.sh')
       processingpushholdargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                                 exec_tgts.get('MistInBuffer'), exec_tgts.get('MistOutRTMP'),
@@ -722,13 +736,13 @@ if ffmpeg_program.found() and ffprobe_program.found()
                                 exec_tgts.get('MistUtilNuke'), timeout_program, python_program]
       test('An RTMP push into a processing stream waits for a slow recording', processingpushholdtest,
            args: processingpushholdargs, env: {'MIST_PUSH_HOLD_MODE': 'held'},
-           suite: 'Processing', timeout: 300, is_parallel: false)
+           suite: 'Processing', timeout: 300, is_parallel: test_isolation)
       test('An RTMP push that ends during a feed pause keeps the tail it left unread', processingpushholdtest,
            args: processingpushholdargs, env: {'MIST_PUSH_HOLD_MODE': 'tail'},
-           suite: 'Processing', timeout: 300, is_parallel: false)
+           suite: 'Processing', timeout: 300, is_parallel: test_isolation)
       test('An RTMP push into a processing stream that nothing holds goes at its own pace', processingpushholdtest,
            args: processingpushholdargs, env: {'MIST_PUSH_HOLD_MODE': 'unheld'},
-           suite: 'Processing', timeout: 120, is_parallel: false)
+           suite: 'Processing', timeout: 120, is_parallel: test_isolation)
       processingdtscpushholdtest = find_program('processing_dtsc_push_hold_integration.sh')
       processingdtscpushholdargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                                     exec_tgts.get('MistInMP4'), exec_tgts.get('MistInBuffer'),
@@ -736,13 +750,13 @@ if ffmpeg_program.found() and ffprobe_program.found()
                                     exec_tgts.get('MistOutEBML'), exec_tgts.get('MistUtilNuke'), timeout_program,
                                     python_program]
       test('A DTSC push that ends during a feed pause keeps the tail it left unread', processingdtscpushholdtest,
-           args: processingdtscpushholdargs, suite: 'Processing', timeout: 300, is_parallel: false)
+           args: processingdtscpushholdargs, suite: 'Processing', timeout: 300, is_parallel: test_isolation)
       test('A synchronous DTSC push that ends during a feed pause keeps the tail it left unread',
            processingdtscpushholdtest, args: processingdtscpushholdargs, env: {'MIST_DTSC_PUSH_SYNC': '1'},
-           suite: 'Processing', timeout: 300, is_parallel: false)
+           suite: 'Processing', timeout: 300, is_parallel: test_isolation)
       test('A DTSC push of small frames stops at the feed hold, not at the end of its last read',
            processingdtscpushholdtest, args: processingdtscpushholdargs,
-           env: {'MIST_DTSC_PUSH_SMALL_FRAMES': '1'}, suite: 'Processing', timeout: 300, is_parallel: false)
+           env: {'MIST_DTSC_PUSH_SMALL_FRAMES': '1'}, suite: 'Processing', timeout: 300, is_parallel: test_isolation)
       processingpipeholdtest = find_program('processing_pipe_hold_integration.sh')
       processingpipeholdargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                                 exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInH264'),
@@ -751,7 +765,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                                 exec_tgts.get('MistUtilNuke'), timeout_program, python_program, metakeepawayprobe]
       test('A ts-exec source into a processing stream waits for a slow recording', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts'},
-           suite: 'Processing', timeout: 420, is_parallel: false)
+           suite: 'Processing', timeout: 420, is_parallel: test_isolation)
       if is_variable('resolverunavailable_preload')
         # Where the resolver does not answer, nothing that starts the stream may wait for it: the
         # source runs at its own pace until the recording holds it.
@@ -760,44 +774,44 @@ if ffmpeg_program.found() and ffprobe_program.found()
              env: {'MIST_PIPE_HOLD_MODE': 'ts', 'LD_PRELOAD': resolverunavailable_preload.full_path(),
                    'MIST_TEST_RESOLVER_LOG': meson.current_build_dir() / 'pipe-hold-lookups.txt'},
              depends: [exec_tgts.get('MistSession'), resolverunavailable_preload],
-             suite: 'Processing', timeout: 420, is_parallel: false)
+             suite: 'Processing', timeout: 420, is_parallel: test_isolation)
       endif
       test('An mkv-exec source into a processing stream waits for a slow recording', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'mkv'},
-           suite: 'Processing', timeout: 420, is_parallel: false)
+           suite: 'Processing', timeout: 420, is_parallel: test_isolation)
       test('An HTTP TS pull into a processing stream waits for a slow recording as long as its server waits', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'http-ts'},
-           suite: 'Processing', timeout: 420, is_parallel: false)
+           suite: 'Processing', timeout: 420, is_parallel: test_isolation)
       test('An HTTP MKV pull into a processing stream waits for a slow recording as long as its server waits', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'http-mkv'},
-           suite: 'Processing', timeout: 420, is_parallel: false)
+           suite: 'Processing', timeout: 420, is_parallel: test_isolation)
       test('A ts-exec source into a processing stream that nothing holds goes at its own pace', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'unheld'},
-           suite: 'Processing', timeout: 120, is_parallel: false)
+           suite: 'Processing', timeout: 120, is_parallel: test_isolation)
       test('An HTTP pull of live MKV feeds a buffer', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'http-mkv-unheld'},
-           suite: 'Processing', timeout: 120, is_parallel: false)
+           suite: 'Processing', timeout: 120, is_parallel: test_isolation)
       test('Thumbs tracks of a ts-exec source that goes silent for 25 s do not count the silence as their jitter',
            processingpipeholdtest, args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts-silent'},
-           suite: 'Processing', timeout: 180, is_parallel: false)
+           suite: 'Processing', timeout: 180, is_parallel: test_isolation)
       test('Thumbs goes on to the end of a ts-exec source in a processing stream that goes silent for 25 s',
            processingpipeholdtest, args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts-silent-processing'},
-           suite: 'Processing', timeout: 180, is_parallel: false)
+           suite: 'Processing', timeout: 180, is_parallel: test_isolation)
       test('An h264-exec source into a processing stream waits for a slow recording and ends with every frame',
            processingpipeholdtest, args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'h264'},
-           suite: 'Processing', timeout: 420, is_parallel: false)
+           suite: 'Processing', timeout: 420, is_parallel: test_isolation)
       test('An h264-exec source that nothing holds ends at the end of its source', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'h264-unheld'},
-           suite: 'Processing', timeout: 120, is_parallel: false)
+           suite: 'Processing', timeout: 120, is_parallel: test_isolation)
       test('A new start of a processing stream right after its source ended replaces the buffer nothing reads',
            processingpipeholdtest, args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'restart'},
-           suite: 'Processing', timeout: 120, is_parallel: false)
+           suite: 'Processing', timeout: 120, is_parallel: test_isolation)
       test('A ts-exec source held by a feed pause stops when its buffer is killed', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'ts-buffer-killed'},
-           suite: 'Processing', timeout: 180, is_parallel: false)
+           suite: 'Processing', timeout: 180, is_parallel: test_isolation)
       test('An mkv-exec source held by a feed pause stops when its buffer is killed', processingpipeholdtest,
            args: processingpipeholdargs, env: {'MIST_PIPE_HOLD_MODE': 'mkv-buffer-killed'},
-           suite: 'Processing', timeout: 180, is_parallel: false)
+           suite: 'Processing', timeout: 180, is_parallel: test_isolation)
       processingdraintest = find_program('processing_drain_integration.sh')
       processingdrainargs = [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                              exec_tgts.get('MistInMP4'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'),
@@ -805,34 +819,34 @@ if ffmpeg_program.found() and ffprobe_program.found()
                              exec_tgts.get('MistUtilNuke'), timeout_program, python_program]
       test('Processing recordings write their header at source EOF despite an empty original', processingdraintest,
            args: processingdrainargs, env: {'MIST_DRAIN_MODE': 'empty-original'},
-           suite: 'Processing', timeout: 120, is_parallel: false)
+           suite: 'Processing', timeout: 120, is_parallel: test_isolation)
       test('Processing buffers stay up while a slow recorder drains after source EOF', processingdraintest,
            args: processingdrainargs, env: {'MIST_DRAIN_MODE': 'slow-sink'},
-           suite: 'Processing', timeout: 420, is_parallel: false)
+           suite: 'Processing', timeout: 420, is_parallel: test_isolation)
       test('Processing recordings stuck past the stale window report a lost buffer', find_program('python3'),
            args: [files('processing_drain_isolation.py'), processingdraintest] + processingdrainargs,
            env: {'MIST_DRAIN_MODE': 'stuck-sink'},
-           suite: 'Processing', timeout: 420, is_parallel: false)
+           suite: 'Processing', timeout: 420, is_parallel: test_isolation)
       test('Processing recordings whose buffer stops mid-drain report a lost buffer', processingdraintest,
            args: processingdrainargs, env: {'MIST_DRAIN_MODE': 'buffer-killed'},
-           suite: 'Processing', timeout: 300, is_parallel: false)
+           suite: 'Processing', timeout: 300, is_parallel: test_isolation)
       processingslowargs = processingdrainargs + [exec_tgts.get('MistProcLivepeer'), livepeerstub,
                                                   exec_tgts.get('MistProcAV')]
       test('A processing feed waits for a Livepeer producer at 0.05x and the recording holds every track',
            processingdraintest, args: processingslowargs, env: {'MIST_DRAIN_MODE': 'slow-producer'},
-           suite: 'Processing', timeout: 4800, is_parallel: false)
+           suite: 'Processing', timeout: 4800, is_parallel: test_isolation, priority: 10)
       test('A processing feed waits for ProcAV rungs slower than real time and the recording holds every track',
            processingdraintest, args: processingslowargs, env: {'MIST_DRAIN_MODE': 'slow-rungs'},
-           suite: 'Processing', timeout: 2400, is_parallel: false)
+           suite: 'Processing', timeout: 2400, is_parallel: test_isolation)
       test('Processing recordings of a very short source keep audio that starts after video', processingdraintest,
            args: processingdrainargs, env: {'MIST_DRAIN_MODE': 'late-audio'},
-           suite: 'Processing', timeout: 120, is_parallel: false)
+           suite: 'Processing', timeout: 120, is_parallel: test_isolation)
       test('Processing recordings keep a one-frame source video track', processingdraintest,
            args: processingdrainargs, env: {'MIST_DRAIN_MODE': 'one-frame'},
-           suite: 'Processing', timeout: 120, is_parallel: false)
+           suite: 'Processing', timeout: 120, is_parallel: test_isolation)
       test('Processing recordings started after the buffer drains read that buffer', processingdraintest,
            args: processingdrainargs, env: {'MIST_DRAIN_MODE': 'after-drain'},
-           suite: 'Processing', timeout: 120, is_parallel: false)
+           suite: 'Processing', timeout: 120, is_parallel: test_isolation)
     endif
     thumbnailvodtest = find_program('thumbnail_vod_integration.sh')
     test('Thumbnail VOD publishes JPEG, VTT, trigger, and HTTP artifacts', thumbnailvodtest,
@@ -840,49 +854,49 @@ if ffmpeg_program.found() and ffprobe_program.found()
                 exec_tgts.get('MistInMP4'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'), exec_tgts.get('MistProcThumbs'),
                 exec_tgts.get('MistOutThumbVTT'), exec_tgts.get('MistUtilNuke'),
                 timeout_program, files('capture_trigger.sh')],
-         suite: 'Processing', timeout: 45, is_parallel: false)
+         suite: 'Processing', timeout: 45, is_parallel: test_isolation)
     test('Thumbnail AV1 VOD publishes complete artifacts', thumbnailvodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInMP4'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'), exec_tgts.get('MistProcThumbs'),
                 exec_tgts.get('MistOutThumbVTT'), exec_tgts.get('MistUtilNuke'),
                 timeout_program, files('capture_trigger.sh')],
          env: {'MIST_THUMBNAIL_SOURCE_CODEC': 'AV1'},
-         suite: 'Processing', timeout: 45, is_parallel: false)
+         suite: 'Processing', timeout: 45, is_parallel: test_isolation)
     test('Thumbnail JPEG VOD publishes complete artifacts', thumbnailvodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInMP4'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'), exec_tgts.get('MistProcThumbs'),
                 exec_tgts.get('MistOutThumbVTT'), exec_tgts.get('MistUtilNuke'),
                 timeout_program, files('capture_trigger.sh')],
          env: {'MIST_THUMBNAIL_SOURCE_CODEC': 'JPEG'},
-         suite: 'Processing', timeout: 45, is_parallel: false)
+         suite: 'Processing', timeout: 45, is_parallel: test_isolation)
     test('A processed VOD longer than its buffer window gets a sprite from its start to its end', thumbnailvodtest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInMP4'), exec_tgts.get('MistInEBML'), exec_tgts.get('MistInBuffer'), exec_tgts.get('MistProcThumbs'),
                 exec_tgts.get('MistOutThumbVTT'), exec_tgts.get('MistUtilNuke'),
                 timeout_program, files('capture_trigger.sh')],
          env: {'MIST_THUMBNAIL_SOURCE_DURATION': '120'},
-         suite: 'Processing', timeout: 240, is_parallel: false)
+         suite: 'Processing', timeout: 240, is_parallel: test_isolation)
     test('Recording clock accepts millisecond VFR and rejects duplicate timestamps', find_program('python3'),
          args: [files('recording_clock_integration.py'), ffmpeg_program, ffprobe_program],
-         suite: 'JPEGReceiver', timeout: 45, is_parallel: false)
+         suite: 'JPEGReceiver', timeout: 45, is_parallel: test_isolation)
     jpegreceivertest = find_program('jpeg_receiver_integration.sh')
     test('JPEGReceiver transcodes complete real-time frame sequences', jpegreceivertest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistOutJPEGReceiver'), exec_tgts.get('MistOutEBML'),
                 exec_tgts.get('MistUtilNuke'), timeout_program],
-         suite: 'JPEGReceiver', timeout: 45, is_parallel: false)
+         suite: 'JPEGReceiver', timeout: 45, is_parallel: test_isolation)
     test('JPEGReceiver accepts 422 JPEG camera frames', jpegreceivertest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistOutJPEGReceiver'), exec_tgts.get('MistOutEBML'),
                 exec_tgts.get('MistUtilNuke'), timeout_program],
          env: {'MIST_JPEG_PIXEL_FORMAT': 'yuvj422p'},
-         suite: 'JPEGReceiver', timeout: 45, is_parallel: false)
+         suite: 'JPEGReceiver', timeout: 45, is_parallel: test_isolation)
     rawgeneratortest = find_program('raw_generator_integration.sh')
     test('RawGenerator publishes its advertised raw video stream', rawgeneratortest,
          args: [ffmpeg_program, ffprobe_program, exec_tgts.get('MistController'),
                 exec_tgts.get('MistInRawGenerator'), exec_tgts.get('MistOutEBML'),
                 exec_tgts.get('MistSession'), exec_tgts.get('MistUtilLog'), exec_tgts.get('MistUtilNuke')],
-         suite: 'RawGenerator', timeout: 45, is_parallel: false)
+         suite: 'RawGenerator', timeout: 45, is_parallel: test_isolation, priority: after_parallel)
     if have_onnx
       procstateprobe = executable('procstateprobe', 'proc_state_probe.cpp', header_tgts,
                                   dependencies: libmist_dep)
@@ -894,7 +908,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
                   exec_tgts.get('MistOutEBML'), exec_tgts.get('MistSession'),
                   exec_tgts.get('MistUtilLog'), exec_tgts.get('MistUtilNuke'),
                   exec_tgts.get('MistAnalyserEBML'), procstateprobe],
-           suite: 'Processing', timeout: 180, is_parallel: false)
+           suite: 'Processing', timeout: 180, is_parallel: test_isolation)
       perl_program = find_program('perl', required: false)
       if perl_program.found()
         streamfeedprobe = executable('streamfeedprobe', 'stream_feed_probe.cpp', header_tgts, dependencies: libmist_dep)
@@ -908,7 +922,8 @@ if ffmpeg_program.found() and ffprobe_program.found()
                       exec_tgts.get('MistProcONNX'), exec_tgts.get('MistOutEBML'), exec_tgts.get('MistSession'),
                       exec_tgts.get('MistUtilNuke'), exec_tgts.get('MistAnalyserEBML'), perl_program,
                       streamfeedprobe],
-               suite: 'Processing', timeout: 180, is_parallel: false)
+               suite: 'Processing', timeout: 180, is_parallel: test_isolation and mode[0] != 'av-latency',
+               priority: mode[0] == 'av-latency' ? after_parallel : 0)
         endforeach
       endif
     endif
@@ -933,7 +948,7 @@ test('HTTP triggers preserve typed actions and failure policy', triggerhttpinteg
 sessionenvspawntest = executable('sessionenvspawntest', 'session_env_spawn_unit.cpp', header_tgts,
                                  dependencies: libmist_dep)
 test('Concurrent session boots and triggers keep every child environment its own', sessionenvspawntest,
-     suite: ['Procs', 'Triggers'], timeout: 180, is_parallel: false)
+     suite: ['Procs', 'Triggers'], timeout: 180, is_parallel: test_isolation)
 
 sessionstartfailuretest = executable('sessionstartfailuretest', 'session_start_failure_unit.cpp', header_tgts,
                                      dependencies: libmist_dep)
@@ -1027,7 +1042,7 @@ streamstatepagetest = executable('streamstatepagetest', 'stream_state_page_unit.
 test('A stream state page stays mapped between reads and follows its inputs', streamstatepagetest, suite: 'Streams')
 streamtagstest = executable('streamtagstest', 'stream_tags_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('A tag-filtered trigger fires when the stream tags cannot be read', streamtagstest, suite: 'Streams',
-     is_parallel: false)
+     is_parallel: test_isolation)
 
 semaphoretimedwaittest = executable('semaphoretimedwaittest', 'semaphore_timed_wait_unit.cpp', header_tgts,
                                     dependencies: libmist_dep)
@@ -1046,31 +1061,31 @@ test('Replaced connectors wait for the previous listener to release its port', c
   connectorhandoverintegration = find_program('connector_handover_integration.sh')
   test('An idle HTTP listener releases its port when its settings change', connectorhandoverintegration,
        args: [exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
-       suite: 'Controller', timeout: 60, is_parallel: false)
+       suite: 'Controller', timeout: 60, is_parallel: test_isolation)
   statuscurl = find_program('curl', required: false)
   if statuscurl.found()
     statusplayrewritetest = find_program('http_status_play_rewrite_integration.sh')
     test('Stream info requests send the viewer origin, referer, token and User-Agent to PLAY_REWRITE', statusplayrewritetest,
          args: [statuscurl, exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
-         suite: 'Triggers', timeout: 60, is_parallel: false)
+         suite: 'Triggers', timeout: 60, is_parallel: test_isolation)
   endif
   controllerenvaccounttest = find_program('controller_env_account_integration.sh')
   test('The API account from the environment is stored and never reaches child processes', controllerenvaccounttest,
        args: [exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTP')],
-       suite: 'Controller', timeout: 60, is_parallel: false)
+       suite: 'Controller', timeout: 60, is_parallel: test_isolation)
   informationalflagstest = find_program('informational_flags_integration.sh')
   test('Every binary prints its version as one process and exits, under any name', informationalflagstest,
        args: [exec_tgts.get('MistController')], depends: exec_tgts.values(),
        env: {'MIST_INFORMATIONAL_ASAN': get_option('b_sanitize').contains('address') ? '1' : '0'},
-       suite: 'Controller', timeout: 120, is_parallel: false)
+       suite: 'Controller', timeout: 120, is_parallel: test_isolation)
   controllerangeltest = find_program('controller_angel_integration.sh')
   test('The controller angel runs one controller under any name', controllerangeltest,
        args: [exec_tgts.get('MistController')],
-       suite: 'Controller', timeout: 60, is_parallel: false)
+       suite: 'Controller', timeout: 60, is_parallel: test_isolation)
   controllerstatssegmentstest = find_program('controller_stats_segments_integration.sh')
   test('A controller beside a previous release\'s pages keeps its sessions and its own layout',
        controllerstatssegmentstest, args: [exec_tgts.get('MistController'), commsstatssegmentstest],
-       suite: 'Controller', timeout: 90, is_parallel: false)
+       suite: 'Controller', timeout: 90, is_parallel: test_isolation)
 
 bufferholdtest = executable('bufferholdtest', 'buffer_hold_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Processing recorders pin the buffer and pace the feed', bufferholdtest, suite: 'Processing')
@@ -1113,7 +1128,7 @@ if host_machine.system() != 'windows'
   test('A shared page that cannot be created does not crash its writer', sharedpageunavailabletest)
   test('The controller does not start without a trigger page', find_program('python3'),
        args: [files('required_page_integration.py'), exec_tgts.get('MistController')],
-       suite: 'Controller', timeout: 120, is_parallel: false)
+       suite: 'Controller', timeout: 120, is_parallel: test_isolation)
   triggerpageprobe = executable('triggerpageprobe', 'trigger_page_probe.cpp', header_tgts, dependencies: libmist_dep)
   foreach name, mode : {
     'Changing the triggers never hides a configured trigger': 'update',
@@ -1122,7 +1137,7 @@ if host_machine.system() != 'windows'
   }
     test(name, find_program('python3'),
          args: [files('trigger_page_update_integration.py'), mode, exec_tgts.get('MistController'), triggerpageprobe],
-         suite: 'Controller', timeout: 180, is_parallel: false)
+         suite: 'Controller', timeout: 180, is_parallel: test_isolation)
   endforeach
   streampageprobe = executable('streampageprobe', 'stream_page_probe.cpp', header_tgts, dependencies: libmist_dep)
   foreach name, mode : {
@@ -1135,7 +1150,7 @@ if host_machine.system() != 'windows'
   }
     test(name, find_program('python3'),
          args: [files('stream_page_update_integration.py'), mode, exec_tgts.get('MistController'), streampageprobe],
-         suite: 'Controller', timeout: 180, is_parallel: false)
+         suite: 'Controller', timeout: 180, is_parallel: test_isolation)
   endforeach
   foreach name, mode : {
     'The controller API needs a login from every client': 'account',
@@ -1143,7 +1158,7 @@ if host_machine.system() != 'windows'
   }
     test(name, find_program('python3'),
          args: [files('controller_access_integration.py'), mode, exec_tgts.get('MistController')],
-         suite: 'Controller', timeout: 90, is_parallel: false)
+         suite: 'Controller', timeout: 90, is_parallel: test_isolation)
   endforeach
   foreach name, mode : {
     'The UDP API takes stream tags only from Mist\'s own processes': 'tokens',
@@ -1152,7 +1167,7 @@ if host_machine.system() != 'windows'
     test(name, find_program('python3'),
          args: [files('udp_api_process_token_integration.py'), mode, exec_tgts.get('MistController')],
          depends: [exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
-         suite: 'API', timeout: 120, is_parallel: false)
+         suite: 'API', timeout: 120, is_parallel: test_isolation)
   endforeach
   foreach name, mode : {
     'Two GET requests in one write are both answered': 'pipelined',
@@ -1161,39 +1176,39 @@ if host_machine.system() != 'windows'
     test(name, find_program('python3'),
          args: [files('http_request_length_integration.py'), mode, exec_tgts.get('MistController')],
          depends: [exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
-         suite: 'HTTP', timeout: 90, is_parallel: false)
+         suite: 'HTTP', timeout: 90, is_parallel: test_isolation)
   endforeach
   test('The player page shows request data as data', find_program('python3'),
        args: [files('http_player_page_escaping_integration.py'), exec_tgts.get('MistController')],
        depends: [exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
-       suite: 'HTTP', timeout: 90, is_parallel: false)
+       suite: 'HTTP', timeout: 90, is_parallel: test_isolation)
   test('The API WebSocket cannot create the first account', find_program('python3'),
        args: [files('controller_websocket_account_integration.py'), exec_tgts.get('MistController')],
-       suite: 'Controller', timeout: 90, is_parallel: false)
+       suite: 'Controller', timeout: 90, is_parallel: test_isolation)
   if exec_tgts.has_key('MistOutDTSC')
     test('Non-DTSC bytes on the DTSC port are logged once with the peer address, not as a failure',
          find_program('python3'),
          args: [files('dtsc_invalid_peer_integration.py'), exec_tgts.get('MistController')],
          depends: [exec_tgts.get('MistOutDTSC'), exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
-         suite: 'DTSC', timeout: 90, is_parallel: false)
+         suite: 'DTSC', timeout: 90, is_parallel: test_isolation)
   endif
   if exec_tgts.has_key('MistInDTSC')
     test('A DTSC source that sends no DTSC packet ends the input at once', find_program('python3'),
          args: [files('dtsc_input_invalid_header_integration.py'), meson.project_build_root()],
          depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInDTSC'), exec_tgts.get('MistOutHTTP'),
                    exec_tgts.get('MistUtilNuke')],
-         suite: 'DTSC', timeout: 120, is_parallel: false)
+         suite: 'DTSC', timeout: 120, is_parallel: test_isolation)
   endif
   if exec_tgts.has_key('MistOutHTTPS') and find_program('openssl', required: false).found()
     test('MistUtilCertbot installs a certificate and its token allows nothing more', find_program('python3'),
          args: [files('certbot_token_integration.py'), meson.project_build_root()],
          depends: [exec_tgts.get('MistController'), exec_tgts.get('MistUtilCertbot'), exec_tgts.get('MistOutHTTPS'),
                    exec_tgts.get('MistOutHTTP')],
-         suite: 'Controller', timeout: 120, is_parallel: false)
+         suite: 'Controller', timeout: 120, is_parallel: test_isolation)
     test('A TLS client that never speaks is dropped', find_program('python3'),
          args: [files('https_handshake_deadline_integration.py'), meson.project_build_root()],
          depends: [exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTPS'), exec_tgts.get('MistOutHTTP')],
-         suite: 'HTTP', timeout: 120, is_parallel: false)
+         suite: 'HTTP', timeout: 120, is_parallel: test_isolation)
   endif
   if exec_tgts.has_key('MistOutHTTPS')
     handoverprobe = executable('MistOutHandoverProbe',
@@ -1217,7 +1232,7 @@ if host_machine.system() != 'windows'
            depends: [exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistOutHTTPS'),
                      exec_tgts.get('MistOutJSON'), exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke'),
                      exec_tgts.get('MistUtilLog')],
-           suite: 'HTTP', timeout: 180, is_parallel: false)
+           suite: 'HTTP', timeout: 180, is_parallel: test_isolation)
     endforeach
     if is_variable('resolverunavailable_preload')
       test('A request the controller hands over has no host name to look up', find_program('python3'),
@@ -1227,7 +1242,7 @@ if host_machine.system() != 'windows'
            depends: [exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistOutHTTPS'),
                      exec_tgts.get('MistOutJSON'), exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke'),
                      exec_tgts.get('MistUtilLog'), resolverunavailable_preload],
-           suite: 'HTTP', timeout: 300, is_parallel: false)
+           suite: 'HTTP', timeout: 300, is_parallel: test_isolation)
     endif
   endif
   sessionvaluesprobe = executable('sessionvaluesprobe', 'session_values_probe.cpp', header_tgts,
@@ -1236,12 +1251,12 @@ if host_machine.system() != 'windows'
        args: [files('session_values_integration.py'), 'values', meson.project_build_root(), sessionvaluesprobe],
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke'),
                  exec_tgts.get('MistUtilLog')],
-       suite: 'Comms', timeout: 300, is_parallel: false)
+       suite: 'Comms', timeout: 300, is_parallel: test_isolation)
   test('A viewer arriving during idle session teardown gets a new admission decision', find_program('python3'),
        args: [files('session_values_integration.py'), 'idle', meson.project_build_root(), sessionvaluesprobe],
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistSession'), exec_tgts.get('MistUtilNuke'),
                  exec_tgts.get('MistUtilLog')],
-       suite: 'Comms', timeout: 90, is_parallel: false)
+       suite: 'Comms', timeout: 90, is_parallel: test_isolation)
   if exec_tgts.has_key('MistUtilSandbox')
     foreach name, mode : {
       'The sandbox helper confines reads, writes, the network and inherited descriptors': 'helper',
@@ -1254,32 +1269,32 @@ if host_machine.system() != 'windows'
       test(name, find_program('python3'),
            args: [files('configured_sandbox_integration.py'), mode, meson.project_build_root()],
            depends: [exec_tgts.get('MistUtilSandbox'), exec_tgts.get('MistController'), exec_tgts.get('MistInTS')],
-           suite: 'Controller', timeout: 120, is_parallel: false)
+           suite: 'Controller', timeout: 120, is_parallel: test_isolation)
     endforeach
     sandboxthreadstest = executable('sandboxthreadstest', 'sandbox_threads_unit.cpp', header_tgts,
                                     dependencies: libmist_dep)
     test('Many threads start configured commands through their sandbox at once', sandboxthreadstest,
          args: [meson.project_build_root()], depends: [exec_tgts.get('MistUtilSandbox')],
-         suite: 'Controller', timeout: 120, is_parallel: false)
+         suite: 'Controller', timeout: 120, is_parallel: test_isolation)
   endif
   test('Only allowed programs run from the configuration', find_program('python3'),
        args: [files('configured_command_integration.py'), meson.project_build_root()],
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInEBML'),
                  exec_tgts.get('MistOutEBML'), exec_tgts.get('MistOutHTTPTS')],
-       suite: 'Controller', timeout: 300, is_parallel: false)
+       suite: 'Controller', timeout: 300, is_parallel: test_isolation)
   test('A dying source command shows its exit status and gets no Mist library directories', find_program('python3'),
        args: [files('configured_source_exit_integration.py'), meson.project_build_root()],
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistInBuffer')],
-       suite: 'Controller', timeout: 120, is_parallel: false)
+       suite: 'Controller', timeout: 120, is_parallel: test_isolation)
   test('A controller that waits for an input to start still stops', find_program('python3'),
        args: [files('input_start_stop_integration.py'), exec_tgts.get('MistController'), exec_tgts.get('MistInBalancer')],
        depends: [exec_tgts.get('MistUtilNuke')],
-       suite: 'Inputs', timeout: 180, is_parallel: false)
+       suite: 'Inputs', timeout: 180, is_parallel: test_isolation)
   test('A source from the load balancer is used exactly as it was returned', find_program('python3'),
        args: [files('balancer_literal_source_integration.py'), exec_tgts.get('MistController'),
               exec_tgts.get('MistInBalancer'), exec_tgts.get('MistOutEBML')],
        depends: [exec_tgts.get('MistUtilNuke')],
-       suite: 'Inputs', timeout: 180, is_parallel: false)
+       suite: 'Inputs', timeout: 180, is_parallel: test_isolation)
 endif
 
 inputbufferprocesstest = executable('inputbufferprocesstest',
@@ -1311,7 +1326,7 @@ stalelockfixture = executable('stale_lock_fixture', 'stale_lock_fixture.cpp', he
 alwaysonstalelocktest = find_program('always_on_stale_lock_integration.sh')
 test('An always-on input whose dead predecessor left its pull lock taken is started again', alwaysonstalelocktest,
      args: [exec_tgts.get('MistController'), exec_tgts.get('MistInTS'), exec_tgts.get('MistUtilNuke'), stalelockfixture],
-     suite: 'Controller', timeout: 90, is_parallel: false)
+     suite: 'Controller', timeout: 90, is_parallel: test_isolation)
 
 if get_option('WITH_AV')
   avcodecregistrytest = executable('avcodecregistrytest', 'av_codec_registry.cpp', header_tgts, dependencies: av_libs)
@@ -1748,7 +1763,7 @@ if have_onnx
                                     dependencies: [libmist_dep, onnx_libs],
                                     override_options: onnx_cpp_std)
   test('OpenVINO cache hits avoid compiler locks and stale unbounded blobs', onnxcompilecachetest,
-       suite: 'ONNX', timeout: 60, is_parallel: false)
+       suite: 'ONNX', timeout: 60, is_parallel: test_isolation, priority: after_parallel)
   onnxfbanktest = executable('onnxfbanktest', 'onnx_fbank.cpp', header_tgts,
                              dependencies: [libmist_dep, onnx_dep, onnx_libs],
                              override_options: onnx_cpp_std)
@@ -1829,16 +1844,16 @@ endforeach
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('A Matroska upload recording declares every ladder rendition in its header', find_program('python3'),
        args: [files('mkv_processing_header_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   test('Upload containers preserve video codecs, surround audio and subtitle durations', find_program('python3'),
        args: [files('upload_formats_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   test('H264 display orientation rotates processing and thumbnails', find_program('python3'),
        args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 240, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 240, is_parallel: test_isolation)
   test('All eight orientations produce upright ladder and thumbnail pixels', find_program('python3'),
        args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: ['MIST_ORIENTATION_ALL=1'], depends: media_test_deps, suite: 'Processing', timeout: 240, is_parallel: false)
+       env: ['MIST_ORIENTATION_ALL=1'], depends: media_test_deps, suite: 'Processing', timeout: 240, is_parallel: test_isolation)
   highdepthbackends = [['sw', 'in software']]
   if host_machine.system() == 'darwin'
     highdepthbackends += [['hw', 'with VideoToolbox']]
@@ -1848,48 +1863,48 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
       test(source[1] + ' becomes 8-bit 420 H.264 at its own size and scaled ' + backend[1], find_program('python3'),
            args: [files('process_av_high_depth_integration.py'), meson.project_build_root(), ffmpeg_program,
                   ffprobe_program, source[0], backend[0]],
-           depends: media_test_deps, suite: 'Processing', timeout: 300, is_parallel: false)
+           depends: media_test_deps, suite: 'Processing', timeout: 300, is_parallel: test_isolation)
     endforeach
   endforeach
   foreach source : [['8bit', 'An 8-bit HEVC source'], ['main10', 'An HEVC Main 10 source'], ['422', 'An HEVC 10-bit 422 source']]
     test(source[1] + ' becomes 8-bit 420 AV1 at its own size and scaled in software', find_program('python3'),
          args: [files('process_av_high_depth_integration.py'), meson.project_build_root(), ffmpeg_program,
                 ffprobe_program, source[0], 'sw', 'AV1'],
-         depends: media_test_deps, suite: 'Processing', timeout: 300, is_parallel: false)
+         depends: media_test_deps, suite: 'Processing', timeout: 300, is_parallel: test_isolation)
   endforeach
   if host_machine.system() == 'darwin'
     test('Automatic macOS processing tries hardware before software', find_program('python3'),
          args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
          env: {'MIST_ROTATION_ACCEL': 'auto', 'MIST_ROTATION_CASE': 'H264:90'},
-         depends: media_test_deps, suite: 'Processing', timeout: 60, is_parallel: false)
+         depends: media_test_deps, suite: 'Processing', timeout: 60, is_parallel: test_isolation)
     test('Actual VideoToolbox transcoder preserves all eight orientations on hardware', find_program('python3'),
          args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
          env: {'MIST_ROTATION_ACCEL': 'hw', 'MIST_ORIENTATION_ALL': '1'},
-         depends: media_test_deps, suite: 'Processing', timeout: 300, is_parallel: false)
+         depends: media_test_deps, suite: 'Processing', timeout: 300, is_parallel: test_isolation)
   endif
   foreach orientation_case : ['H264:0:1', 'H264:180:1']
     test('AV demuxed mirror ' + orientation_case + ' produces upright pixels', find_program('python3'),
          args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-         env: ['MIST_ROTATION_CASE=' + orientation_case, 'MIST_ROTATION_CONTAINER=av'], depends: media_test_deps, suite: 'Processing', timeout: 60, is_parallel: false)
+         env: ['MIST_ROTATION_CASE=' + orientation_case, 'MIST_ROTATION_CONTAINER=av'], depends: media_test_deps, suite: 'Processing', timeout: 60, is_parallel: test_isolation)
   endforeach
   foreach orientation_case : ['H264:90:1', 'H264:270:1']
     test('Matroska mirrored quarter turn ' + orientation_case + ' produces upright pixels', find_program('python3'),
          args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-         env: ['MIST_ROTATION_CASE=' + orientation_case, 'MIST_ROTATION_CONTAINER=mkv'], depends: media_test_deps, suite: 'Processing', timeout: 60, is_parallel: false)
+         env: ['MIST_ROTATION_CASE=' + orientation_case, 'MIST_ROTATION_CONTAINER=mkv'], depends: media_test_deps, suite: 'Processing', timeout: 60, is_parallel: test_isolation)
   endforeach
   test('MP4 Matroska and CMAF passthrough outputs preserve rotation', find_program('python3'),
        args: [files('rotation_passthrough_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   foreach passthrough_angle : ['0', '90', '180', '270']
     test('Mirrored passthrough ' + passthrough_angle + ' retains D4 in files and rotation only in CMAF', find_program('python3'),
          args: [files('rotation_passthrough_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-         env: ['MIST_PASSTHROUGH_MIRROR=1', 'MIST_PASSTHROUGH_ANGLE=' + passthrough_angle], depends: media_test_deps, suite: 'Processing', timeout: 90, is_parallel: false)
+         env: ['MIST_PASSTHROUGH_MIRROR=1', 'MIST_PASSTHROUGH_ANGLE=' + passthrough_angle], depends: media_test_deps, suite: 'Processing', timeout: 90, is_parallel: test_isolation)
   endforeach
   foreach raw_format : ['NV12', 'YUYV', 'UYVY']
     test('Rotated H264 keeps delayed frames in raw ' + raw_format + ' output', find_program('python3'),
          args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
          env: {'MIST_ROTATION_CASE': 'H264:90', 'MIST_ROTATION_OUTPUT': raw_format},
-         depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+         depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   endforeach
 
 
@@ -1902,7 +1917,7 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
 
   test('AAC channel layouts survive Opus processing at full duration', find_program('python3'),
        args: [files('process_av_surround_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: test_isolation)
 endif
 
 python_program = find_program('python3', required: false)
@@ -1915,11 +1930,14 @@ if host_machine.system() != 'windows' and python_program.found()
       capacity_contracts += ['whep']
     endif
   endif
+  timed_contracts = ['webrtc-idle', 'webrtc-reload']
   foreach contract : capacity_contracts
     test('Controller capacity lifecycle ' + contract, python_program,
          args: [files('controller_capacity_lifecycle_integration.py'), contract,
                 exec_tgts.get('MistController'), ffmpeg_argument],
-         depends: exec_tgts.values(), suite: 'Controller', timeout: 120, is_parallel: false)
+         depends: exec_tgts.values(), suite: 'Controller', timeout: 120,
+         is_parallel: test_isolation and contract not in timed_contracts,
+         priority: contract in timed_contracts ? after_parallel : 0)
   endforeach
 endif
 
@@ -1936,7 +1954,7 @@ test('MP4 keeps ready video while EAC-3 setup is unavailable', mp4unreadyaudiote
 idleleasetest = executable('idleleasetest', ['output_idle_lease_unit.cpp', '../src/output/output.cpp', io_cpp],
                            header_tgts, dependencies: libmist_dep)
 test('A DVR reader registers before inspecting playable tracks', idleleasetest, suite: 'Processing', timeout: 90,
-     is_parallel: false)
+     is_parallel: test_isolation)
 
 feedpausewaittest = executable('feedpausewaittest', ['output_feed_pause_wait_unit.cpp', '../src/output/output.cpp', io_cpp],
                                header_tgts, dependencies: libmist_dep)
@@ -1945,42 +1963,42 @@ test('A processing reader waits a full data wait after a feed pause ends', feedp
 processjitterwaittest = executable('processjitterwaittest', ['process_jitter_source_wait_unit.cpp', '../src/output/output.cpp', io_cpp],
                                    header_tgts, dependencies: libmist_dep)
 test('Process tracks do not count the wait for their source as jitter', processjitterwaittest, suite: 'Processing',
-     timeout: 90, is_parallel: false)
+     timeout: 90, is_parallel: test_isolation, priority: after_parallel)
 
 vodpagefilltest = executable('vodpagefilltest', ['output_vod_page_fill_unit.cpp', '../src/output/output.cpp', io_cpp],
                              header_tgts, dependencies: libmist_dep)
 test('A file reader waits for the rest of a page being loaded instead of reading on at the next page', vodpagefilltest,
-     suite: 'Processing', is_parallel: false)
+     suite: 'Processing', is_parallel: test_isolation)
 
 tracklosttest = executable('tracklosttest', ['output_track_lost_unit.cpp', '../src/output/output.cpp', io_cpp],
                            header_tgts, dependencies: libmist_dep)
 test('A viewer waiting for a page survives the loss of its track when the input restarts', tracklosttest,
-     suite: 'Processing', is_parallel: false)
+     suite: 'Processing', is_parallel: test_isolation)
 
 livetrackendtest = executable('livetrackendtest', ['output_live_track_end_unit.cpp', '../src/output/output.cpp', io_cpp],
                               header_tgts, dependencies: libmist_dep)
 test('A live reader whose source ended does not add a played-out track back while another plays on',
-     livetrackendtest, suite: 'Processing', is_parallel: false)
+     livetrackendtest, suite: 'Processing', is_parallel: test_isolation)
 
 livetrackresumetest = executable('livetrackresumetest', ['output_live_track_resume_unit.cpp', '../src/output/output.cpp', io_cpp],
                                  header_tgts, dependencies: libmist_dep)
 test('A live reader whose producer comes back continues after the packets it sent without playing one again',
-     livetrackresumetest, suite: 'Processing', is_parallel: false)
+     livetrackresumetest, suite: 'Processing', is_parallel: test_isolation)
 
 livetrackreseektest = executable('livetrackreseektest', ['output_live_track_reseek_unit.cpp', '../src/output/output.cpp', io_cpp],
                                  header_tgts, dependencies: libmist_dep)
 test('A live reader that seeks its tracks again while one waits at its end plays every packet once per pass',
-     livetrackreseektest, suite: 'Processing', is_parallel: false)
+     livetrackreseektest, suite: 'Processing', is_parallel: test_isolation)
 
 confwithdrawntest = executable('confwithdrawntest', ['processing_config_withdrawn_unit.cpp', '../src/output/output.cpp', io_cpp],
                                header_tgts, dependencies: libmist_dep)
 test('A processing recording keeps its hold when the stream configuration page is removed', confwithdrawntest,
-     suite: 'Processing', is_parallel: false)
+     suite: 'Processing', is_parallel: test_isolation)
 inconfwithdrawntest = executable('inconfwithdrawntest',
                                  files('input_config_withdrawn_unit.cpp', '../src/input/input.cpp', '../src/io.cpp'),
                                  header_tgts, dependencies: libmist_dep)
 test('An input leaves its processing buffer at the end of its source while the stream configuration page is removed',
-     inconfwithdrawntest, suite: 'Processing', is_parallel: false)
+     inconfwithdrawntest, suite: 'Processing', is_parallel: test_isolation)
 
 
 
@@ -2052,7 +2070,7 @@ endif
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('Admitted 4K software encode retains threads lookahead and mbtree', find_program('python3'),
        args: [files('process_av_budget_quality.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
 endif
 
 if exec_tgts.has_key('MistProcLivepeer') and exec_tgts.has_key('MistProcAV')
@@ -2064,7 +2082,7 @@ endif
 if exec_tgts.has_key('MistProcFFMPEG')
   test('Processor output declarations leave no runtime heartbeat pages', find_program('python3'),
        args: [files('process_declaration_ipc.py'), exec_tgts.get('MistProcFFMPEG')],
-       suite: 'Processing', timeout: 30, is_parallel: false)
+       suite: 'Processing', timeout: 30, is_parallel: test_isolation)
   if host_machine.system() == 'linux' and ffmpeg_program.found()
     foreach name, mode : {
       'The FFMPEG process encodes a rendition': 'plain',
@@ -2077,7 +2095,7 @@ if exec_tgts.has_key('MistProcFFMPEG')
            depends: [exec_tgts.get('MistProcFFMPEG'), exec_tgts['MistController'], exec_tgts['MistInMP4'],
                      exec_tgts['MistInBuffer'], exec_tgts['MistOutHTTP'], exec_tgts['MistSession'],
                      exec_tgts['MistUtilNuke']],
-           suite: 'Processing', timeout: 120, is_parallel: false)
+           suite: 'Processing', timeout: 120, is_parallel: test_isolation)
     endforeach
   endif
 endif
@@ -2086,7 +2104,7 @@ if ffmpeg_program.found() and ffprobe_program.found()
   foreach kind : ['mp4', 'hls']
     test('Canonical EAC-3 survives actual ' + kind + ' passthrough', find_program('python3'),
          args: [files('eac3_passthrough_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, kind],
-         depends: media_test_deps + upload_metadata_probes, suite: 'Processing', timeout: 100, is_parallel: false)
+         depends: media_test_deps + upload_metadata_probes, suite: 'Processing', timeout: 100, is_parallel: test_isolation)
   endforeach
 endif
 
@@ -2097,7 +2115,7 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('Live zerolatency ignores admitted VOD lookahead', find_program('python3'),
        args: [files('process_av_budget_quality.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
        env: {'MIST_ENCODER_ZERO_LATENCY': '1'},
-       depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
 endif
 
 test('Premature MP4 sample order exhaustion fails loudly', mp4unreadyaudiotest, args: ['missing-order'], suite: 'MP4')
@@ -2105,7 +2123,7 @@ test('Premature MP4 sample order exhaustion fails loudly', mp4unreadyaudiotest, 
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('AAC mono stays mono through Opus processing', find_program('python3'),
        args: [files('process_av_surround_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_AUDIO_MONO': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: false)
+       env: {'MIST_AUDIO_MONO': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: test_isolation)
 endif
 
 dtscsocketpackettest = executable('dtscsocketpackettest', 'dtsc_socket_packet_unit.cpp', header_tgts,
@@ -2119,14 +2137,14 @@ if host_machine.system() == 'linux' and exec_tgts.has_key('MistOutWebRTC')
                                     dependencies: ccpp.find_library('dl', required: false))
   test('WebRTC signal handler owns the post-dup2 listener descriptor', find_program('python3'),
        args: [files('webrtc_shutdown_fd_integration.py'), exec_tgts.get('MistOutWebRTC'), webrtcshutdownaudit],
-       suite: 'WebRTC', timeout: 30, is_parallel: false)
+       suite: 'WebRTC', timeout: 30, is_parallel: test_isolation)
 endif
 
 if ffmpeg_program.found() and ffprobe_program.found()
   foreach playback : ['progressive-ac3', 'progressive-eac3', 'mkv-aac', 'mkv-ac3', 'mkv-eac3']
     test('TS container playback ' + playback, find_program('python3'),
          args: [files('eac3_passthrough_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, playback],
-         depends: media_test_deps + upload_metadata_probes, suite: 'Processing', timeout: 100, is_parallel: false)
+         depends: media_test_deps + upload_metadata_probes, suite: 'Processing', timeout: 100, is_parallel: test_isolation)
   endforeach
 endif
 
@@ -2135,7 +2153,7 @@ test('CI rejects registered media regressions that skip', find_program('python3'
 if host_machine.system() != 'windows'
   test('Release packages list every file with its SHA-256 hash', find_program('python3'),
        args: [files('package_manifest_integration.py'), meson.project_source_root(), meson.project_build_root()],
-       suite: 'Build', timeout: 600, is_parallel: false)
+       suite: 'Build', timeout: 600, is_parallel: test_isolation)
 endif
 
 
@@ -2158,33 +2176,33 @@ livepeersourcefixture = executable('livepeersourcefixture', 'livepeer_source_fix
 if exec_tgts.has_key('MistProcLivepeer')
   test('Livepeer refuses transformed and unsupported sources before gateway contact', find_program('python3'),
        args: [files('livepeer_source_refusal_integration.py'), livepeersourcefixture, exec_tgts.get('MistProcLivepeer')],
-       suite: 'Livepeer', timeout: 180, is_parallel: false)
+       suite: 'Livepeer', timeout: 180, is_parallel: test_isolation)
 endif
 
 test('Non-AV build registers media fixtures without missing dependencies', find_program('python3'),
-     args: [files('non_av_build_configure.py'), meson.project_source_root()], suite: 'Build', timeout: 90, is_parallel: false)
+     args: [files('non_av_build_configure.py'), meson.project_source_root()], suite: 'Build', timeout: 90, is_parallel: test_isolation)
 if host_machine.system() != 'windows' and ffmpeg_program.found() and ffprobe_program.found()
   test('Fragmented tx3g serves complete SRT and VTT cues over HTTP', find_program('python3'),
        args: [files('fragmented_subtitle_http_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
        depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutSubRip'], exec_tgts['MistInMP4'], exec_tgts['MistSession'], exec_tgts['MistUtilLog']],
-       suite: 'MP4', timeout: 180, is_parallel: false)
+       suite: 'MP4', timeout: 180, is_parallel: test_isolation)
 endif
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('HEVC source rotates a complete local ladder and thumbnails', find_program('python3'),
        args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_ROTATION_CASE': 'HEVC:90'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       env: {'MIST_ROTATION_CASE': 'HEVC:90'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
 endif
 
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('Platform Opus channel limit downmixes surround without upmixing mono', find_program('python3'),
        args: [files('process_av_surround_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_AUDIO_MAX_CHANNELS': '2'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       env: {'MIST_AUDIO_MAX_CHANNELS': '2'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
 endif
 
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('Corrupt video packets fail instead of stalling the decoder', find_program('python3'),
        args: [files('process_av_invaliddata_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 90, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 90, is_parallel: test_isolation)
 endif
 
 procspipeinheritance = executable('procspipeinheritance', 'procs_pipe_inheritance.cpp', header_tgts, dependencies: libmist_dep)
@@ -2199,7 +2217,7 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('AC3 layout and sample-rate changes keep complete AAC recordings', find_program('python3'),
        args: [files('process_av_surround_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
        env: ['MIST_RUN_MEDIA_TESTS=1', 'MIST_AUDIO_FORMAT_CHANGE=1'],
-       depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: test_isolation)
 endif
 
 ebmlpredictortest = executable('ebmlpredictortest', 'ebml_predictor_timestamps.cpp', header_tgts, dependencies: libmist_dep)
@@ -2209,99 +2227,99 @@ if ffmpeg_program.found() and ffprobe_program.found()
     foreach source_mode : ['bf3', 'no-restriction']
       test('RTMP TS preserves source offsets ' + rate + 'fps ' + source_mode, find_program('python3'),
            args: [files('rtmp_ts_offsets_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, rate, source_mode],
-           depends: media_test_deps + [exec_tgts['MistOutRTMP'], exec_tgts['MistOutHTTPTS']], suite: 'Processing', timeout: 60, is_parallel: false)
+           depends: media_test_deps + [exec_tgts['MistOutRTMP'], exec_tgts['MistOutHTTPTS']], suite: 'Processing', timeout: 60, is_parallel: test_isolation)
     endforeach
   endforeach
   test('B-frame Matroska SDP output preserves RTP presentation time', find_program('python3'),
        args: [files('ebml_sdp_timestamps_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps + [exec_tgts['MistOutSDP']], suite: 'Processing', timeout: 60, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistOutSDP']], suite: 'Processing', timeout: 60, is_parallel: test_isolation)
   foreach return_bframes : ['0', '3']
     test('Livepeer B-frame Matroska round trip retains source PTS bf=' + return_bframes, find_program('python3'),
          args: [files('livepeer_bframe_timing_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, return_bframes],
-         depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: false)
+         depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: test_isolation)
   endforeach
   foreach rate : ['5', '10']
     test('Livepeer Matroska segments keep the source frame rate ' + rate + 'fps', find_program('python3'),
          args: [files('livepeer_matroska_rate_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, rate],
-         depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: false)
+         depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: test_isolation)
   endforeach
   liveingestprobe = executable('liveingestprobe', 'live_ingest_probe.cpp', header_tgts, dependencies: libmist_dep)
   test('Live HEVC Matroska uses its declared TS reorder bound', find_program('python3'),
        args: [files('ebml_live_ts_clock_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, 'HEVC', liveingestprobe],
-       depends: media_test_deps + [liveingestprobe, exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 90, is_parallel: false)
+       depends: media_test_deps + [liveingestprobe, exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 90, is_parallel: test_isolation)
   test('Adaptive live Matroska keeps one TS and HLS presentation clock', find_program('python3'),
        args: [files('ebml_live_ts_clock_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, 'H264', liveingestprobe],
-       depends: media_test_deps + [liveingestprobe, exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 90, is_parallel: false)
+       depends: media_test_deps + [liveingestprobe, exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 90, is_parallel: test_isolation)
   test('Matroska B-frame TS output keeps DTS before presentation', find_program('python3'),
        args: [files('ebml_bframe_ts_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps + [exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: test_isolation)
   test('Nonzero-origin Matroska MP4 recordings preserve A/V alignment', find_program('python3'),
        args: [files('ebml_bframe_timeline_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_TIMELINE_ORIGIN': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: false)
+       env: {'MIST_TIMELINE_ORIGIN': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: test_isolation)
   foreach target : ['mp4', 'ts']
     test('Ranged ' + target + ' playback starts audio with the keyframe presentation', find_program('python3'),
          args: [files('ranged_playback_interval_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, target],
-         depends: media_test_deps + [exec_tgts['MistOutHTTPTS']], suite: 'Processing', timeout: 100, is_parallel: false)
+         depends: media_test_deps + [exec_tgts['MistOutHTTPTS']], suite: 'Processing', timeout: 100, is_parallel: test_isolation)
   endforeach
   foreach mode : ['hls', 'dtsc', 'live']
     test('A ranged MP4 of a live ' + mode + ' DVR ends promptly after its duration', find_program('python3'),
          args: [files('dvr_ranged_mp4_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, mode],
          depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistInDTSC'], exec_tgts['MistOutDTSC']],
-         suite: 'Processing', timeout: 120, is_parallel: false)
+         suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   endforeach
   test('A simulated live recording keeps its source wall clock for unix-time cuts', find_program('python3'),
        args: [files('realtime_utc_anchor_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 120, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   test('A simulated live stream keeps one source while that source builds its header', find_program('python3'),
        args: [files('realtime_single_source_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   test('A reader that arrives while a growing DVR input stops for inactivity is served', find_program('python3'),
        args: [files('dvr_idle_reader_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 300, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 300, is_parallel: test_isolation)
   foreach trigger : ['ping', 'keyframe']
     test('A DTSC pull reset after a ' + trigger + ' it answers ends without replaying it', find_program('python3'),
          args: [files('dtsc_pull_reset_integration.py'), meson.project_build_root(), ffmpeg_program, trigger],
          depends: media_test_deps + [exec_tgts['MistInDTSC'], exec_tgts['MistOutDTSC']],
-         suite: 'DTSC', timeout: 90, is_parallel: false)
+         suite: 'DTSC', timeout: 90, is_parallel: test_isolation)
   endforeach
   foreach codec : ['h264', 'hevc']
     test('Open-GOP ' + codec + ' MP4 clips start video at the keyframe in step with audio', find_program('python3'),
          args: [files('open_gop_mp4_edit_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, codec],
-         depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: false)
+         depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: test_isolation)
   endforeach
   foreach container : ['mkv', 'mp4', 'ts']
     foreach target : ['mp4', 'ts', 'hls']
       test('B-frame ' + container + ' input keeps A/V alignment in ' + target + ' output', find_program('python3'),
            args: [files('av_sync_matrix_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, container, target],
-           depends: media_test_deps + [exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: false)
+           depends: media_test_deps + [exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: test_isolation)
     endforeach
   endforeach
   foreach container : ['mkv', 'ts']
     foreach target : ['mp4', 'mkv', 'hls', 'cmaf']
       test('A ' + container + ' VOD with long outages keeps every sample at its source time in ' + target + ' output', find_program('python3'),
            args: [files('vod_long_gap_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, container, target],
-           depends: media_test_deps + [exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 180, is_parallel: false)
+           depends: media_test_deps + [exec_tgts['MistOutHTTPTS'], exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 180, is_parallel: test_isolation)
     endforeach
   endforeach
   # Runs with MIST_PREVIOUS_BUILD set to the build directory of a previous release; skipped without one.
   test('A live stream keeps its outages when binaries of two builds share its metadata', find_program('python3'),
        args: [files('part_layout_mixed_build_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'Processing', timeout: 600, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'Processing', timeout: 600, is_parallel: test_isolation)
   test('MP4 input B-frame remux preserves pixels and A/V alignment', find_program('python3'),
        args: [files('ebml_bframe_timeline_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_TIMELINE_CONTAINER': 'mp4'}, depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: false)
+       env: {'MIST_TIMELINE_CONTAINER': 'mp4'}, depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: test_isolation)
   test('Matroska B-frame MP4 recordings preserve pixels and A/V alignment', find_program('python3'),
        args: [files('ebml_bframe_timeline_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 100, is_parallel: test_isolation)
 endif
 
 if ffmpeg_program.found() and get_option('WITH_AV')
   test('Processing admission reuses its paused source without a second read', find_program('python3'),
        args: [files('processing_probe_handoff_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 90, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 90, is_parallel: test_isolation)
   test('A single metadata boot exposes paused source health before admission', find_program('python3'),
        args: [files('processing_probe_stats_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 90, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 90, is_parallel: test_isolation)
 endif
 
 if host_machine.system() != 'windows' and get_option('WITH_AV') and ffmpeg_program.found()
@@ -2310,7 +2328,7 @@ if host_machine.system() != 'windows' and get_option('WITH_AV') and ffmpeg_progr
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInBuffer'), exec_tgts.get('MistOutHTTP'),
                  exec_tgts.get('MistOutRTMP'), exec_tgts.get('MistProcAV'), exec_tgts.get('MistSession'),
                  exec_tgts.get('MistUtilLog'), exec_tgts.get('MistUtilNuke')],
-       suite: 'Processing', timeout: 90, is_parallel: false)
+       suite: 'Processing', timeout: 90, is_parallel: test_isolation)
   test('A configured process that keeps exiting does not hold the recordings of its stream', find_program('python3'),
        args: [files('crashing_process_recording_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: [exec_tgts.get('MistController'), exec_tgts.get('MistInBuffer'), exec_tgts.get('MistOutHTTP'),
@@ -2318,20 +2336,20 @@ if host_machine.system() != 'windows' and get_option('WITH_AV') and ffmpeg_progr
                  exec_tgts.get('MistOutHLS'), exec_tgts.get('MistOutMP4'), exec_tgts.get('MistOutRTMP'),
                  exec_tgts.get('MistProcThumbs'), exec_tgts.get('MistSession'), exec_tgts.get('MistUtilLog'),
                  exec_tgts.get('MistUtilNuke')],
-       suite: 'Processing', timeout: 180, is_parallel: false)
+       suite: 'Processing', timeout: 180, is_parallel: test_isolation)
 endif
 
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('MPEG4 container inputs retain Visual decoding and legacy avcC compatibility', find_program('python3'),
        args: [files('mpeg4_metadata_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   test('MPEG4 uploads decode a complete local ladder and thumbnails', find_program('python3'),
        args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_ROTATION_CASE': 'MPEG4:0'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       env: {'MIST_ROTATION_CASE': 'MPEG4:0'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   test('MPEG4 B-frames retain the full raw NV12 tail', find_program('python3'),
        args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
        env: {'MIST_ROTATION_CASE': 'MPEG4:0', 'MIST_ROTATION_BFRAMES': '2', 'MIST_ROTATION_OUTPUT': 'NV12'},
-       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
 endif
 
 procspipecloexectest = executable('procspipecloexectest', 'procs_pipe_cloexec_unit.cpp', header_tgts, dependencies: libmist_dep)
@@ -2341,7 +2359,7 @@ procssocketlisttest = executable('procssocketlisttest', 'procs_socket_list_unit.
 test('Spawned children close listed sockets without losing their pipes', procssocketlisttest, suite: 'Util', timeout: 15)
 procslibrarypathtest = executable('procslibrarypathtest', 'procs_library_path_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('Other programs start without the library directories of Mist', procslibrarypathtest, suite: 'Util', timeout: 15,
-     is_parallel: false)
+     is_parallel: test_isolation)
 procserrortailtest = executable('procserrortailtest', 'procs_error_tail_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('The stderr of a source command is read without blocking it and its last lines are kept', procserrortailtest,
      suite: 'Util', timeout: 30)
@@ -2368,7 +2386,7 @@ if get_option('WITH_AV')
   test('MP3 rate changes retain the complete Opus timeline', find_program('python3'),
        args: [files('process_av_surround_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
        env: {'MIST_AUDIO_RATE_CHANGE': '1', 'MIST_ASAN': get_option('b_sanitize').contains('address') ? '1' : '0'},
-       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
 endif
 ac3decoderconfigtest = executable('ac3decoderconfigtest', 'ac3_decoder_config_unit.cpp', header_tgts, dependencies: libmist_dep)
 test('EAC-3 decoder configurations retain all dependent substreams', ac3decoderconfigtest, suite: 'audio')
@@ -2382,26 +2400,26 @@ test('Matroska subtitle BlockGroups preserve cue duration', ebmlsubtitletest, su
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('Matroska recordings retain subtitle cues while WebM excludes them', find_program('python3'),
        args: [files('subtitle_roundtrip_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   test('Late subtitles survive an AV ladder and thumbnail processing', find_program('python3'),
        args: [files('subtitle_roundtrip_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_SUBTITLE_PROCESSED': '1', 'MIST_SUBTITLE_LATE': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       env: {'MIST_SUBTITLE_PROCESSED': '1', 'MIST_SUBTITLE_LATE': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   test('Sparse subtitles declare recording headers before a three minute first cue', find_program('python3'),
        args: [files('subtitle_roundtrip_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_SUBTITLE_PROCESSED': '1', 'MIST_SUBTITLE_SPARSE': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       env: {'MIST_SUBTITLE_PROCESSED': '1', 'MIST_SUBTITLE_SPARSE': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   test('Default Matroska output does not select subtitles', find_program('python3'),
        args: [files('subtitle_roundtrip_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_SUBTITLE_DEFAULT': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       env: {'MIST_SUBTITLE_DEFAULT': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   test('MP4 tx3g cue text and timing survive Matroska recording', find_program('python3'),
        args: [files('subtitle_roundtrip_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_SUBTITLE_CONTAINER': 'mp4'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       env: {'MIST_SUBTITLE_CONTAINER': 'mp4'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   test('Stored Matroska subtitles serve complete WebVTT over HTTP', find_program('python3'),
        args: [files('subtitle_roundtrip_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
        env: {'MIST_SUBTITLE_HTTP': '1'}, depends: media_test_deps + [exec_tgts['MistOutHTTP'], exec_tgts['MistOutSubRip']],
-       suite: 'Processing', timeout: 120, is_parallel: false)
+       suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   test('An AV source cannot lead its input to local services', find_program('python3'),
        args: [files('input_av_source_address_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 300, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 300, is_parallel: test_isolation)
 endif
 
 if have_libxml2
@@ -2417,30 +2435,30 @@ endif
 if ffmpeg_program.found()
   test('HLS defaults to AAC over EAC-3', find_program('python3'),
        args: [files('hls_audio_preference_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 100, is_parallel: test_isolation)
   if ffprobe_program.found()
     test('An RTMP viewer cannot have its audio parameter opened', find_program('python3'),
          args: [files('rtmp_audio_parameter_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-         depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'RTMP', timeout: 300, is_parallel: false)
+         depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'RTMP', timeout: 300, is_parallel: test_isolation)
   endif
   test('Custom audio of an RTMP push holds only whole frames of its file', find_program('python3'),
        args: [files('rtmp_custom_audio_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'RTMP', timeout: 600, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'RTMP', timeout: 600, is_parallel: test_isolation)
   test('A client cannot add lines to a trigger payload', find_program('python3'),
        args: [files('trigger_line_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutRTMP'], exec_tgts['MistOutMP4']], suite: 'Triggers', timeout: 180,
-       is_parallel: false)
+       is_parallel: test_isolation)
   test('The query of a trigger URL is sent unchanged and never logged', find_program('python3'),
        args: [files('trigger_url_secret_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'Triggers', timeout: 180, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistOutRTMP']], suite: 'Triggers', timeout: 180, is_parallel: test_isolation)
   test('A stream name adds nothing to the command of its source', find_program('python3'),
        args: [files('stream_command_name_integration.py'), meson.project_build_root()],
        depends: media_test_deps + [exec_tgts['MistInTS'], exec_tgts['MistOutMP4']], suite: 'Util', timeout: 90,
-       is_parallel: false)
+       is_parallel: test_isolation)
   if exec_tgts.has_key('MistOutTSSRT')
     test('The parameters of an SRT viewer name no files', find_program('python3'),
          args: [files('srt_viewer_parameter_integration.py'), meson.project_build_root(), ffmpeg_program],
-         depends: media_test_deps + [exec_tgts['MistOutTSSRT']], suite: 'SRT', timeout: 180, is_parallel: false)
+         depends: media_test_deps + [exec_tgts['MistOutTSSRT']], suite: 'SRT', timeout: 180, is_parallel: test_isolation)
   endif
   push_address_deps = [exec_tgts['MistOutRTMP'], exec_tgts['MistOutCMAF']]
   if exec_tgts.has_key('MistOutTSSRT')
@@ -2448,13 +2466,13 @@ if ffmpeg_program.found()
   endif
   test('A push with public_push_targets does not reach this host', find_program('python3'),
        args: [files('push_target_address_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + push_address_deps, suite: 'Processing', timeout: 300, is_parallel: false)
+       depends: media_test_deps + push_address_deps, env: host_network, suite: 'Processing', timeout: 300, is_parallel: test_isolation, priority: after_parallel)
   test('A source cannot lead its input to local services or files', find_program('python3'),
        args: [files('input_source_address_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   test('An RTSP source is read over UDP when its server refuses TCP', find_program('python3'),
        args: [files('input_rtsp_transport_integration.py'), meson.project_build_root()],
-       depends: media_test_deps + [exec_tgts['MistInRTSP']], suite: 'Inputs', timeout: 90, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistInRTSP']], suite: 'Inputs', timeout: 90, is_parallel: test_isolation)
   source_denied_deps = []
   foreach name : ['MistInHLS', 'MistInTS', 'MistInEBML', 'MistInRTSP', 'MistInDTSC', 'MistInTSSRT', 'MistInTSRIST', 'MistInAV']
     if exec_tgts.has_key(name)
@@ -2463,7 +2481,7 @@ if ffmpeg_program.found()
   endforeach
   test('No input connects to an address that source_denied_cidrs lists', find_program('python3'),
        args: [files('input_source_denied_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + source_denied_deps, suite: 'Processing', timeout: 240, is_parallel: false)
+       depends: media_test_deps + source_denied_deps, suite: 'Processing', timeout: 240, is_parallel: test_isolation)
   port_sharing_deps = [exec_tgts['MistController'], exec_tgts['MistInTS']]
   foreach name : ['MistInTSSRT', 'MistInTSRIST']
     if exec_tgts.has_key(name)
@@ -2472,27 +2490,27 @@ if ffmpeg_program.found()
   endforeach
   test('Sources that open a port do not share it', find_program('python3'),
        args: [files('input_port_sharing_integration.py'), meson.project_build_root()],
-       depends: port_sharing_deps, suite: 'Processing', timeout: 300, is_parallel: false)
+       depends: port_sharing_deps, suite: 'Processing', timeout: 300, is_parallel: test_isolation)
   test('A live HLS pull survives a stream that gets no track', find_program('python3'),
        args: [files('hls_input_missing_track_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistInHLS']], suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   test('Inputs advertise the index version they write and rebuild an outdated index', find_program('python3'),
        args: [files('input_index_version_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistInTS'], exec_tgts['MistInMP4'], exec_tgts['MistInEBML']],
-       suite: 'Processing', timeout: 120, is_parallel: false)
+       suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   test('Cancelling a seek to media that is not loaded stops its output', find_program('python3'),
        args: [files('index_boot_wait_integration.py'), meson.project_build_root(), ffmpeg_program, 'seek'],
-       depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 180, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   test('The first viewer waits for a slow index and leaving stops the wait', find_program('python3'),
        args: [files('index_boot_wait_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 420, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'Processing', timeout: 420, is_parallel: test_isolation)
   test('The first HLS viewer of a cold pulled replica gets a playlist', find_program('python3'),
        args: [files('hls_cold_replica_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: media_test_deps + [exec_tgts['MistOutHLS'], exec_tgts['MistInDTSC'], exec_tgts['MistOutDTSC']],
-       suite: 'Processing', timeout: 120, is_parallel: false)
+       suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   test('Ending an idle HLS session closes the connection without an unrequested response', find_program('python3'),
        args: [files('hls_idle_session_end_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'HTTP', timeout: 120, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'HTTP', timeout: 120, is_parallel: test_isolation)
   if host_machine.system() == 'linux'
     # Preloaded into Mist's own programs, which may carry a sanitizer runtime of their own.
     clockhold_preload = shared_module('clockhold_preload', 'clock_hold_preload.cpp', cpp_args: '-fno-sanitize=all')
@@ -2501,19 +2519,19 @@ if ffmpeg_program.found()
          args: [files('hls_pooled_session_end_integration.py'), meson.project_build_root(), ffmpeg_program,
                 clockhold_preload],
          depends: media_test_deps + [exec_tgts['MistOutHLS'], clockhold_preload], suite: 'HTTP', timeout: 120,
-         is_parallel: false)
+         is_parallel: test_isolation)
   endif
   test('An idle pooled HLS connection does not add billable viewing time', find_program('python3'),
        args: [files('hls_idle_accounting_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'HTTP', timeout: 120, is_parallel: false)
+       depends: media_test_deps + [exec_tgts['MistOutHLS']], suite: 'HTTP', timeout: 120, is_parallel: test_isolation)
   test('Each json_<stream>.js request on a kept-alive connection reports the live stream\'s current lastms, also after the stream restarted',
        find_program('python3'),
        args: [files('json_keepalive_lastms_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: exec_tgts.values(), suite: 'HTTP', timeout: 120, is_parallel: false)
+       depends: exec_tgts.values(), suite: 'HTTP', timeout: 120, is_parallel: test_isolation)
   test('HLS and DASH playlists on kept-alive connections answer completely while a live stream restarts, and as a new connection does after it',
        find_program('python3'),
        args: [files('playlist_keepalive_restart_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: exec_tgts.values(), suite: 'HTTP', timeout: 150, is_parallel: false)
+       depends: exec_tgts.values(), suite: 'HTTP', timeout: 150, is_parallel: test_isolation)
 endif
 
 if ffmpeg_program.found() and ffprobe_program.found()
@@ -2521,53 +2539,53 @@ if ffmpeg_program.found() and ffprobe_program.found()
        args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'held'],
        depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistOutHTTPTS']], suite: 'Processing',
-       timeout: 180, is_parallel: false)
+       timeout: 180, is_parallel: test_isolation)
   test('An unreadable VOD HLS segment leaves a gap without moving the other segments', find_program('python3'),
        args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'skipped'],
        depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistOutHTTPTS']], suite: 'Processing',
-       timeout: 120, is_parallel: false)
+       timeout: 120, is_parallel: test_isolation)
   test('A chunked VOD HLS segment cut off while indexing is downloaded again', find_program('python3'),
        args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'chunked'],
        depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistOutHTTPTS']], suite: 'Processing',
-       timeout: 180, is_parallel: false)
+       timeout: 180, is_parallel: test_isolation)
   test('A VOD HLS segment that fails while indexing stays a gap in playback', find_program('python3'),
        args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'retried'],
        depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistOutHTTPTS']], suite: 'Processing',
-       timeout: 180, is_parallel: false)
+       timeout: 180, is_parallel: test_isolation)
   test('A realtime HLS input continues past a segment that fails during playback', find_program('python3'),
        args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'realtime'],
        depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistInBuffer'], exec_tgts['MistOutHTTPTS']],
-       suite: 'Processing', timeout: 240, is_parallel: false)
+       suite: 'Processing', timeout: 240, is_parallel: test_isolation)
   test('A realtime HLS input read with a duration stops after that duration', find_program('python3'),
        args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'stopped'],
        depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistInBuffer'], exec_tgts['MistOutHTTPTS']],
-       suite: 'Processing', timeout: 240, is_parallel: false)
+       suite: 'Processing', timeout: 240, is_parallel: test_isolation)
   test('A realtime HLS input recorded to its end keeps every frame', find_program('python3'),
        args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'recorded'],
        depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistInBuffer'], exec_tgts['MistOutEBML']],
-       suite: 'Processing', timeout: 240, is_parallel: false)
+       suite: 'Processing', timeout: 240, is_parallel: test_isolation)
   test('A processing stream of an HLS input recorded to its end keeps every frame', find_program('python3'),
        args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'processed'],
        depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistInBuffer'], exec_tgts['MistOutEBML']],
-       suite: 'Processing', timeout: 240, is_parallel: false)
+       suite: 'Processing', timeout: 240, is_parallel: test_isolation)
   test('A processing stream of an HLS input with a long recording gap records to its end', find_program('python3'),
        args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'gapped'],
        depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistInBuffer'], exec_tgts['MistOutEBML']],
-       suite: 'Processing', timeout: 300, is_parallel: false)
+       suite: 'Processing', timeout: 300, is_parallel: test_isolation)
   if find_program('openssl', required: false).found()
     test('Encrypted VOD HLS segments without range requests decrypt from their first byte', find_program('python3'),
          args: [files('hls_vod_segment_failure_integration.py'), meson.project_build_root(), ffmpeg_program,
                 ffprobe_program, 'encrypted'],
          depends: media_test_deps + [exec_tgts['MistInHLS'], exec_tgts['MistOutHTTPTS']], suite: 'Processing',
-         timeout: 180, is_parallel: false)
+         timeout: 180, is_parallel: test_isolation)
   endif
 endif
 
@@ -2575,11 +2593,11 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   foreach codec : ['MP2', 'MP3', 'AC3', 'EAC-3']
     test(codec + ' sources decode complete Opus output', find_program('python3'),
          args: [files('process_av_surround_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-         env: {'MIST_AUDIO_CODEC': codec}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+         env: {'MIST_AUDIO_CODEC': codec}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   endforeach
   test('MPEG2 sources decode a complete local ladder and thumbnails', find_program('python3'),
        args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_ROTATION_CASE': 'MPEG2:0', 'MIST_ROTATION_CONTAINER': 'mkv'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       env: {'MIST_ROTATION_CASE': 'MPEG2:0', 'MIST_ROTATION_CONTAINER': 'mkv'}, depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
 endif
 
 test('MP4 B-frame offsets do not inflate sample durations', mp4unreadyaudiotest, args: ['bframe-duration'], suite: 'MP4')
@@ -2587,7 +2605,7 @@ test('MP4 B-frame offsets do not inflate sample durations', mp4unreadyaudiotest,
 if get_option('WITH_AV') and ffmpeg_program.found()
   test('Stable live AV runs reset their restart backoff', find_program('python3'),
        args: [files('live_av_backoff_integration.py'), meson.project_build_root(), ffmpeg_program],
-       env: {'MIST_AV_BACKOFF_STABLE': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: false)
+       env: {'MIST_AV_BACKOFF_STABLE': '1'}, depends: media_test_deps, suite: 'Processing', timeout: 150, is_parallel: test_isolation, priority: after_parallel)
 endif
 
 # Fixtures use the API of their own controller without a login, and run their own scripts. Tests
@@ -2597,7 +2615,9 @@ if host_machine.system() != 'linux'
   add_test_setup('fixtures', env: fixture_env, is_default: true)
 endif
 if host_machine.system() == 'linux'
-  add_test_setup('owned_processes', exe_wrapper: [find_program('python3'), meson.current_source_dir() / 'owned_process_guard.py'],
+  isolation_wrapper = test_isolation ? [find_program('python3'), meson.current_source_dir() / 'isolated_test.py'] : []
+  add_test_setup('owned_processes', exe_wrapper: isolation_wrapper + [find_program('python3'),
+                                                                      meson.current_source_dir() / 'owned_process_guard.py'],
                  env: fixture_env, is_default: true)
   test('Process audit reaps adopted zombies while the test runs', python_program,
        args: files('process_guard_reap_test.py'), suite: 'Build', timeout: 10)
@@ -2610,7 +2630,7 @@ endif
 if ffmpeg_program.found()
   test('Matroska VOD retains embedded planar raw tracks', find_program('python3'),
        args: [files('ebml_raw_passthrough_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps, suite: 'EBML', timeout: 60, is_parallel: false)
+       depends: media_test_deps, suite: 'EBML', timeout: 60, is_parallel: test_isolation)
 endif
 
 if get_option('WITH_AV') and ffmpeg_program.found()
@@ -2630,7 +2650,7 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   foreach codec : ['HEVC', 'MPEG2', 'MPEG4', 'MP2', 'MP3', 'AC3', 'EAC-3']
     test('Live ' + codec + ' sources decode complete local output', find_program('python3'),
          args: [files('process_av_live_codec_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program, codec],
-         depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+         depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   endforeach
 endif
 
@@ -2638,14 +2658,14 @@ sdpsignedclocktest = executable('sdpsignedclocktest', ['sdp_signed_timestamps_un
 test('SDP sendNext retains negative presentation time in RTP', sdpsignedclocktest, suite: 'SDP')
 
 test('MP4 edits retain presentation after a shorter decode preroll', mp4unreadyaudiotest, args: ['bframe-preroll-duration'], suite: 'MP4')
-test('Limited MP4 header time grows linearly with its length', mp4unreadyaudiotest, args: ['long-header'], suite: 'MP4', is_parallel: false)
+test('Limited MP4 header time grows linearly with its length', mp4unreadyaudiotest, args: ['long-header'], suite: 'MP4', is_parallel: test_isolation, priority: after_parallel)
 
 if ffmpeg_program.found() and ffprobe_program.found()
   foreach stripped : ['0', '1']
     test('Progressive MP4 retains B-frame startup cadence strip=' + stripped, find_program('python3'),
          args: [files('ebml_bframe_timeline_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
          env: {'MIST_TIMELINE_FPS': '30', 'MIST_TIMELINE_DURATION': '40', 'MIST_TIMELINE_STRIP': stripped == '1' ? '1' : ''},
-         depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+         depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   endforeach
 endif
 
@@ -2654,7 +2674,7 @@ if get_option('WITH_AV')
                                        dependencies: [libmist_dep, av_codec_map_dep])
   foreach selection_mode : ['auto', 'hw', 'failed-open', 'encoder']
     test('Actual AV hardware selection and decoder pool ownership ' + selection_mode, avhardwareselectiontest,
-         args: [selection_mode], suite: 'AV', timeout: 30, is_parallel: false)
+         args: [selection_mode], suite: 'AV', timeout: 30, is_parallel: test_isolation)
   endforeach
 endif
 
@@ -2674,7 +2694,7 @@ endif
 if get_option('WITH_AV') and get_option('AV_HARDWARE_TEST_DEVICE') != 'none' and ffmpeg_program.found() and ffprobe_program.found()
   test('Real hardware codecs process a local ladder and thumbnails', find_program('python3'),
        args: [files('process_av_hardware_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_TEST_HW_DEVICE': get_option('AV_HARDWARE_TEST_DEVICE')}, depends: media_test_deps, suite: 'Processing', timeout: 600, is_parallel: false)
+       env: {'MIST_TEST_HW_DEVICE': get_option('AV_HARDWARE_TEST_DEVICE')}, depends: media_test_deps, suite: 'Processing', timeout: 600, is_parallel: test_isolation)
 endif
 
 if get_option('WITH_AV')
@@ -2698,7 +2718,7 @@ if get_option('WITH_AV')
   if get_option('AV_HARDWARE_TEST_DEVICE') != 'none'
     test('Real hardware decoder restarts release pools without losing frames', find_program('python3'),
          args: [files('process_av_hardware_lifecycle.py'), get_option('AV_HARDWARE_TEST_DEVICE'), meson.project_build_root(), ffmpeg_program],
-         depends: [avhardwarelifecycletest], suite: 'AV', timeout: 500, is_parallel: false)
+         depends: [avhardwarelifecycletest], suite: 'AV', timeout: 500, is_parallel: test_isolation)
   endif
 endif
 
@@ -2727,7 +2747,7 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('AV demux MPEG2 retains presentation after negative startup DTS', find_program('python3'),
        args: [files('process_av_rotation_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
        env: {'MIST_ROTATION_CASE': 'MPEG2:0', 'MIST_ROTATION_CONTAINER': 'av', 'MIST_ROTATION_ACCEL': 'sw'},
-       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
 endif
 
 if get_option('WITH_AV')
@@ -2736,6 +2756,8 @@ if get_option('WITH_AV')
   test('Actual AV audio FIFO failure reports its own error', avaudiowriteerrortest, suite: 'AV')
 endif
 
+test('Tests side by side share no ports, shared memory, processes or temporary files', find_program('python3'),
+     args: [files('isolated_test_unit.py'), files('isolated_test.py')], suite: 'Build', timeout: 180)
 test('A change selects the tests that use what is built from it', find_program('python3'),
      args: [files('affected_tests_unit.py'), files('../scripts/affected-tests.py')], suite: 'Build', timeout: 180)
 test('Changed-line formatting preserves untouched boundaries and UTF8', find_program('python3'),
@@ -2744,13 +2766,13 @@ test('Changed-line formatting preserves untouched boundaries and UTF8', find_pro
 if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   test('Bounded recording never replays a stopped audio rendition tail', find_program('python3'),
        args: [files('stopped_audio_recording_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 90, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 90, is_parallel: test_isolation)
   test('Simulated live playback keeps GOPs larger than a live data page', find_program('python3'),
        args: [files('realtime_long_gop_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   test('Simulated live Matroska playback keeps GOPs larger than a live data page', find_program('python3'),
        args: [files('realtime_long_gop_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-       env: {'MIST_LONG_GOP_CONTAINER': 'mkv'}, depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+       env: {'MIST_LONG_GOP_CONTAINER': 'mkv'}, depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   foreach name, env : {
     'Simulated live Matroska over HTTP keeps GOPs larger than a live data page': {'MIST_LONG_GOP_CONTAINER': 'mkv', 'MIST_LONG_GOP_HTTP': '1', 'MIST_LONG_GOP_AUDIO': '1'},
     'Simulated live transport streams over HTTP keep GOPs larger than a live data page': {'MIST_LONG_GOP_CONTAINER': 'ts', 'MIST_LONG_GOP_HTTP': '1', 'MIST_LONG_GOP_AUDIO': '1'},
@@ -2758,7 +2780,7 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   }
     test(name, find_program('python3'),
          args: [files('realtime_long_gop_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program],
-         env: env, depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+         env: env, depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   endforeach
   foreach name, mode : {
     'A processing recording survives a stop longer than the inactivity timeout': 'active',
@@ -2769,11 +2791,11 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
   }
     test(name, find_program('python3'),
          args: [files('buffer_pause_integration.py'), mode, meson.project_build_root(), ffmpeg_program, ffprobe_program],
-         depends: media_test_deps, suite: 'Processing', timeout: 240, is_parallel: false)
+         depends: media_test_deps, suite: 'Processing', timeout: 240, is_parallel: test_isolation)
   endforeach
   test('A processing recording fails with a reason for every refused frame', find_program('python3'),
        args: [files('processing_refused_frame_integration.py'), meson.project_build_root(), ffmpeg_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   foreach name, mode : {
     'A complete processing recording ends cleanly': 'complete',
     'A processing recording whose rendition was killed fails': 'killed',
@@ -2783,30 +2805,30 @@ if get_option('WITH_AV') and ffmpeg_program.found() and ffprobe_program.found()
     test(name, find_program('python3'),
          args: [files('processing_track_cut_short_integration.py'), mode, meson.project_build_root(), ffmpeg_program,
                 ffprobe_program],
-         depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: false)
+         depends: media_test_deps, suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   endforeach
   test('A recording from the stream head keeps the AAC priming packet', find_program('python3'),
        args: [files('recording_priming_packet_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program],
-       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: false)
+       depends: media_test_deps, suite: 'Processing', timeout: 120, is_parallel: test_isolation)
   test('A Matroska recording declares the AAC codec delay', find_program('python3'),
        args: [files('recording_priming_packet_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'delay'],
-       depends: media_test_deps, suite: 'EBML', timeout: 120, is_parallel: false)
+       depends: media_test_deps, suite: 'EBML', timeout: 120, is_parallel: test_isolation)
   test('An MP4 recording skips the AAC priming in its edit list', find_program('python3'),
        args: [files('recording_priming_packet_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'mp4'],
-       depends: media_test_deps, suite: 'MP4', timeout: 120, is_parallel: false)
+       depends: media_test_deps, suite: 'MP4', timeout: 120, is_parallel: test_isolation)
   test('Matroska input keeps the AAC codec delay as the track priming', find_program('python3'),
        args: [files('recording_priming_packet_integration.py'), meson.project_build_root(), ffmpeg_program,
               ffprobe_program, 'mkv-input'],
-       depends: media_test_deps, suite: 'EBML', timeout: 120, is_parallel: false)
+       depends: media_test_deps, suite: 'EBML', timeout: 120, is_parallel: test_isolation)
 endif
 
 if host_machine.system() != 'windows'
   procreplacedeadlinetest = executable('procreplacedeadlinetest', 'process_replacement_deadline_unit.cpp', header_tgts, dependencies: libmist_dep)
   test('PROCESS_REPLACE bounds all handlers and blocked EXEC input together', procreplacedeadlinetest,
-       args: [exec_tgts.get('MistUtilTrigger')], suite: 'Processing', timeout: 15, is_parallel: false)
+       args: [exec_tgts.get('MistUtilTrigger')], suite: 'Processing', timeout: 15, is_parallel: test_isolation, priority: after_parallel)
 endif
 
 if host_machine.system() != 'windows' and ffmpeg_program.found()
@@ -2814,49 +2836,49 @@ if host_machine.system() != 'windows' and ffmpeg_program.found()
        args: [files('controller_capacity_lifecycle_integration.py'), 'session-tag-history', exec_tgts['MistController'], ffmpeg_program],
        depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutRTMP'], exec_tgts['MistInBuffer'],
                  exec_tgts['MistOutEBML'], exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
-       suite: 'Controller', timeout: 90, is_parallel: false)
+       suite: 'Controller', timeout: 90, is_parallel: test_isolation)
   test('A stream that starts without its configuration page still has its configured tags', find_program('python3'),
        args: [files('stream_tags_without_page_integration.py'), exec_tgts['MistController'], ffmpeg_program],
        depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutRTMP'], exec_tgts['MistInBuffer'],
                  exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
-       suite: 'Controller', timeout: 90, is_parallel: false)
+       suite: 'Controller', timeout: 90, is_parallel: test_isolation)
   test('A stream started by stream key while its page is withdrawn does not run without its processes',
        find_program('python3'),
        args: [files('stream_key_withdrawn_page_integration.py'), exec_tgts['MistController'], ffmpeg_program],
        depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutRTMP'], exec_tgts['MistInBuffer'],
                  exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
-       suite: 'Controller', timeout: 120, is_parallel: false)
+       suite: 'Controller', timeout: 120, is_parallel: test_isolation)
   test('A plain live recording of a stream that lost frames finishes and reports them', find_program('python3'),
        args: [files('live_recording_refused_frame_integration.py'), meson.project_build_root(), ffmpeg_program],
        depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistInMP4'], exec_tgts['MistOutEBML'],
                  exec_tgts['MistInBuffer'], exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
-       suite: 'Processing', timeout: 180, is_parallel: false)
+       suite: 'Processing', timeout: 180, is_parallel: test_isolation)
   if host_machine.system() == 'linux' and exec_tgts.has_key('MistOutHLS')
     test('A file stream in 64 MiB of shared memory serves segments far apart without its input dying',
          find_program('python3'),
          args: [files('vod_page_shm_integration.py'), exec_tgts['MistController'], ffmpeg_program],
          depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutHLS'], exec_tgts['MistInMP4'],
                    exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
-         suite: 'Processing', timeout: 420, is_parallel: false)
+         suite: 'Processing', timeout: 420, is_parallel: test_isolation)
     if ffprobe_program.found() and exec_tgts.has_key('MistInEBML')
       test('Every HLS segment of a large Matroska file arrives with all frames of its length', find_program('python3'),
            args: [files('hls_vod_whole_segments_integration.py'), exec_tgts['MistController'], ffmpeg_program,
                   ffprobe_program],
            depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutHLS'],
                      exec_tgts['MistInEBML'], exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
-           suite: 'Processing', timeout: 900, is_parallel: false)
+           suite: 'Processing', timeout: 900, is_parallel: test_isolation)
     endif
     test('An HLS segment whose media cannot be loaded answers 503, not an empty 200', find_program('python3'),
          args: [files('hls_segment_unavailable_integration.py'), exec_tgts['MistController'], ffmpeg_program],
          depends: [exec_tgts['MistController'], exec_tgts['MistOutHTTP'], exec_tgts['MistOutHLS'], exec_tgts['MistInMP4'],
                    exec_tgts['MistSession'], exec_tgts['MistUtilNuke']],
-         suite: 'HTTP', timeout: 180, is_parallel: false)
+         suite: 'HTTP', timeout: 180, is_parallel: test_isolation)
   endif
   if ffprobe_program.found()
     test('A VOD stream over HLS and DASH, in TS and in fMP4, plays every frame of every track to its end',
          find_program('python3'),
          args: [files('hls_vod_every_frame_integration.py'), meson.project_build_root(), ffmpeg_program],
-         depends: exec_tgts.values(), suite: 'HTTP', timeout: 1200, is_parallel: false)
+         depends: exec_tgts.values(), suite: 'HTTP', timeout: 1200, is_parallel: test_isolation)
   endif
 endif
 
@@ -2882,13 +2904,13 @@ if exec_tgts.has_key('MistOutHLS')
   playbackunavailabletest = executable('playbackunavailabletest', 'playback_unavailable_http_unit.cpp', header_tgts,
     objects: hlsreadinessobjects, dependencies: libmist_dep, cpp_args: ['-DTS_BASECLASS=HTTPOutput'],
     include_directories: include_directories('../src/output'))
-  test('Unavailable playback decisions return retryable HTTP 503', playbackunavailabletest, suite: 'HTTP', timeout: 15, is_parallel: false)
-  test('Authoritative playback denials remain final HTTP refusals', playbackunavailabletest, args: ['deny'], suite: 'HTTP', timeout: 15, is_parallel: false)
+  test('Unavailable playback decisions return retryable HTTP 503', playbackunavailabletest, suite: 'HTTP', timeout: 15, is_parallel: test_isolation)
+  test('Authoritative playback denials remain final HTTP refusals', playbackunavailabletest, args: ['deny'], suite: 'HTTP', timeout: 15, is_parallel: test_isolation)
   playbacksessiontest = executable('playbacksessiontest', 'playback_session_continuity_unit.cpp', header_tgts,
     objects: hlsreadinessobjects, dependencies: libmist_dep, cpp_args: ['-DTS_BASECLASS=HTTPOutput'],
     include_directories: include_directories('../src/output'))
-  test('Admitted HLS sessions survive playback handler outages', playbacksessiontest, suite: 'HTTP', timeout: 30, is_parallel: false)
-  test('Protocol-bound HLS sessions survive playback handler outages', playbacksessiontest, args: ['protocol-bound'], suite: 'HTTP', timeout: 30, is_parallel: false)
+  test('Admitted HLS sessions survive playback handler outages', playbacksessiontest, suite: 'HTTP', timeout: 30, is_parallel: test_isolation)
+  test('Protocol-bound HLS sessions survive playback handler outages', playbacksessiontest, args: ['protocol-bound'], suite: 'HTTP', timeout: 30, is_parallel: test_isolation)
 endif
 
 if exec_tgts.has_key('MistOutEBML')
@@ -2896,7 +2918,7 @@ if exec_tgts.has_key('MistOutEBML')
   ebmldeniedpushtest = executable('ebmldeniedpushtest', 'ebml_push_denial_unit.cpp', header_tgts,
     objects: ebmldeniedpushobjects, dependencies: libmist_dep,
     include_directories: include_directories('../src/output'))
-  test('Denied Matroska pushes stop before source admission', ebmldeniedpushtest, suite: 'HTTP', timeout: 15, is_parallel: false)
+  test('Denied Matroska pushes stop before source admission', ebmldeniedpushtest, suite: 'HTTP', timeout: 15, is_parallel: test_isolation)
 endif
 
 bufferreadyobjects = inputbufferlifecycletest.extract_objects(
@@ -2945,6 +2967,6 @@ if host_machine.system() != 'windows' and ffmpeg_program.found() and ffprobe_pro
     test('Playback format ' + playback_case, find_program('python3'),
          args: [files('playback_formats_integration.py'), meson.project_build_root(), ffmpeg_program, ffprobe_program,
                 playback_case],
-         depends: playback_deps, suite: 'Playback', timeout: 180, is_parallel: false)
+         depends: playback_deps, suite: 'Playback', timeout: 180, is_parallel: test_isolation)
   endforeach
 endif
