@@ -56,6 +56,14 @@ namespace Foghorn {
 
   bool parsePunchInstruction(const char *data, size_t size, PunchInstruction & instruction);
 
+  /// A lookup of a relay's name in a thread of its own; addrs may be read once done is set.
+  class RelayLookup {
+    public:
+      RelayLookup() : done(false) {}
+      std::atomic<bool> done;
+      std::deque<Socket::Address> addrs;
+  };
+
   class Instance {
     public:
       HTTP::URL url;
@@ -68,7 +76,13 @@ namespace Foghorn {
 
       Instance();
       void init(const HTTP::URL & u);
+      void resolve(const uint64_t currTime);
       bool hasAddr(const Socket::Address & a) const;
+
+    private:
+      std::shared_ptr<RelayLookup> lookup;
+      uint64_t nextLookup;
+      void startLookup();
   };
 
   class PunchRequest {

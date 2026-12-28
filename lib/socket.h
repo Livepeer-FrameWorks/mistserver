@@ -115,7 +115,7 @@ namespace Socket{
   /// failure (EAI_AGAIN, or EAI_SYSTEM with EAGAIN or EINTR) is retried with a backoff from 100 ms up to 1 s for
   /// as long as a connection may take to connect (5 s), or until this process
   /// is told to stop; any other result, including a permanent failure, is
-  /// returned at once.
+  /// returned at once. An empty node is EAI_NONAME, without a lookup.
   int getAddrInfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res);
   /// Replaces the resolver behind getAddrInfo; null restores getaddrinfo(3).
   void setAddrInfoResolver(AddrInfoResolver resolver);

@@ -6,8 +6,11 @@
 #include "timing.h"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <set>
+#include <signal.h>
 #include <string.h>
+#include <system_error>
 #include <thread>
 
 namespace Foghorn {
@@ -156,13 +159,57 @@ namespace Foghorn {
   Instance::Instance() {
     lastHost4 = 0;
     lastHost6 = 0;
+    nextLookup = 0;
   }
 
+  /// Sets the relay. Its address is known at once when the URL names one; a name is looked up in
+  /// the background, because whoever publishes also answers viewers.
   void Instance::init(const HTTP::URL & u) {
     url = u;
     lastHost4 = 0;
     lastHost6 = 0;
-    addrs = Socket::getAddrs(url.host, url.getPort());
+    char literal[16];
+    if (inet_pton(AF_INET, url.host.c_str(), literal) == 1 || inet_pton(AF_INET6, url.host.c_str(), literal) == 1) {
+      addrs = Socket::getAddrs(url.host, url.getPort());
+      return;
+    }
+    startLookup();
+  }
+
+  void Instance::startLookup() {
+    lookup = std::make_shared<RelayLookup>();
+    std::shared_ptr<RelayLookup> result = lookup;
+    const std::string host = url.host;
+    const uint16_t port = url.getPort();
+    // The signals of this process are for the thread that waits for viewers.
+    sigset_t all, before;
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, &before);
+    try {
+      std::thread([result, host, port]() {
+        result->addrs = Socket::getAddrs(host, port);
+        result->done = true;
+      }).detach();
+    } catch (const std::system_error & e) {
+      WARN_MSG("Could not look up Foghorn server %s: %s", host.c_str(), e.what());
+      result->done = true;
+    }
+    pthread_sigmask(SIG_SETMASK, &before, 0);
+  }
+
+  /// Takes the result of a finished lookup. A name that did not resolve is looked up again after
+  /// 10 seconds.
+  void Instance::resolve(const uint64_t currTime) {
+    if (addrs.size()) { return; }
+    if (!lookup) {
+      if (currTime >= nextLookup) { startLookup(); }
+      return;
+    }
+    if (!lookup->done) { return; }
+    addrs.swap(lookup->addrs);
+    lookup.reset();
+    nextLookup = currTime + 10;
+    if (!addrs.size()) { WARN_MSG("Could not resolve Foghorn server %s; trying again later", url.host.c_str()); }
   }
 
   bool Instance::hasAddr(const Socket::Address & a) const {
@@ -198,6 +245,7 @@ namespace Foghorn {
 
   void List::add(const std::string & u) {
     HTTP::URL url(u);
+    if (!url.host.size()) { return; }
     url.protocol = "fh";
     if (!url.getPort()) { url.port = "7077"; }
     if (url.path.size() > 0xFFFF) {
@@ -258,6 +306,7 @@ namespace Foghorn {
 
     uSock.setIgnoreSendErrors(true);
     for (it = instances.begin(); it != instances.end(); ++it) {
+      it->second.resolve(currTime);
       const HTTP::URL & U = it->second.url;
       std::string fogData("FOGH0123456789ABCDEF\000", 21);
       fogData += protocolString;

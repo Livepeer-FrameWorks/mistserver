@@ -85,6 +85,23 @@ int main() {
   check(calls == 1, "permanent failure is not retried");
   check(Util::bootMS() - start < 100, "permanent failure fails fast");
 
+  // An empty host is no name: it is answered without the resolver, which may be unavailable.
+  reset(1000, EAI_AGAIN);
+  start = Util::bootMS();
+  struct addrinfo hints;
+  struct addrinfo *result = 0;
+  memset(&hints, 0, sizeof(hints));
+  check(Socket::getAddrInfo("", "80", &hints, &result) == EAI_NONAME, "an empty host is no name");
+  check(Socket::getAddrs("", port).empty(), "an empty host has no addresses");
+  Socket::Connection nowhere("", port, false);
+  check(!nowhere.connected(), "an empty host is not connected to");
+  check(calls == 0 && Util::bootMS() - start < 100, "an empty host is not looked up");
+  // No host at all still means every address of this host.
+  reset(0, 0);
+  Socket::UDPConnection anywhere;
+  check(anywhere.bind(0, "") > 0, "a UDP socket binds without an interface");
+  anywhere.close();
+
   // A resolver that stays unavailable is retried for the connect timeout, then fails.
   reset(1000, EAI_AGAIN);
   start = Util::bootMS();

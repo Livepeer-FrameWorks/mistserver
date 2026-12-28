@@ -93,6 +93,9 @@ void Socket::setBlockedSendLimits(bool endOnStop, uint64_t stallMs) {
 }
 
 int Socket::getAddrInfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
+  // Resolvers differ in what they make of an empty name: some ask the DNS, some return an address
+  // of this host. Only a null node means any address.
+  if (node && !*node) { return EAI_NONAME; }
   AddrInfoResolver resolve = addrInfoResolver ? addrInfoResolver : ::getaddrinfo;
   uint64_t deadline = Util::bootMS() + connectTimeoutMs;
   uint64_t delay = 100;

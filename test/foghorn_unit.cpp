@@ -7,12 +7,19 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <netdb.h>
 #include <signal.h>
 #include <string>
 #include <sys/select.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+
+static void expect(bool ok, const char *what) {
+  if (ok) { return; }
+  std::cerr << "FAIL: " << what << std::endl;
+  exit(1);
+}
 
 static bool receiveWithin(Socket::UDPConnection & socket, uint32_t timeoutMs) {
   fd_set readSet;
@@ -255,6 +262,87 @@ static void testPublishedAnnouncement() {
   assert(invalid.size() == 0);
 }
 
+static std::atomic<int> resolverAnswer(0);
+static std::atomic<int> relayLookups(0);
+
+/// Resolves addresses as usual. A name gets resolverAnswer, or the loopback address when that is 0.
+static int relayResolver(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
+  if (std::string(node).find_first_not_of("0123456789.") == std::string::npos) {
+    return ::getaddrinfo(node, service, hints, res);
+  }
+  ++relayLookups;
+  if (resolverAnswer) { return resolverAnswer; }
+  return ::getaddrinfo("127.0.0.1", service, hints, res);
+}
+
+/// Publishes for a list as a listener does, at the given time, until the relay hears from it.
+static bool heardAt(Foghorn::List & list, Socket::UDPConnection & sender, Socket::UDPConnection & relay, uint64_t & now) {
+  for (int i = 0; i < 40; ++i) {
+    list.publish(sender, ++now);
+    if (receiveWithin(relay, 50)) { return true; }
+  }
+  return false;
+}
+
+static void testRelayNames() {
+  Socket::UDPConnection relay;
+  const uint16_t relayPort = relay.bind(0, "127.0.0.1");
+  expect(relayPort, "bind the relay");
+  relay.allocateDestination();
+  Socket::UDPConnection sender;
+  expect(sender.bind(0, "127.0.0.1"), "bind the publisher");
+  const std::string url = "fh://secret@relay.example.com:" + std::to_string(relayPort) + "/camera";
+  Socket::setAddrInfoResolver(relayResolver);
+
+  // Without a host there is no relay, and nothing to look up.
+  resolverAnswer = EAI_AGAIN;
+  Foghorn::List none;
+  none.add("");
+  none.add("fh:///camera");
+  expect(none.size() == 0 && relayLookups == 0, "a relay without a host is not registered");
+
+  // A resolver that does not answer holds up neither the listener nor the relays it can reach.
+  {
+    Foghorn::List list;
+    list.setProtocol("SRT");
+    uint64_t start = Util::bootMS();
+    list.add(url);
+    list.add("fh://secret@127.0.0.1:" + std::to_string(relayPort) + "/literal");
+    uint64_t now = 10;
+    list.publish(sender, now);
+    expect(Util::bootMS() - start < 1000, "a relay name that does not resolve does not hold up its listener");
+    expect(receiveWithin(relay, 1000), "a relay given by its address is published to at once");
+    Foghorn::Announcement heard;
+    expect(Foghorn::parseAnnouncement(relay.data, relay.data.size(), heard) && heard.path == "literal", "the relay given by its address");
+    // The name is reached as soon as the resolver answers again.
+    resolverAnswer = 0;
+    bool named = false;
+    for (int i = 0; i < 80 && !named; ++i) {
+      list.publish(sender, ++now);
+      while (receiveWithin(relay, 50)) {
+        named |= Foghorn::parseAnnouncement(relay.data, relay.data.size(), heard) && heard.path == "camera";
+      }
+    }
+    expect(named, "a relay name is published to once the resolver answers");
+  }
+
+  // A name that did not exist when the listener started is looked up again.
+  {
+    resolverAnswer = EAI_NONAME;
+    relayLookups = 0;
+    Foghorn::List list;
+    list.setProtocol("SRT");
+    list.add(url);
+    uint64_t now = 10;
+    expect(!heardAt(list, sender, relay, now), "a relay that does not resolve is not published to");
+    const int lookups = relayLookups;
+    expect(lookups > 0 && lookups < 20, "a relay that does not resolve is not looked up at every publish");
+    resolverAnswer = 0;
+    expect(heardAt(list, sender, relay, now), "a relay that resolves later is published to");
+  }
+  Socket::setAddrInfoResolver(0);
+}
+
 // The relay binds its own port, so it comes from the shared fixture reservation: outside the
 // ephemeral range that bind(0) and outgoing sockets draw from, and held for this process.
 static uint16_t reservedPort(const char *python, const char *portHelper) {
@@ -399,6 +487,7 @@ int main(int argc, char **argv) {
   testAnnouncementParsing();
   testPunchInstructionParsing();
   testPublishedAnnouncement();
+  testRelayNames();
   std::cout << "Foghorn protocol tests passed" << std::endl;
   return 0;
 }
