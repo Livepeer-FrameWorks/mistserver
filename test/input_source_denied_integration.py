@@ -43,6 +43,7 @@ allowed_host = '[%s]' % allowed if family == socket.AF_INET6 else allowed
 fixture = Fixture(build / 'MistController', ffmpeg)
 fixture.env['UDP_API'] = 'udp://127.0.0.1:0'
 success, closers, contacted, redirects, statuses = False, [], set(), {}, {}
+asking, enough = [], threading.Event()
 
 
 class Quiet(BaseHTTPRequestHandler):
@@ -186,17 +187,17 @@ try:
         """Starts the streams, and gives them the time to connect."""
         def ask(name):
             deadline = time.monotonic() + wait
-            while time.monotonic() < deadline and '"video"' not in statuses.get(name, ''):
+            while time.monotonic() < deadline and not enough.is_set() and '"video"' not in statuses.get(name, ''):
                 try:
                     with urllib.request.urlopen('http://127.0.0.1:%d/json_%s.js' % (fixture.http, name), timeout=wait) as response:
                         statuses[name] = response.read().decode()
                 except OSError:
                     pass
-                time.sleep(1)
+                enough.wait(1)
         threads = [threading.Thread(target=ask, args=(name,), daemon=True) for name in names]
         for thread in threads:
             thread.start()
-        return threads
+        asking.extend(threads)
 
     denied = {case: add('d', case, source) for case, source in sources.items()}
     reached = {case: add('n', case, source) for case, source in sources.items()}
@@ -206,7 +207,7 @@ try:
     fixture.start(streams_override=streams)
     fixture.streams.update(streams)
 
-    asking = run([*denied.values(), unreadable, *relays.values()], 15)
+    run([*denied.values(), unreadable, *relays.values()], 15)
     until(lambda: set(relays) <= contacted, 30, 'a relay between servers is refused')
     print('PASS a relay reaches the server that its source names', flush=True)
     until(lambda: '"video"' in statuses.get(denied['plain'], ''), 30, 'a source that leads nowhere denied no longer plays')
@@ -230,6 +231,11 @@ try:
     print('PASS every source reaches the address when the list does not have it', flush=True)
     success = True
 finally:
+    # A request that arrives while the fixture stops starts its stream and session again, after the
+    # signal that stops them all.
+    enough.set()
+    for thread in asking:
+        thread.join()
     fixture.close(failed=not success)
     for close in closers:
         close()
