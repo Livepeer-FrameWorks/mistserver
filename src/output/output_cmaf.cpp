@@ -872,6 +872,11 @@ namespace Mist{
     // Per-track objects snap to that track's first packet. A muxed object keeps the requested
     // shared interval so an audio packet preceding the primary track's first packet is not lost.
     startTime = requestedMuxed ? requestedStartTime : mediaStart;
+    // The first muxed object of a VOD stream also starts at the first packet of a track that
+    // starts before the primary one, which no earlier object carries.
+    if (requestedMuxed && !M.getLive() && fragmentIndex == DTSC::Fragments(M.fragments(mTrack)).getFirstValid()) {
+      for (const auto & track : userSelect) { startTime = std::min(startTime, M.getFirstms(track.first)); }
+    }
     uint64_t payloadSize = payloadSizeForTrack;
     std::string headerData;
     if (requestedMuxed) {
