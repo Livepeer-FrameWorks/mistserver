@@ -51,8 +51,7 @@ int main() {
     const uint64_t added = stream.newestAddedMs(pid);
     const uint64_t wantAdded = (firstDts + frame * frameTicks) / 90;
     if (added + 1 < wantAdded || added > wantAdded + 1) {
-      fprintf(stderr, "frame %zu: newest added time %" PRIu64 " ms, its decode time is %" PRIu64 " ms\n", frame, added,
-              wantAdded);
+      fprintf(stderr, "frame %zu: newest added time %" PRIu64 " ms, its decode time is %" PRIu64 " ms\n", frame, added, wantAdded);
       ++failures;
     }
   }
