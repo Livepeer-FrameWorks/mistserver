@@ -165,6 +165,8 @@ namespace Controller {
   void initAsyncDiscovery();
   void startAsyncDiscovery();
   void stopAsyncDiscovery();
+  void startTallyUpdates();
+  void stopTallyUpdates();
   size_t checkAsyncDiscoveryProgress();
 
   // Event loop integration

@@ -715,22 +715,20 @@ namespace Controller {
       return 10000;
     }
 
-    // Discovery can be disabled at runtime; defaults to enabled when the key is absent
-    // so existing deployments keep their always-on behavior.
-    JSON::Value &cfg = Controller::Storage["config"];
-    bool discoveryEnabled = !cfg.isMember("device_discovery") || cfg["device_discovery"].asBool();
-    if (!discoveryEnabled) {
-      if (discoveryState.asyncStarted) {
-        stopAsyncDiscovery();
-        discoveryState.asyncStarted = false;
-      }
-      return 10000;
+    // Searching the network for devices is opt-in. Cameras added by hand are probed, controlled
+    // and published either way.
+    const JSON::Value & cfg = Controller::Storage["config"];
+    const bool discoveryEnabled = cfg.isMember("device_discovery") && cfg["device_discovery"].asBool();
+    if (!discoveryEnabled && discoveryState.asyncStarted) {
+      stopAsyncDiscovery();
+      discoveryState.asyncStarted = false;
     }
 
-    // Attempt to bring up the NDI runtime once. NDI::initialize() dlopens the runtime,
+    // NDI sources are only reachable through a search of the network, so without one its runtime stays
+    // unloaded. Attempt to bring up the NDI runtime once. NDI::initialize() dlopens the runtime,
     // verifies CPU support and inits the library; failure (runtime missing or unsupported
     // CPU) disables ONLY NDI discovery - ONVIF and VISCA discovery continue regardless.
-    if (!discoveryState.ndiAttempted) {
+    if (discoveryEnabled && !discoveryState.ndiAttempted) {
       discoveryState.ndiAttempted = true;
 #ifdef WITH_NDI
       if (NDI::initialize()) {
@@ -742,8 +740,13 @@ namespace Controller {
 #endif
     }
 
-    // Initialize async discovery on first run (or after re-enabling discovery)
-    if (!discoveryState.asyncStarted) {
+    if (protocolRegistry.empty()) {
+      initAsyncDiscovery();
+      startTallyUpdates();
+    }
+
+    // Start searching on first run (or after re-enabling discovery)
+    if (discoveryEnabled && !discoveryState.asyncStarted) {
       initAsyncDiscovery();
       startAsyncDiscovery();
       discoveryState.asyncStarted = true;
@@ -764,7 +767,7 @@ namespace Controller {
     }
 
     // Check async discovery progress and handle timeouts
-    size_t nextCheck = checkAsyncDiscoveryProgress();
+    size_t nextCheck = discoveryEnabled ? checkAsyncDiscoveryProgress() : 1000;
 
     // Write to shared memory if needed
     if (mutateShm.load()) {
@@ -784,6 +787,7 @@ namespace Controller {
 
     // Stop async discovery and clean up sockets before joining threads
     stopAsyncDiscovery();
+    stopTallyUpdates();
 
     // Join all outstanding probe threads before destroying discovery instances
     {
@@ -1651,7 +1655,7 @@ namespace Controller {
   }
 
   void initAsyncDiscovery(){
-    INFO_MSG("Initializing async discovery system");
+    HIGH_MSG("Preparing device protocols");
 
     // Initialize discovery instances if not already done
 #ifdef WITH_ONVIF
@@ -1742,6 +1746,7 @@ namespace Controller {
 
   void startAsyncDiscovery() {
     if (!Controller::conf.is_active || stopDiscovery.load()) return;
+    INFO_MSG("Searching the network for devices");
 
 #ifdef WITH_ONVIF
     startOnvifDiscovery();
@@ -1761,11 +1766,14 @@ namespace Controller {
       }
     }
 #endif
+  }
 
-    // Start tally check timer - monitors viewer counts and sets tally lights
+  /// Monitors viewer counts and sets the tally lights of every known camera.
+  void startTallyUpdates() {
     if (tallyTimer == std::string::npos) {
       tallyTimer = Controller::E.addInterval([]() -> size_t {
         if (!Controller::conf.is_active || stopDiscovery.load()) return 0;
+        if (!cameraRegistry.size()) return 2000;
 
         // Build IP -> hasViewers map from configured streams
         std::map<std::string, bool> viewersByIP;
@@ -1842,8 +1850,10 @@ namespace Controller {
       }
     }
 #endif
+  }
 
-    // Stop tally timer and clean up persistent receivers
+  /// Stops the tally timer and cleans up persistent receivers.
+  void stopTallyUpdates() {
     if (tallyTimer != std::string::npos) {
       Controller::E.removeInterval(tallyTimer);
       tallyTimer = std::string::npos;
@@ -2186,7 +2196,7 @@ namespace Controller {
       }
     }
 
-    output["device_discovery"] = cfg.isMember("device_discovery") ? cfg["device_discovery"] : JSON::Value(true);
+    output["device_discovery"] = cfg.isMember("device_discovery") && cfg["device_discovery"].asBool();
     output["auto_camera_streams"] = cfg["auto_camera_streams"];
     output["auto_camera_thumbnailing"] = cfg["auto_camera_thumbnailing"];
   }

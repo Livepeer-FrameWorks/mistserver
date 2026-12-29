@@ -131,10 +131,10 @@ function devicesPage(tab, other, prev, $main, $pageHeader) {
     // --- Toggle toolbar (second row, inside page body) ---
     const toggleBar = el('div', {class: 'devices-toggle-bar'});
 
-    // Discovery toggle (parent toggle for the loop itself; defaults to enabled)
+    // Discovery toggle (searching the network is opt-in)
     const discoveryToggle = el('button', {class: 'header-toggle discovery-toggle'});
     discoveryToggle.setAttribute('type', 'button');
-    const discoveryEnabled = !mist.data.config || mist.data.config.device_discovery !== false;
+    const discoveryEnabled = !!(mist.data.config && mist.data.config.device_discovery);
     if (discoveryEnabled) discoveryToggle.classList.add('toggled');
     discoveryToggle.setAttribute('title', tr('Continuously discover devices via ONVIF, VISCA and NDI'));
     const discoveryTrack = el('span', {class: 'toggle-track'});

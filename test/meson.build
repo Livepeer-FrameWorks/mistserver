@@ -1192,6 +1192,12 @@ if host_machine.system() != 'windows'
          depends: [exec_tgts.get('MistOutDTSC'), exec_tgts.get('MistOutHTTP'), exec_tgts.get('MistUtilNuke')],
          suite: 'DTSC', timeout: 90, is_parallel: test_isolation)
   endif
+  foreach mode : ['default', 'by-hand', 'switch']
+    test('Device discovery is opt-in and serves cameras added by hand: ' + mode, find_program('python3'),
+         args: [files('device_discovery_opt_in_integration.py'), meson.project_build_root(), mode],
+         depends: [exec_tgts.get('MistController'), exec_tgts.get('MistOutHTTP')],
+         suite: 'Device', timeout: 120, is_parallel: test_isolation)
+  endforeach
   if exec_tgts.has_key('MistInDTSC')
     test('A DTSC source that sends no DTSC packet ends the input at once', find_program('python3'),
          args: [files('dtsc_input_invalid_header_integration.py'), meson.project_build_root()],
